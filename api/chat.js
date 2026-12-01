@@ -139,6 +139,10 @@ const endsWithLeadMark = (s) => { const ls = String(s || '').trim().split('\n');
 const endsWithSentMark = (s) => { const ls = String(s || '').trim().split('\n'); return Object.values(LEAD_MARK).includes(ls[ls.length - 1].trim()); };
 const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|변경 요청 전달 완료|변경 요청 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
 
+// 담당자 알림이 실제로 가지 않았는데 모델이 "담당자에게 전달했어요"라고 쓴 부분 → 기록에 남은 사실대로(5차 검수: 실제 전달 여부와 손님 답 일치)
+const DELIVERED_CLAIM = /담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|잘\s?|모두\s?)?(?:전달|전송)(?:했|됐|드렸|되었|해\s?드렸|해\s?두었|해\s?뒀)(?:어요|습니다|어|다)?/g;
+const fixDeliveredClaim = (s) => String(s).replace(DELIVERED_CLAIM, '담당자가 확인할 수 있게 접수해 두었어요');
+
 // 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
 const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
 const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|음료|\d{1,2}\s*종|수량|인분|인원|\d+\s*(명|잔|개)/;
@@ -183,11 +187,25 @@ function drinkTokens(t) {
   }
   return out;
 }
+// 메뉴판 세트의 기본 구성으로 돌아오는 말("베이직 7종 전체로 할게요", "기본 구성으로 해 주세요") — 비표준 희망 구성을 지움(5차 검수 #87)
+const STD_SET_COUNT = { 실속: 2, 간편: 4, 베이직: 7, 클래식: 15 };
+const DRINK_RESET = /(실속|간편|베이직|클래식)\s?(?:세트)?[^.?!\n]{0,15}?(?:기본|표준|원래|전체|전부|그대로|다\s?(?:넣|포함|해))|(?:기본|원래|표준)\s?(?:구성|음료|세트)\s?(?:으로|대로|그대로)|(\d{1,2})\s?종\s?(?:전체|전부|다|그대로|기본)/;
 function drinkRequest(userTexts) {
   const texts = (userTexts || []).map((t) => String(t || ''));
-  let count = 0, said = '', names = [];
+  let count = 0, said = '', names = [], base = null, mods = [];   // base: 기본 구성으로 돌아온 세트, mods: 그 기본 구성에서 바꾼 것
   for (const t of texts) {
+    const rs = t.match(DRINK_RESET);
+    const resetSet = rs && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t) && (rs[1] || (rs[2] ? Object.keys(STD_SET_COUNT).find((k) => STD_SET_COUNT[k] === Number(rs[2])) : (count || names.length ? 'cur' : null)));   // "6종 다 넣어"처럼 비표준 가짓수는 복귀 아님
+    if (resetSet) { base = resetSet === 'cur' ? base : resetSet; count = 0; names = []; mods = []; said = ''; continue; }
     const found = drinkTokens(t);
+    // 기본 구성으로 돌아온 뒤 음료를 바꾸면 다시 희망 구성(기본 구성에서 바꾼 것만 기록 — 기본 구성 음료는 계절마다 달라 서버가 목록을 만들지 않음)
+    if (base && !count && !names.length && found.length) {
+      const sw = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+      const a = sw ? drinkTokens(sw[1])[0] : null, b = sw ? drinkTokens(sw[2])[0] : null;
+      if (a && b) { mods.push(`${a} → ${b}`); said = t; continue; }
+      if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { mods.push(...found.map((n) => `${n} 빼기`)); said = t; continue; }
+      if (/추가|더\s?(넣|해)|넣어|포함/.test(t)) { mods.push(...found.map((n) => `${n} 추가`)); said = t; continue; }
+    }
     // 이미 음료 요청이 있는 대화면 "6종으로 늘려 주세요"처럼 가짓수만 말해도 반영
     const hasCount = /음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t) || found.length || (count || names.length);
     let countHere = false;   // 이 말에 가짓수가 들어 있는지 — 없으면 아래 삭제·추가·재지정 뒤 가짓수를 목록에 맞춤
@@ -203,6 +221,10 @@ function drinkRequest(userTexts) {
     if (/추가|더\s?(넣|해)|넣어|포함/.test(t) && names.length) { found.forEach((n) => { if (!names.includes(n)) names.push(n); }); follow(); said = t; continue; }
     if (found.length >= 2) { const had = names.length > 0; names = found; if (!countHere && count && had) count = names.length; said = t; continue; }   // 여러 개를 한 번에 말함 = 전체 재지정
     if (!names.length && count) { names = found; said = t; }
+  }
+  if (!count && base && mods.length) {   // 기본 구성에서 음료를 바꿈 — 가짓수는 기본 + 추가 − 빼기
+    const n = STD_SET_COUNT[base] + mods.filter((m) => / 추가$/.test(m)).length - mods.filter((m) => / 빼기$/.test(m)).length;
+    return { count: n, names: [], said, mismatch: false, base, mods };
   }
   if (!count) return null;
   // 손님이 말한 가짓수와 적은 음료 수가 다르면 임의로 채우거나 빼지 않고 그대로 두고 표시만(담당자 확인)
@@ -277,14 +299,16 @@ function fixWeekdays(text, now = Date.now()) {
   const today = new Date(now + 9 * 3600 * 1000);
   const ty = today.getUTCFullYear(), tm = today.getUTCMonth() + 1, td = today.getUTCDate();
   const W = '일월화수목금토';
-  return String(text).replace(/(\d{1,2})월\s?(\d{1,2})일\s?\(([일월화수목금토])(요일)?\)/g, (all, m, d, w, yo) => {
-    const M = Number(m), D = Number(d);
+  // "12월 24일(수)", "12/24 수요일", "2026-12-24(수)" 모양 — 요일은 괄호 안이거나 "○요일"일 때만(5차 검수 #87: 접수 메모 "12/24 수요일" — 2026-12-24는 목요일)
+  return String(text).replace(/(?:(20\d{2})[-./]\s?)?(\d{1,2})(?:월\s?|[-./])(\d{1,2})일?\s?(?:\(([일월화수목금토])(요일)?\)|([일월화수목금토])요일)/g, (all, yr, m, d, w1, yo, w2) => {
+    const M = Number(m), D = Number(d), w = w1 || w2;
     if (M < 1 || M > 12 || D < 1 || D > 31) return all;
-    const y = M < tm || (M === tm && D < td) ? ty + 1 : ty;
+    const y = yr ? Number(yr) : M < tm || (M === tm && D < td) ? ty + 1 : ty;
     const dt = new Date(Date.UTC(y, M - 1, D));
     if (dt.getUTCMonth() !== M - 1) return all;
     const right = W[dt.getUTCDay()];
-    return right === w ? all : all.replace('(' + w + (yo || '') + ')', '(' + right + (yo || '') + ')');
+    if (right === w) return all;
+    return w1 ? all.replace('(' + w + (yo || '') + ')', '(' + right + (yo || '') + ')') : all.replace(new RegExp(w + '요일$'), right + '요일');
   });
 }
 
@@ -362,8 +386,51 @@ function leadSnapshot({ p, lc, inqT, when, power, banner, xSaid }) {
   };
 }
 
+// 계산기 결과(또는 상태에 남긴 직전 유효 견적)를 담당자 알림용 명세 줄로 — 메뉴별 단가·수량·금액, 출장비, 옵션별 비용, 부가세 별도·포함(5차 검수 #113)
+const DRINK_SET_ITEM = /커피음료|음료\s?\d+종|라떼|에이드|아메리카노/;
+const itemUnit = (name) => (DRINK_SET_ITEM.test(String(name || '')) ? '잔' : '인분');
+function quoteSpec(q) {
+  const won = (n) => Math.round(Number(n) || 0).toLocaleString('ko-KR');
+  const c = q.costs || {}, ci = q._input || {}, ex = Array.isArray(ci.extras) ? ci.extras : [];
+  const qtyOf = (re) => ex.filter((e) => re.test(String((e && e.name) || e))).reduce((s, e) => s + (Number(e.qty) || 1), 0);
+  const L = (q.items || []).map((i) => `- ${i.name} ${won(i.unitPrice)}원 × ${i.servings}${itemUnit(i.name)} = ${won(i.amount)}원`);
+  if (c.최소주문맞춤 > 0) L.push(`- 최소 주문 금액 맞춤: ${won(c.최소주문맞춤)}원`);
+  L.push(q.travelPending ? '- 출장비: 미포함(행사 지역 확인 전)' : `- 출장비${q.regionGroup ? `(${q.regionGroup}${q.trucks > 1 ? ` · ${q.trucks}대` : ''})` : ''}: ${won(c.출장비)}원`);
+  const sides = Array.isArray(ci.sideBanners) ? ci.sideBanners.length : 0;
+  if (c.좌우현수막 > 0) L.push(`- 좌·우 현수막 따로 제작${sides ? ` ${sides * (q.trucks || 1)}장` : ''}: ${won(c.좌우현수막)}원`);
+  if (c.자가발전기 > 0) L.push(`- 자가발전기 대여: ${won(c.자가발전기)}원`);
+  if (c.추가시간 > 0) L.push(`- 추가 시간: ${won(c.추가시간)}원`);
+  const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /실내\s?부스/, '곳']];
+  for (const [k, re, u] of OPT) if (c[k] > 0) { const n = qtyOf(re); L.push(`- ${k}${n ? ` ${n}${u}` : ''}: ${won(c[k])}원`); }
+  const sub = Number(q.subtotal) || 0;
+  L.push(`- 합계 ${won(sub)}원(부가세 별도) · 부가세 포함 ${won(sub + Math.round(sub * 0.1))}원`);
+  return L;
+}
+// 상태(cond)에 남긴 직전 유효 견적을 계산기 결과 모양으로 — 이번 턴에 계산이 없어도 명세·전기·현수막이 빠지지 않게
+const condQuote = (pc) => (pc && Array.isArray(pc.items) && pc.items.length && pc.sub ? { items: pc.items, costs: pc.costs || {}, subtotal: pc.sub, regionGroup: pc.rg || '', trucks: pc.trucks || 1, travelPending: !!pc.noRegion,
+  _input: { extras: pc.extras || [], sideBanners: pc.sides, powerAvailable: pc.power === 'yes' ? true : pc.power === 'no' ? false : undefined } } : null);
+// 직전 유효 견적 → 이번 견적에서 실제로 바뀐 항목(메뉴·수량·옵션·현수막) — 자동 견적 변경 알림의 '바뀐 내용'(5차 검수 #113: 단위·항목 설명 없이 '추가 정보'로 감)
+function quoteDiff(prev, now) {
+  if (!prev || !now) return '';
+  const out = [];
+  const pm = new Map((prev.items || []).map((i) => [i.name, i.servings])), nm = new Map((now.items || []).map((i) => [i.name, i.servings]));
+  for (const [n, s] of nm) { if (!pm.has(n)) out.push(`메뉴 추가: ${n} ${s}${itemUnit(n)}`); else if (pm.get(n) !== s) out.push(`${n}: ${pm.get(n)}${itemUnit(n)} → ${s}${itemUnit(n)}`); }
+  for (const [n, s] of pm) if (!nm.has(n)) out.push(`메뉴 제외: ${n} ${s}${itemUnit(n)}`);
+  const exq = (q) => { const m = new Map(); for (const e of ((q._input || {}).extras || [])) { const k = String((e && e.name) || e).replace(/\s/g, ''); if (/발전기/.test(k)) continue; m.set(k, (m.get(k) || 0) + (Number(e.qty) || 1)); } return m; };
+  const pe = exq(prev), ne = exq(now);
+  for (const [k, v] of ne) { if (!pe.has(k)) out.push(`${k} ${v}개 추가`); else if (pe.get(k) !== v) out.push(`${k}: ${pe.get(k)}개 → ${v}개`); }
+  for (const [k, v] of pe) if (!ne.has(k)) out.push(`${k} ${v}개 제외`);
+  const ps = (prev._input || {}).sideBanners, ns = (now._input || {}).sideBanners;
+  const SL = (a) => (!a.length ? '좌·우 기본 디자인' : a.length === 1 ? `${a[0]}측 따로 제작` : '좌·우 따로 제작');
+  if (Array.isArray(ps) && Array.isArray(ns) && [...ps].sort().join() !== [...ns].sort().join()) out.push(`현수막: ${SL(ps)} → ${SL(ns)}`);
+  if (!!prev.travelPending !== !!now.travelPending || (prev.regionGroup && now.regionGroup && prev.regionGroup !== now.regionGroup)) out.push(`출장비: ${prev.travelPending ? '미포함(지역 확인 전)' : prev.regionGroup || '-'} → ${now.travelPending ? '미포함(지역 확인 전)' : now.regionGroup || '-'}`);
+  return out.join(' / ');
+}
+
 async function handleLead(input, ctx = {}) {
   const p = input || {};
+  // 모델이 쓴 날짜 옆 요일을 달력대로(5차 검수 #87: 접수 메모 "12/24 수요일")
+  for (const k of ['note', 'datetime', 'changes', 'drinkChoice']) if (typeof p[k] === 'string') p[k] = fixWeekdays(p[k]);
   const calcs = ctx.calcs || [], history = ctx.history || [];
   // 케이터링이 아닌 문의(일반판매·렌탈·밥차): 견적·메뉴 칸 대신 유형과 모은 정보를 알림·기록에 남김(이슈 #80~82)
   const inqT = p.inquiryType && p.inquiryType !== 'catering' ? p.inquiryType : null;
@@ -443,6 +510,12 @@ async function handleLead(input, ctx = {}) {
   }
   // 자동 변경 접수처럼 음료 구성이 빠진 접수는 직전에 전달한 음료 구성을 이어 씀(4차 검수 TC-04: 자동 수량 변경에 음료 구성 줄 없음)
   if (!p.drinkChoice && pc.drink && !inqT) p.drinkChoice = pc.drink;
+  // 비표준 구성을 원했다가 세트 기본 구성으로 돌아왔으면 예전 희망 구성·변경 문의를 지우고 기본 구성으로(5차 검수 #87: 표준 7종 선택에도 '음료 구성 확인 필요'·빈 칸이 남음)
+  if (!inqT && !drinkRequest(ctx.userTexts) && /손님 희망|변경 문의/.test(p.drinkChoice || '')) {
+    let set = null;
+    for (const t of ctx.userTexts || []) { const rs = String(t).match(DRINK_RESET); if (rs && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t)) set = rs[1] || Object.keys(STD_SET_COUNT).find((k) => STD_SET_COUNT[k] === Number(rs[2])) || set; }
+    if (set) p.drinkChoice = `기본 구성(확정) — ${set}세트 ${STD_SET_COUNT[set]}종`;
+  }
   if (p.isUpdate && p.changes && !/^손님 말 그대로:/.test(p.changes) && ctx.lastUserText) {
     // ① 이번 손님 말과 관계없는 항목(앞서 이미 처리한 현수막 제거 등)은 뺌. 다 빠지면 원문 그대로
     const said = topics(ctx.lastUserText);
@@ -476,6 +549,11 @@ async function handleLead(input, ctx = {}) {
 
   // 담당자가 문자 첫머리만 보고 무슨 건인지·무엇을 조심할지 알게(페르소나 시험: 삭제 요청·남의 번호가 문의 줄에 묻힘)
   const nth = history.filter((h) => endsWithLeadMark(h)).length;   // 이 대화에서 앞서 접수된 횟수
+  // 직전 유효 견적(상태) — 이번 턴에 계산이 없으면 명세·전기·현수막에, 계산이 있으면 실제 바뀐 항목 비교에 씀(5차 검수 #113)
+  const lc0 = [...calcs].reverse().find((c) => c && c.status === 'ok');
+  const pcq = inqT ? null : condQuote(pc);
+  // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
+  if (p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
   const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
   const tags = [auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
   if (p.contactName === '미기재' && !org) tags.push('이름 미확인');
@@ -487,7 +565,7 @@ async function handleLead(input, ctx = {}) {
   const warnTop = [];
   if (dr) {
     if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
-    const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}${dr.mismatch ? ` (적어 주신 음료 ${dr.names.length}개 — 가짓수 확인 필요)` : ''}`;
+    const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}${dr.mods ? ` (${dr.base}세트 기본 구성에서 ${dr.mods.join(', ')})` : ''}${dr.mismatch ? ` (적어 주신 음료 ${dr.names.length}개 — 가짓수 확인 필요)` : ''}`;
     const missingNames = dr.names.filter((n) => !String(p.drinkChoice || '').replace(/\s/g, '').includes(n));
     if (!p.drinkChoice || missingNames.length || !new RegExp(dr.count + '\\s?종').test(p.drinkChoice)) {
       p.drinkChoice = [p.drinkChoice, `${wish} (손님 말: ${cleanLeadValue(dr.said, 120)})`].filter(Boolean).join(' / ');
@@ -550,10 +628,10 @@ async function handleLead(input, ctx = {}) {
   // 견적서 칸 중 전기·출력물은 계산에 넣은 조건으로 고정 칸(손님이 말 안 했으면 확인 필요)
   const ci = (lc && lc._input) || {};
   // 이번 턴에 계산이 없으면(시간만 바꾼 변경 등): 전기는 손님의 최근 말, 현수막은 직전 유효 견적의 조건으로 이어 씀 — 빈 칸으로 되돌아가던 일(이슈 #113)
-  const pw = inqT ? null : ctx.powerState || pc.power;   // 케이터링이 아닌 문의는 전기를 상담 칸(slots)으로만
+  const pw = inqT ? null : ctx.powerState || pc.power || (pcq ? 'calc' : null);   // 케이터링이 아닌 문의는 전기를 상담 칸(slots)으로만. 직전 견적이 전기 확인 없이 계산됐으면 그 기준(5차 검수: 할인 추가 정보에 전기 줄 없음)
   // 손님이 발전기를 직접 준비하면 '없음(손님 발전기 — 대여료 없음)'(사용자 결정 12-01)
   const OWN_GEN = '없음(손님이 발전기 직접 준비 — 대여료 없음)';
-  const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : '')
+  const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : pw === 'calc' ? '확인 필요(있다고 보고 계산)' : '')
     : lc.ownGenerator ? OWN_GEN : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
   const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
   // 현수막 표시(12-01 정책): 상단·중앙은 서비스, 좌·우는 요청이 없으면 기본 디자인, 행사 문구로 따로 제작하면 1장당 과금 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
@@ -561,13 +639,22 @@ async function handleLead(input, ctx = {}) {
   const BASIC_SIDES = '상단·중앙 서비스 · 좌·우 기본 디자인';
   // 계산 없는 턴에 손님이 "좌우는 기본으로" 같이 정했으면 그 값(테스터 G13-B1·G14-BNPH: 알림 빈 칸에 '출력물(현수막)'이 남음)
   const sidesNow = !lc && ctx.sidesSaid !== undefined ? ctx.sidesSaid : pc.sides;
-  const banner = !lc ? (Array.isArray(sidesNow) ? (sidesNow.length ? `상단·중앙 서비스 · ${sideLabel(sidesNow)}` : BASIC_SIDES) : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 서비스 · ${sideLabel(ci.sideBanners)}${sideCost ? `(${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : BASIC_SIDES) : '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)';
+  // 계산 없는 턴이고 좌·우를 정한 적이 없어도 직전 유효 견적이 있으면 그 견적의 표시(확인 필요)를 이어 씀 — 시간 미정 변경·할인 문의 알림에 현수막 줄이 빠지던 일(5차 검수 #113)
+  const banner = !lc ? (Array.isArray(sidesNow) ? (sidesNow.length ? `상단·중앙 서비스 · ${sideLabel(sidesNow)}` : BASIC_SIDES) : pcq ? '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)' : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 서비스 · ${sideLabel(ci.sideBanners)}${sideCost ? `(${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : BASIC_SIDES) : '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)';
+  // 행사 장소와 상세 주소 구분(5차 검수 #121): 손님이 말하지 않은 도로명·번지가 든 주소는 지어낸 것으로 보고 뺌, 학교·건물 이름만이면 상세 주소는 아직 확인 전
+  const DETAIL = /\S+(?:로|길)\s?\d+(?:-\d+)?|\d+\s?-\s?\d+|\d+\s?번지|\d+\s?(?:동|호)(?=\s|$)/g;
+  if (p.address && !inqT) {
+    const said = (ctx.userTexts || []).join(' ').replace(/\s/g, '');
+    const toks = String(p.address).match(DETAIL) || [];
+    if (toks.some((t) => !said.includes(t.replace(/\s/g, '')))) { p.address = ''; warn.push('⚠ 챗봇이 적은 상세 주소가 손님 말에 없어 뺌 — 상세 주소 확인'); }
+  }
+  const venueOnly = !!p.address && !inqT && !String(p.address).match(DETAIL);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
   if (!p.eventDate && !p.datetime) missing.push('날짜');
   if (!p.serveTime) missing.push('시간');
-  if (!p.address) missing.push(lc && lc.travelPending ? '주소(출장비 지역)' : '주소');
+  if (!p.address || venueOnly) missing.push(lc && lc.travelPending ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
   if (!p.payMethod) missing.push('결제방식');
   if (!p.menu && !lc) missing.push('메뉴·인분');
   if (!power || power.startsWith('확인')) missing.push('전기');
@@ -576,7 +663,7 @@ async function handleLead(input, ctx = {}) {
   if (inqT) { missing.length = 0; missing.push(...inquiry.missingSlots(inqT, p.inquirySlots)); }
 
   const lines = [
-    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
+    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
     ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(챗봇은 가격을 안내하지 않음)`] : []),
     ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
@@ -589,7 +676,7 @@ async function handleLead(input, ctx = {}) {
   if (p.email) lines.push(`이메일: ${p.email}`);
   if (inqT) lines.push(...inquiry.slotLines(inqT, p.inquirySlots));
   if (when) lines.push(`날짜·시간: ${when}${ctx.dateNote || ''}`);
-  if (p.address) lines.push(`주소: ${p.address}`);
+  if (p.address) lines.push(venueOnly ? `장소: ${p.address} (상세 주소 확인 전)` : `주소: ${p.address}`);
   if (p.callTime) lines.push(`손님이 말한 통화 시간: ${p.callTime}`);
   if (p.payMethod) lines.push(`결제: ${p.payMethod}`);
   if (p.region) lines.push(`지역: ${p.region}`);
@@ -605,6 +692,8 @@ async function handleLead(input, ctx = {}) {
   if (power) lines.push(`전기: ${power}`);
   if (banner) lines.push(`현수막: ${banner}`);
   if (quote) lines.push(`견적: ${quote}`);
+  // 견적 명세(계산기 결과 — 이번 계산, 없으면 직전 유효 견적): 모든 접수 경로가 같은 모양(5차 검수 #113: 자동 수량 변경 알림에 X배너 2개 40,000원이 빠짐)
+  if (!inqT && (lc || pcq)) lines.push(`견적 명세${lc ? '' : '(직전 견적 기준)'}:`, ...quoteSpec(lc || pcq));
   // 연락처 카드로 들어온 접수: 손님이 무엇을 봤고 무엇을 안내받았는지(첫 통화에서 "어디까지 보셨어요?"를 묻지 않게 — 페르소나 시험 11-24)
   // 숫자로: 건너뛴 손님이 처음 본 대략 금액 → 이번에 본 항목별 금액(부가세 별도). 카드 없이 번호를 준 접수에도 같은 줄(경로마다 문자 모양이 다르지 않게)
   const cf = ctx.card || {};
@@ -1060,6 +1149,7 @@ module.exports = async function handler(req, res) {
       reply = reply.replace(LEAD_MARK_ANY, '').replace(/^([ \t]*)✅\s*/gm, '$1').replace(/\n{3,}/g, '\n\n').trim();
       if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
       const lstate = leadKind ? leadState(leadDeliveries) : null;
+      if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수)
       if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       if (lstate) meta.leadState = lstate;
       const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
@@ -1771,6 +1861,15 @@ module.exports = async function handler(req, res) {
         }
       }
       { const fixedW = fixWeekdays(reply); if (fixedW !== reply) { reply = fixedW; meta.weekdayGuard = true; } }
+      // 주소를 묻는 예시에 손님 장소 이름과 글자만 비슷한 다른 지역을 쓰면 예시를 뺌(5차 검수: 강남대학교 손님에게 "예: 서울 강남구 …")
+      {
+        const ua = allUserTexts.join(' ');
+        const fixedA = reply.split('\n').map((l) => (!/주소|위치/.test(l) ? l : l.replace(/\s?\((?:예|예시)\s?[:：)]?\s?([^)\n]{2,60})\)/g, (all, ex) => {
+          const bad = [...ex.matchAll(/([가-힣]{2,4})(구|시|군|동)(?![가-힣])/g)].some((m) => !ua.includes(m[0]) && new RegExp(m[1] + '(?!' + m[2] + ')[가-힣]').test(ua));
+          return bad ? '' : all;
+        }))).join('\n');
+        if (fixedA !== reply) { reply = fixedA; meta.addrExampleGuard = true; }
+      }
       // 고객 안내 문구(4차 검수 P2)
       {
         const okLast = [...calcs].reverse().find((c) => c && c.status === 'ok');
@@ -1815,6 +1914,7 @@ module.exports = async function handler(req, res) {
           reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
         }
       }
+      if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
       if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       if (lstate) meta.leadState = lstate;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
@@ -1865,6 +1965,12 @@ module.exports = async function handler(req, res) {
         if (timeState === 'unknown' && !/^\d{2}:\d{2}$/.test(ci.startTime || '')) delete cond.start;   // 손님이 마지막으로 시간 미정이라고 했으면 직전 시작 시각도 지움
         { const lt = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && t.input.drinkChoice && !t.duplicate).pop(); if (lt) cond.drink = String(lt.input.drinkChoice); }   // 직전에 전달한 음료 구성
         if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
+        // 직전 유효 견적의 명세(메뉴별 금액·비용·합계) — 계산 없는 턴의 알림 명세와 다음 계산의 '바뀐 내용' 비교에 씀(5차 검수 #113)
+        if (okQ) {
+          cond.items = (okQ.items || []).map((i) => ({ name: i.name, unitPrice: i.unitPrice, servings: i.servings, amount: i.amount }));
+          cond.costs = Object.fromEntries(Object.entries(okQ.costs || {}).filter(([, v]) => Number(v) > 0));
+          cond.sub = okQ.subtotal; cond.rg = okQ.regionGroup || ''; cond.trucks = okQ.trucks || 1;
+        }
         if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
         const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();
         if (leadT) { const m = leadT.input.serveTime.match(/^(\d{1,2}):(\d{2})/); cond.start = m[1].padStart(2, '0') + ':' + m[2]; }
