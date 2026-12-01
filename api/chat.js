@@ -5,6 +5,7 @@
 
 const { calculateQuote } = require('../lib/quote-engine.js');
 const { getMenuData, menuPromptText, seasonNote } = require('../lib/menu-source.js');
+const { BASIC_MENU } = require('../lib/basic-menu.js');
 const { SYSTEM_KNOWLEDGE, CLASSIC_DRINKS, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../lib/knowledge.js');
 const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, serveRange, RULES: QRULES } = require('../lib/quote-calc.js');
 const { sendLeadAlert } = require('../lib/lead-notify.js');
@@ -193,6 +194,23 @@ function drinkRequest(userTexts) {
   return { count, names, said, mismatch: names.length > 0 && names.length !== count };
 }
 
+// 손님 말에 나온 추가 요청 메뉴(기본 메뉴판 밖) 이름들 — 접수 알림 표시용
+// "꿀고구마라떼"(클래식 음료) 속 "고구마라떼"처럼 다른 말의 일부는 빼고, 기본 메뉴와 괄호 앞 이름이 같은 것("아츄(젤라또)")은 괄호 속 말도 같이 나와야 봄
+function extrasSaid(extras, userTexts) {
+  const out = [];
+  const texts = (userTexts || []).map((t) => String(t || ''));
+  for (const x of extras || []) {
+    const full = x.name.replace(/\s+/g, ''), base = full.replace(/\(.*$/, ''), inner = (full.match(/\(([^)]*)\)/) || [])[1];
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
+    const re = new RegExp('(?<![가-힣])' + [...base].map(esc).join('\\s?'));
+    const sharedBase = BASIC_MENU.some((b) => b.replace(/\s+/g, '').replace(/\(.*$/, '') === base);   // 기본 메뉴(아츄(스쿱))와 괄호 앞 이름이 겹침
+    const hit = texts.some((t) => (x.cat === '뷔페' ? /뷔페/.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
+    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페' : x.name);
+  }
+  return [...new Set(out)];
+}
+
 // 손님이 넣은 값 정리 — 담당자 문자에 줄바꿈으로 가짜 머리글·"대표 승인 완료" 같은 줄이 끼던 일 막기
 // 칸마다 줄바꿈을 공백으로, 길이 제한, 링크·머리글처럼 보이면 표시를 붙임
 function cleanLeadValue(v, max) {
@@ -330,6 +348,7 @@ async function handleLead(input, ctx = {}) {
   // 5종·6종처럼 메뉴판에 없는 가짓수를 원한 손님: 견적은 가까운 세트로 임시 계산한 것 — 손님이 원한 구성(음료 이름 전부·손님 말 그대로)을 음료 구성 칸에 보태고, 알림 맨 위에 확인 표시(이슈 #87)
   const dr = inqT ? null : drinkRequest(ctx.userTexts);
   let drinkWarn = '';
+  const warnTop = [];
   if (dr) {
     if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
     const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}${dr.mismatch ? ` (적어 주신 음료 ${dr.names.length}개 — 가짓수 확인 필요)` : ''}`;
@@ -341,13 +360,16 @@ async function handleLead(input, ctx = {}) {
     const quotedNow = calcs.some((c) => c && c.status === 'ok'), quotedBefore = (ctx.botTexts || []).some((t) => /\*\*(합계|Total)/i.test(String(t || '')));
     drinkWarn = quotedNow ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : quotedBefore ? `⚠ 음료 구성 확인 필요 — ${wish} · 이 구성으로는 아직 견적 전(앞서 안내한 견적은 이전 구성 기준)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
   } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸) · 견적은 기존 세트 기준';   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
+  // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
+  const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
+  if (xSaid.length) { tags.push('추가 요청 메뉴 — 담당자 확인'); warnTop.push(`⚠ 추가 요청 메뉴 문의: ${xSaid.join(', ')} — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인`); }
   if (/최소 금액 미달/.test(quote)) tags.push('최소 금액 미달');
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
   // 사무실 답(11-20 질문 9): "그냥 전화 주세요" 손님은 정보와 함께 담당자에게 → 상태 줄에 표시
   // 모델이 메모를 "전화 연락을 원함"·"손님이 전화 요청"처럼 여러 모양으로 써서 단어 조합으로 봄(11-23 시험에서 두 번 빠짐)
   const callNote = String(p.note || '');
   if (p.callTime || (/전화|통화/.test(callNote) && /원|요청|연락|부탁|주세요|희망/.test(callNote))) tags.push('전화 요청');
-  const warn = [];
+  const warn = [...warnTop];
   if (drinkWarn) warn.push(drinkWarn);
   if (/개인정보\s*삭제|삭제\s*요청|번호\s*(지워|삭제)/.test(p.note || '')) warn.push('⚠ 개인정보 삭제 요청 — 연락 전 처리 여부 확인');
   if (/본인 번호 아님/.test(p.note || '')) warn.push('⚠ 본인 번호 아님(손님 말) — 이 번호로 연락해도 되는지 확인');
@@ -457,7 +479,7 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(p.menu),
     quote: sheetSafe(quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
@@ -1463,4 +1485,5 @@ module.exports = async function handler(req, res) {
   }
 };
 module.exports.drinkRequest = drinkRequest;   // 시험용(손님 희망 음료 목록 파서)
+module.exports.extrasSaid = extrasSaid;   // 시험용(추가 요청 메뉴 찾기)
 module.exports.fixWeekdays = fixWeekdays;   // 시험용(요일 바로잡기)
