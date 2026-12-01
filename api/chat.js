@@ -4,7 +4,7 @@
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
 const { calculateQuote } = require('../lib/quote-engine.js');
-const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+const { getMenuData, menuPromptText, seasonNote } = require('../lib/menu-source.js');
 const { SYSTEM_KNOWLEDGE, CLASSIC_DRINKS, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../lib/knowledge.js');
 const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../lib/quote-calc.js');
 const { sendLeadAlert } = require('../lib/lead-notify.js');
@@ -775,6 +775,24 @@ module.exports = async function handler(req, res) {
       if (!english && (reply.match(/실속\s?세트|간편\s?세트|베이직\s?세트|클래식\s?세트/g) || []).filter((v, i, a) => a.indexOf(v) === i).length >= 2
         && !/menu-coffee-(set|classic)-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-set-chat\.jpg/.test(m.content))) {
         reply += '\n\n![커피·음료 세트 메뉴판](/menu-coffee-set-chat.jpg)';
+      }
+      // 커피 세트를 소개하는 답(간편·베이직·클래식을 나열, 아직 견적 전)에서 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식도 함께 주문할 수 있다는 안내와 간식 메뉴판을 한 대화에 한 번 붙임(이슈 #84)
+      // 세트를 이미 정해 견적을 받은 답에는 붙이지 않음(선택 질문을 반복하지 않게). 간식은 권하기만 하고 견적에 넣지 않음
+      if (!english && /간편/.test(reply) && /베이직/.test(reply) && /클래식/.test(reply) && !calcs.some((c) => c && c.status === 'ok')) {
+        if (!/실속/.test(reply)) {
+          const vs = ((await getMenuData()).menus || []).find((m) => /^실속세트/.test(m.name));
+          const ls = reply.split('\n'), at = ls.findIndex((l) => /간편/.test(l));
+          if (vs && at >= 0) {
+            const bullet = (ls[at].match(/^\s*(?:[-·•*]|\d+\.)\s+/) || [''])[0].replace(/\d+\./, '-');
+            ls.splice(at, 0, `${bullet}실속세트(2종) — 1잔 ${Number(vs.price).toLocaleString('ko-KR')}원${vs.note ? ` (${seasonNote(vs.note)})` : ''}`);
+            reply = ls.join('\n'); meta.valueSetGuard = true;
+          }
+        }
+        const snackShown = /menu-snack-chat\.jpg/.test(reply) || messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-snack-chat\.jpg/.test(m.content));
+        if (!snackShown) {
+          reply += (/간식/.test(reply) ? '' : '\n\n커피와 함께 간식도 같이 주문하실 수 있어요. 커피에는 츄러스를 곁들이는 조합을 추천드려요(다른 간식으로 고르셔도 돼요).') + '\n\n![간식·분식·디저트 메뉴판](/menu-snack-chat.jpg)';
+          meta.snackSuggest = true;
+        }
       }
       // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
       // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
