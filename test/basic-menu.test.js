@@ -85,3 +85,11 @@ test('접수 알림: 손님이 추가 요청 메뉴를 말했으면 맨 위 경�
   assert.match(sms[0], /⚠ 추가 요청 메뉴 문의: 버터떡 — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인/);
   assert.match(String(sheet[0].note), /\[추가 요청 메뉴\] 버터떡/);
 });
+
+test('엑셀과 보드 가격이 다른 스팸마요 덮밥은 챗봇에서만 엑셀 가격 8,000원(보드 9,000원이어도)', async () => {
+  const d = await getMenuData();
+  assert.equal(d.menus.find((m) => m.name === '스팸마요 덮밥').price, 8000);
+  const q = await calculateQuote({ items: [{ name: '스팸마요 덮밥', servings: 100 }], region: '강남구' });
+  assert.equal(q.items[0].unitPrice, 8000);
+  assert.equal(q.items[0].amount, 800000);
+});
