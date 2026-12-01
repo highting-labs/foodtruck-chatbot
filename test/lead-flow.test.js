@@ -249,6 +249,46 @@ test('최소 기준 미달: "계산이 어렵다" 대신 진행이 어려운 조
   assert.ok(!yes.meta || !yes.meta.minDeclineClose);
 });
 
+// 연락처 카드 노출 조건(이슈 #86 실무 검수): 행사 조건이 모이기 전에는 카드가 뜨지 않음 — 서버가 정함
+test('연락처 카드: 날짜·시간·전기를 받기 전에는 카드 대신 조건부터 한 번 묻고, 조건이 모였거나 이미 물었으면 카드', async () => {
+  const early = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요' }],
+    script: [tool('calculate_quote', BASIC200), text('베이직세트 200잔, 강남구로 확인했어요. 행사 날짜와 배식 시작 시각, 전기 연결 가능 여부를 알려 주시겠어요? 연락처도 남겨 주세요.')] });
+  assert.equal(early.body.card, undefined);
+  assert.ok(!/견적서를 받으실 연락처/.test(early.reply));
+  assert.ok(!/연락처도 남겨/.test(early.reply));
+  assert.ok(!/800,000/.test(early.reply));
+  assert.match(early.reply, /행사 날짜와 배식 시작 시각/);
+  assert.deepEqual(early.meta.tools[0].waitConditions, ['행사 날짜', '배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부']);
+  // 조건이 모이면 카드
+  const ready = await run({ messages: [{ role: 'user', content: '12월 20일 14시 강남구 베이직세트 200잔, 전기 됩니다' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('조건 확인했어요.')] });
+  assert.equal(ready.body.card, 'ask');
+  assert.match(ready.reply, /견적서를 받으실 연락처/);
+  // 한 번 물었는데 손님이 모른다고 하면 더 붙잡지 않고 카드
+  const asked = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요' }, { role: 'assistant', content: early.reply }, { role: 'user', content: '날짜는 아직 미정이에요' }],
+    script: [tool('calculate_quote', BASIC200), text('네, 날짜는 정해지면 알려 주세요.')] });
+  assert.equal(asked.body.card, 'ask');
+});
+
+test('접수 뒤 시작 시각 변경: 14시 → 17시는 기본 3시간 기준 17:00~20:00으로 전달되고 손님 답에도 범위가 보임', async () => {
+  // 모델이 시작 시각만 넣거나 예전 범위를 그대로 둔 경우
+  for (const serveTime of ['17:00', '14:00~17:00', undefined]) {
+    const r = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }],
+      script: [tool('submit_lead', Object.assign({ contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }, serveTime ? { serveTime } : {})), text('변경 요청을 담당자에게 전달했어요.')] });
+    assert.match(r.calls.sms[0], /날짜·시간: 17:00~20:00\(끝 시각은 기본 3시간 기준\)/, String(serveTime));
+    assert.equal(r.leads[0].input.serveTime, '17:00~20:00');
+    assert.match(r.reply, /변경 요청하신 배식 시간: 17:00~20:00/);
+  }
+  // 서버가 손님 말 그대로 대신 전달하는 경우에도 같은 범위
+  const auto = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [text('네, 확인했어요.')] });
+  assert.match(auto.calls.sms[0], /날짜·시간: 17:00~20:00/);
+  assert.match(auto.reply, /17:00~20:00/);
+  // 손님이 끝 시각을 말한 변경은 그대로
+  const explicit = await run({ messages: [...FIRST, { role: 'user', content: '시간을 17시부터 21시까지로 변경해 주세요' }],
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '17:00~21:00', changes: '배식 시간: 14:00~17:00 → 17:00~21:00' }), text('전달했어요.')] });
+  assert.match(explicit.calls.sms[0], /날짜·시간: 17:00~21:00\n/);
+});
+
 // 배식 시간 범위·트럭 배치 장소(이슈 #86)
 test('배식 시간: 시작만 말하면 기본 3시간 범위(14:00~17:00, 12:00~15:00), 끝 시각·길이를 말하면 그 값 우선', async () => {
   const at = async (extra) => calculateQuote(Object.assign({}, BASIC200, extra));
@@ -486,7 +526,7 @@ test('국제 형식(+82) 번호: 모델이 그대로 넣어도, 010으로 바꿔
 test('남의 번호만 말한 대화: 서버가 대신 접수하지 않고, 연락처 카드 단계 그대로', async () => {
   const r = await run({
     messages: [{ role: 'user', content: '베이직세트 200잔 강남구요. 행사장 관리실 번호는 02-123-4567이에요' }],
-    script: [tool('calculate_quote', BASIC200), text('베이직세트 200잔, 강남구로 확인했어요.')],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('베이직세트 200잔, 강남구로 확인했어요.')],   // 행사 조건이 모인 상태(카드 단계)
   });
   assert.equal(r.calls.sms.length, 0);
   assert.equal(r.calls.sheet.length, 0);

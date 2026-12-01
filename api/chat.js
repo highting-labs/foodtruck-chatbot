@@ -6,7 +6,7 @@
 const { calculateQuote } = require('../lib/quote-engine.js');
 const { getMenuData, menuPromptText, seasonNote } = require('../lib/menu-source.js');
 const { SYSTEM_KNOWLEDGE, CLASSIC_DRINKS, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../lib/knowledge.js');
-const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../lib/quote-calc.js');
+const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, serveRange, RULES: QRULES } = require('../lib/quote-calc.js');
 const { sendLeadAlert } = require('../lib/lead-notify.js');
 const { logLead } = require('../lib/sheet-log.js');
 const { logChat } = require('../lib/chat-log.js');
@@ -259,7 +259,19 @@ async function handleLead(input, ctx = {}) {
   const quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
   // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
   { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
-  const when = [p.eventDate, p.serveTime].filter(Boolean).join(' ');
+  // 접수 뒤 손님이 배식 시작 시각만 바꿨으면(끝 시각·길이를 말하지 않음) 기본 3시간으로 범위를 다시 잡음: 14시 → 17시면 17:00~20:00(이슈 #86 실무 검수)
+  if (p.isUpdate && p.changes && !calcs.some((c) => c && c.status === 'ok' && c.serveTime)) {
+    const src = String(p.changes).replace(/손님 말 그대로:/, '');
+    const explicitEnd = /~|까지|\d\s*시간/.test(src);
+    const times = [...src.matchAll(/(\d{1,2})\s*(?::\s*(\d{2})|시(?:\s*(\d{1,2})\s*분)?)/g)].map((m) => String(Number(m[1])).padStart(2, '0') + ':' + String(Number(m[2] || m[3] || 0)).padStart(2, '0')).filter((t) => Number(t.slice(0, 2)) <= 24);
+    if (!explicitEnd && times.length && /시간|시각|시작|배식|\d\s*시/.test(src)) {
+      const start = times[times.length - 1], range = serveRange(start, QRULES.BASE_HOURS);
+      const cur = String(p.serveTime || ''), [cs, ce] = cur.split('~');
+      if (range && (!cur.includes('~') || cs !== start || cs === ce)) { p.serveTime = range; p.serveTimeBasis = 'default3h'; }
+      else if (range && cur === range) p.serveTimeBasis = 'default3h';
+    }
+  }
+  const when = [p.eventDate, p.serveTime].filter(Boolean).join(' ') + (p.serveTimeBasis === 'default3h' && p.serveTime ? '(끝 시각은 기본 3시간 기준)' : '');
   const org = [p.company, p.contactPerson].filter(Boolean).join(' ');
   const who = [org, p.contactName && !org.includes(p.contactName) ? p.contactName : ''].filter(Boolean).join(' / ');   // 회사명이 있어도 손님 이름이 빠지지 않게
   const auto = p.contactName === '(앞 접수와 같은 손님)';
@@ -774,9 +786,20 @@ module.exports = async function handler(req, res) {
             if (gate && out.status === 'ok') {
               const rough = roughAmount(out), c = calcs[calcs.length - 1];
               c._gate = gate; c._rough = rough; meta.tools[meta.tools.length - 1].gate = gate;
+              // 연락처 카드는 행사 조건(날짜·장소·배식 시작 시각·전기)이 모인 뒤에만 띄움(이슈 #86 실무 검수: 조건을 받기도 전에 카드가 먼저 뜸)
+              // 서버가 정함: 아직 없는 조건이 있고 챗봇이 그 조건을 물은 적이 없으면 카드 대신 그것부터 한 번 묻게 함. 한 번 물은 뒤에는(손님이 모른다고 해도) 카드로 넘어감
+              const need = [];
+              if (!cin.eventDate) need.push('행사 날짜');
+              if (!String(cin.region || '').trim()) need.push('행사 장소 정확한 주소');
+              if (!cin.startTime) need.push('배식 시작 시각(기본 제공 3시간)');
+              if (cin.powerAvailable === undefined) need.push('전기(220V) 연결 가능 여부');
+              const askedConditions = messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /날짜/.test(m.content) && /시간|시각/.test(m.content));
+              if (gate === 'ask' && need.length && !askedConditions && !cardShown) { c._wait = true; meta.tools[meta.tools.length - 1].waitConditions = need; }
               const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
-              out = gate === 'ask'
+              out = c._wait
+                ? Object.assign(base, { status: 'need_conditions', missing: c._wait && meta.tools[meta.tools.length - 1].waitConditions, message: `[봇에게] 계산은 됐지만 행사 조건이 아직 덜 모였어요. 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분 등)을 한 줄로 확인한 뒤, 아직 없는 것만 한 번에 물어보세요: ${meta.tools[meta.tools.length - 1].waitConditions.join(' / ')}. "모르시면 비워 두셔도 돼요"를 덧붙이세요. 연락처는 아직 묻지 마세요. 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.` })
+                : gate === 'ask'
                 ? Object.assign(base, { status: 'contact_first', message: '[봇에게] 계산은 끝났어요. 연락처를 받기 전이라 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분·지역·날짜)만 한두 줄로 확인하고 끝내세요. 연락처·contact를 묻거나 필요하다고 말하는 문장은 쓰지 말고(화면이 연락처 카드를 띄움), 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.' })
                 : Object.assign(base, { status: 'range_only', approx: english ? `about ${rough[0].toLocaleString('en-US')} KRW (estimate)` : `대략 ${rough[0] / 10000}만 원(확정 전)`,
                   message: '[봇에게] 손님이 연락처 카드를 건너뛰었어요. approx 대략 금액만 그대로 보여 주세요(범위로 바꾸지 말 것). 항목별 금액·단가 곱셈·**합계** 줄은 쓰지 말고, 연락처를 다시 권하지 마세요(화면에 견적서 받기 버튼이 남아 있음). 손님이 연락처를 남기기 싫다고 했어도 대표번호를 붙이지 말고 이 금액으로 답하세요. 손님이 항목별 금액·출장비를 물으면 계산이 안 된 것처럼 말하지 말고 "항목별 금액은 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드려요"라고 이유를 말하세요. 할인 이야기는 손님이 묻기 전에는 하지 마세요. 손님 언어로 답하세요(영어 손님이면 영어).' });
@@ -1038,7 +1061,11 @@ module.exports = async function handler(req, res) {
       // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
       let card = null;
       if (gate && !meta.lead) {
-        const askNow = calcs.some((c) => c._gate === 'ask'), rangeNow = calcs.some((c) => c._gate === 'range');
+        const askNow = calcs.some((c) => c._gate === 'ask' && !c._wait), rangeNow = calcs.some((c) => c._gate === 'range');
+        // 조건을 먼저 묻는 답(카드 전): 모델이 쓴 연락처 요청 문장은 뺌 — 조건이 모인 뒤 카드가 받음
+        if (gate === 'ask' && !askNow && !cardShown && calcs.some((c) => c._wait)) {
+          reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
+        }
         if (gate === 'ask' && (askNow || cardShown)) {
           // 카드를 이미 본 손님이 답하지 않고 질문을 이어 가면 큰 카드를 다시 띄우지 않고 작은 버튼 두 개만(시험 세션: 카드 반복 31/35)
           // 단, 손님이 진행하겠다고 하면 큰 카드를 다시 띄우고 모델의 연락처 요청 글은 그대로 둠
@@ -1136,6 +1163,17 @@ module.exports = async function handler(req, res) {
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
         leadKind = leadKind || 'new';
+      }
+      // 접수 뒤 시작 시각만 바꾼 변경: 손님 답에도 바뀐 배식 시간 범위(기본 3시간 기준)를 한 줄로 알림 — 끝 시각이 이미 보이면 덧붙이지 않음
+      {
+        const lt = meta.tools.filter((t) => t.name === 'submit_lead' && !t.duplicate && t.input && t.input.serveTimeBasis === 'default3h' && /~/.test(t.input.serveTime || '')).pop();
+        if (lt) {
+          const end = lt.input.serveTime.split('~')[1], eh = Number(end.slice(0, 2));
+          if (!(reply.includes(end) || new RegExp('(^|\\D)' + eh + '\\s?시').test(reply))) {
+            reply += '\n\n' + (english ? `Requested serving time: ${lt.input.serveTime} (end time based on the standard 3 hours — tell us if it differs).` : `변경 요청하신 배식 시간: ${lt.input.serveTime} (끝 시각은 기본 제공 3시간 기준이에요. 다르면 말씀해 주세요.)`);
+            meta.changeTimeGuard = true;
+          }
+        }
       }
       // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
       if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
