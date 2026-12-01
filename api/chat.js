@@ -66,7 +66,7 @@ const tools = [
   },
   {
     name: 'submit_lead',
-    description: '고객이 상담을 원하거나 연락처를 남겼을 때 호출한다. 담당자에게 상담 리드를 문자로 전달하고, 보드에서 행사·견적서를 만들 때 이 값을 그대로 쓴다. 연락처(전화번호)를 받으면 바로 호출한다. 성함(회사명)을 아직 모르면 contactName에 "미기재"로 넣고 호출한 뒤 성함을 한 번만 묻는다. 이후 견적서 정보(회사명·담당자·이메일·주소·결제방식 등)를 더 받으면 지금까지 받은 값 전부를 담아 isUpdate:true로 한 번 더 호출한다.',
+    description: '고객이 상담을 원하거나 연락처를 남겼을 때 호출한다. 담당자에게 상담 리드를 문자로 전달하고, 보드에서 행사·견적서를 만들 때 이 값을 그대로 쓴다. 연락처(전화번호)를 받으면 바로 호출한다. 성함(회사명)을 아직 모르면 contactName에 "미기재"로 넣고 호출한 뒤 성함을 한 번만 묻는다. 이후 견적서 정보(회사명·담당자·이메일·주소·결제방식 등)를 더 받으면 지금까지 받은 값 전부를 담아 isUpdate:true로 한 번 더 호출한다. 접수한 뒤 손님이 이미 말한 내용(행사 시간·날짜·장소·메뉴·수량 등)을 바꾸면 바뀐 값 전부를 담아 isUpdate:true로 호출하고 changes에 무엇이 어떻게 바뀌었는지 적는다.',
     input_schema: {
       type: 'object',
       properties: {
@@ -87,6 +87,7 @@ const tools = [
         drinkChoice: { type: 'string', description: '커피 세트 음료 구성. 베이직(7종): 손님이 고른 음료 / 기본으로 확정했으면 "기본 구성(확정): …" / 고르지 않았으면 "기본 구성(임시) · 담당자 확인". 실속(2종)·간편(4종): "기본 구성(확정): …". 간편 음료 변경 요청이나 5종·6종 같은 문의가 있었으면 "변경 문의: (내용) · 담당자 확인". 클래식(15종): 고른 음료 또는 "15종 미정 · 담당자와 정하기". 커피 세트가 없으면 비움' },
         callTime: { type: 'string', description: '손님이 먼저 말한 통화 편한 시간대(예: 오후 2~5시). 묻지 말고 손님이 말했을 때만' },
         isUpdate: { type: 'boolean', description: '이 대화에서 submit_lead를 이미 한 번 불렀고, 정보를 보태려고 다시 부르는 경우에만 true. 처음 부르면 넣지 않음' },
+        changes: { type: 'string', description: '접수한 뒤 손님이 이미 접수된 내용을 바꿔 달라고 했을 때만. "무엇: 이전 → 변경" 모양으로, 여러 개면 쉼표로 (예: "배식 시작 시각: 14시 → 17시", "장소: 수원역 광장 → 수원시청 앞"). 이전 값을 모르면 "배식 시작 시각: 17시로 변경". 이름·이메일처럼 처음 보태는 정보는 여기에 넣지 않음' },
       },
       required: ['contactName'],
     },
@@ -107,19 +108,41 @@ const roughAmount = (c) => [man(c.subtotal, true)];
 
 // 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
 // (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
-const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐어요', koUpdate: '✅ 추가 정보 전달 완료 — 담당자에게 전달됐어요', en: '✅ Your request has been sent to our staff.' };
+const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐어요', koUpdate: '✅ 추가 정보 전달 완료 — 담당자에게 전달됐어요', koChange: '✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been sent to our staff.' };
 // 담당자 알림(문자·슬랙)은 실패했지만 기록(구글 시트·보드 상담 기록)에는 남은 접수 — "전달됐어요"라고 하지 않음(11-27)
-const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
+const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
 const LEAD_FAIL = { ko: '죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 1877-6901로 연락 주세요.', en: 'Sorry, your request could not be delivered just now. Please send it again in a moment or call us at 1877-6901.' };
-const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'update' ? M.koUpdate : M.ko; };
+const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
 const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.sheet === 'ok') ? 'stored' : 'pending');
 // 판단은 챗봇 답의 '마지막 줄'이 표시 줄과 정확히 같을 때만 — 모델이 문장 안에서 인용하거나 손님이 붙여 넣은 문구로 잘못 판단하지 않게
 // (예전의 "접수됐어요" 같은 문장 판단은 모델이 접수 없이 말해도 걸려서 쓰지 않음)
 const LEAD_MARKS = [...Object.values(LEAD_MARK), ...Object.values(LEAD_MARK_STORED)];
 const endsWithLeadMark = (s) => { const ls = String(s || '').trim().split('\n'); return LEAD_MARKS.includes(ls[ls.length - 1].trim()); };
-const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
+const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|변경 요청 전달 완료|변경 요청 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
+
+// 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
+const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
+const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|수량|인분|인원|\d+\s*(명|잔|개)/;
+const CHANGE_EN = /\b(change|reschedul\w*|move|switch|instead|postpone|push back|bring forward)\b/i;
+const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|people|guests?|cups?|\d{1,2}\s?(am|pm)|\d{1,2}:\d{2})\b/i;
+// 묻기만 하는 말("메뉴 바꿀 수 있나요?", "날짜 변경도 가능한가요?", "시간 변경하면 추가 비용 있나요?")은 변경 요청이 아님 — 바꿀 값(숫자·"○○(으)로")이 없는 질문은 뺌
+// ("14시에서 17시로 변경 가능할까요?"처럼 바꿀 값이 있으면 질문 모양이어도 변경 요청)
+const isQuestion = (s) => /[?？]\s*$|(나요|가요|까요|ㄹ까요|을까요|는지요?|can i|could i|is it possible|how much)[\s.!~]*$/i.test(String(s || '').trim());
+const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''));
+const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
+// 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
+const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
+// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 접수 표시로 끝났으면 이미 전달된 내용
+const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
+function alreadyDelivered(messages) {
+  const lastIdx = messages.map((m) => m.role).lastIndexOf('user');
+  if (lastIdx < 0) return false;
+  const key = sameText(messages[lastIdx].content);
+  if (key.length < 10) return false;
+  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithLeadMark(messages[i + 1].content));
+}
 
 // 손님이 넣은 값 정리 — 담당자 문자에 줄바꿈으로 가짜 머리글·"대표 승인 완료" 같은 줄이 끼던 일 막기
 // 칸마다 줄바꿈을 공백으로, 길이 제한, 링크·머리글처럼 보이면 표시를 붙임
@@ -217,7 +240,8 @@ async function handleLead(input, ctx = {}) {
 
   // 담당자가 문자 첫머리만 보고 무슨 건인지·무엇을 조심할지 알게(페르소나 시험: 삭제 요청·남의 번호가 문의 줄에 묻힘)
   const nth = history.filter((h) => endsWithLeadMark(h)).length;   // 이 대화에서 앞서 접수된 횟수
-  const tags = [auto ? '견적 변경(자동 전달)' : p.isUpdate ? '정보 추가' : '신규'];
+  const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
+  const tags = [auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
   if (p.contactName === '미기재' && !org) tags.push('이름 미확인');
   // 간편세트 음료 변경 요청, 5종·6종 같은 문의 — 챗봇은 "담당자가 확인해서 알려 드린다"고만 답했으므로 담당자가 답해야 함(사용자 결정 11-27)
   if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
@@ -260,7 +284,7 @@ async function handleLead(input, ctx = {}) {
   // 이번 견적이 앞서 보여 준 안 중 하나와 같으면 변경 아님(날짜만 고친 추가 접수 등)
   const sameAsShown = nowNums && lastSums.some((n) => fmt(n) === fmt(nowNums));
   const change = p.isUpdate && lastSum && nowNums && !sameAsShown ? `변경: 견적 ${lastSums.length > 1 ? '(앞서 비교한 안 중) ' : ''}${fmt(lastSum)} → ${fmt(nowNums)}` : '';
-  if (change && !auto) tags[0] = '견적 변경';
+  if (change && !auto) tags[0] = isChange ? '변경 요청 · 견적 변경' : '견적 변경';
   // 견적서 칸 중 전기·출력물은 계산에 넣은 조건으로 고정 칸(손님이 말 안 했으면 확인 필요)
   const ci = (lc && lc._input) || {};
   const power = !lc ? '' : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
@@ -278,8 +302,9 @@ async function handleLead(input, ctx = {}) {
   if (!lc || banner.startsWith('확인')) missing.push('출력물(현수막)');
 
   const lines = [
-    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · 추가 정보${nth ? ` ${nth}차` : ''}]` : '[푸드트럭하우스 챗봇 상담 신청]',
+    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}]` : '[푸드트럭하우스 챗봇 상담 신청]',
     `상태: ${tags.join(' · ')}`,
+    ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
     ...warn,
     ...(change ? [change] : []),
     ...(!auto && missing.length ? [`견적서 빈 칸: ${missing.join(', ')}`] : []),
@@ -314,6 +339,7 @@ async function handleLead(input, ctx = {}) {
   const norm = (s) => String(s).replace(/\s/g, '').replace(/\d{4}-/g, '');   // 연도 보정으로 연도만 달라진 건 같은 글로 봄
   if (p.datetime && (!when || norm(p.datetime) !== norm(when))) lines.push(`일정: ${p.datetime}`);   // 날짜·시간 줄과 같은 글일 때만 생략(여러 날 일정 등은 남김)
   if (p.note) lines.push(`문의: ${p.note}`);
+  if (ctx.sessionId) lines.push(`상담 번호: ${String(ctx.sessionId).slice(0, 8)}`);   // 최초 접수와 변경 요청·추가 정보를 같은 건으로 묶어 보게(같은 대화면 같은 번호)
 
   const res = await sendLeadAlert(lines.join('\n'));
 
@@ -326,12 +352,12 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(p.menu),
     quote: sheetSafe(quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
   // 문자·슬랙이 안 나가면 담당자가 접수를 모름 → 장애 채널로 바로 알림(손님 이름·번호는 빼고). 시트 기록 결과도 같이 적음
-  if (!res.ok) await alertFailure('sms', { where: '챗봇 접수', reason: `${res.reason || '-'} / 구글 시트 기록: ${delivery.sheet === 'ok' ? '됨' : delivery.sheet === 'skip' ? '설정 없음' : '실패'}`, sessionId: ctx.sessionId, summary: [p.menu, p.region, p.isUpdate ? '추가 정보' : '신규'].filter(Boolean).join(' · ') });
+  if (!res.ok) await alertFailure('sms', { where: '챗봇 접수', reason: `${res.reason || '-'} / 구글 시트 기록: ${delivery.sheet === 'ok' ? '됨' : delivery.sheet === 'skip' ? '설정 없음' : '실패'}`, sessionId: ctx.sessionId, summary: [p.menu, p.region, isChange ? '변경 요청' : p.isUpdate ? '추가 정보' : '신규'].filter(Boolean).join(' · ') });
 
   // 값의 출처 구분(보드 상담 기록 meta에만 덧붙임 — 기존 칸은 그대로): 손님이 말한 값 / 계산기가 낸 값 / 챗봇이 기본으로 둔 값 / 담당자가 확인할 것
   const said = {};
@@ -439,7 +465,8 @@ module.exports = async function handler(req, res) {
     let leadSent = messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content));   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
     const leadBefore = leadSent;   // 이번 요청 전에 이미 접수된 대화인지(견적 변경 자동 전달 판단용)
     // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
-    const leadNote = leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 내부 도구 이름은 말하지 않습니다.' }] : [];
+    const leadNote = leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
+    const resent = leadSent && alreadyDelivered(messages);   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음
     // 앞서 견적에 쓴 지역(출장비 줄)을 알려 줌 — 메뉴를 바꾸면 이미 받은 지역을 다시 묻던 일(운영 시험 11-23: 커피 → 핫도그로 바꾸자 "수원"을 다시 물음)
     const regionHits = [...messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n')
       .matchAll(/(?:출장비|Travel fee)\s?\(([^),]+)/gi)].map((m) => m[1].trim());
@@ -576,6 +603,10 @@ module.exports = async function handler(req, res) {
             const botTexts = [...history, ...preTexts];
             const leadKey = JSON.stringify(Object.assign({}, input, { isUpdate: undefined }));
             const dup = leadKey === lastLeadKey && lastLeadOut;   // 같은 답 안에서 같은 내용을 또 접수하려 하면 다시 보내지 않음
+            if (resent && input.isUpdate && !dup) {   // 앞서 같은 말로 이미 전달됨 — 담당자에게 같은 알림이 두 번 가지 않게
+              meta.tools.push({ name: 'submit_lead', input, status: 'submitted', duplicate: true, resent: true });
+              return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify({ status: 'already_sent', message: '[봇에게] 손님이 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요(이미 담당자에게 전달돼 있음). "앞서 말씀하신 내용은 이미 담당자에게 전달돼 있어요"라고 답하세요.' }) };
+            }
             const full = dup ? lastLeadOut : await handleLead(input, { dateNote: fd.note, botTexts, calcs, history, sessionId, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
             if (!dup) { leadDeliveries.push(full.delivery); lastLeadKey = leadKey; lastLeadOut = full; }
             out = { status: full.status, message: dup ? '[봇에게] 방금 같은 내용으로 이미 접수했어요. 다시 접수하지 않았어요.' : full.message };
@@ -590,7 +621,7 @@ module.exports = async function handler(req, res) {
             out = Object.assign({}, out, { reminder: '[봇에게] 손님의 마지막 말에 질문(결제·가격·가능 여부 등)이 있었다면 답의 첫 줄에서 그 질문에 먼저 답한 뒤 접수 안내를 하세요.' });
             meta.tools.push(Object.assign({ name: 'submit_lead', input, status: out.status, capacity: cap ? cap.level : undefined }, leadMeta));
             meta.lead = true;
-            leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : 'update';   // 답 끝 접수 표시 줄 고르기
+            leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : input.changes || leadKind === 'change' ? 'change' : 'update';   // 답 끝 접수 표시 줄 고르기
           } else {
             out = { error: 'unknown tool' };
           }
@@ -753,14 +784,20 @@ module.exports = async function handler(req, res) {
       const lastCalc = calcs.filter((c) => c && c.status === 'ok').pop();
       // 부가세만 묻는 등 같은 금액으로 다시 계산한 경우는 보내지 않음(앞서 안내한 합계 줄 중 숫자가 같은 게 있으면)
       const digits = (s) => String(s || '').replace(/[^\d~]/g, '');
-      const prevSums = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n').match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
+      // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 마지막 접수 표시가 붙은 답(그 답에 합계가 없으면 그 앞의 가장 가까운 합계)
+      // (전에는 대화 앞부분 아무 합계와 비교해, 옵션을 뺐다가·수량을 되돌려 예전 금액으로 돌아가면 전달되지 않았음 — 12-01 테스터)
+      const botMsgs = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+      let prevSums = [];
+      for (let k = botMsgs.map(endsWithLeadMark).lastIndexOf(true); k >= 0 && !prevSums.length; k--) prevSums = botMsgs[k].match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
       const sameQuote = lastCalc && prevSums.some((l) => digits(l) === digits(lastCalc.summaryLine));
       // 같은 답에서 서로 다른 견적을 여럿 계산했으면 손님이 고르기 전의 비교(예: 발전기·현수막을 넣으면 얼마) → 자동 전달 안 함(HKM-FS-14)
       const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => c.summaryLine)).size;
       // 메뉴·인분이 앞서 보여 준 그대로면(현수막·발전기 같은 옵션만 넣어 본 계산) 손님이 바꾼 게 아님 → 자동 전달 안 함
       const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
       const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
-      if (leadBefore && !meta.lead && lastCalc && !sameQuote && shownOptions <= 1 && !sameItems) {
+      const changeSaid = leadBefore && looksLikeChange(lastUserText);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
+      // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
+      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
         const phones = own.phones;   // 남의 번호로 말한 것은 빼고
         const input = {
           contactName: '(앞 접수와 같은 손님)',
@@ -770,13 +807,31 @@ module.exports = async function handler(req, res) {
           region: lastCalc.region || '',
           note: '손님이 접수 뒤 견적을 바꿈(챗봇이 바뀐 견적으로 자동 전달)',
           isUpdate: true,
+          ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
         const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
-        leadKind = leadKind || 'update';
+        leadKind = leadKind || (changeSaid ? 'change' : 'update');
+      }
+      // 접수 뒤 손님이 시간·날짜·장소 등을 바꿔 달라고 했는데(금액은 그대로) 모델이 다시 전달하지 않았으면 서버가 손님 말 그대로 전달 — 담당자가 변경을 모르는 일 막기(12-01)
+      if (changeSaid && !meta.lead && !resent) {
+        const input = {
+          contactName: '(앞 접수와 같은 손님)',
+          phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
+          email: own.emails[0] || '',
+          note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달) — 바뀐 값은 상담 기록에서 확인',
+          changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200),
+          isUpdate: true,
+        };
+        const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId });
+        leadDeliveries.push(out.delivery);
+        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+        meta.lead = true;
+        leadKind = leadKind || 'change';
       }
       // 손님이 번호·이메일을 줬는데 모델이 접수(submit_lead)를 빠뜨렸으면 서버가 대신 접수 — 접수 손실 막기
       // (회귀 재생 11-26: 번호를 받고 견적만 보여 준 뒤, 다음 답에서 도구 없이 "접수해 두었어요"라고 함)
@@ -806,7 +861,8 @@ module.exports = async function handler(req, res) {
       reply = reply.replace(/^([ \t]*)✅\s*/gm, '$1');
       // 모델이 접수 표시 문장을 그대로 썼으면(✅만 빠진 같은 문장) 줄째 뺌 — 서버 줄과 같은 문장이 두 번 보이던 일(FC-FS-05)
       const markTexts = LEAD_MARKS.map((t) => t.replace(/^✅\s*/, ''));
-      reply = reply.split('\n').filter((l) => !markTexts.includes(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      // 모델이 표시 줄을 흉내 낸 줄("변경 요청 접수 완료 — 담당자에게 전달됐어요")도 뺌 — 서버 줄과 같은 뜻이 두 줄로 보이던 일(12-01 테스터)
+      reply = reply.split('\n').filter((l) => !markTexts.includes(l.trim()) && !/^\s*(상담|추가 정보|변경 요청)\s?(접수|전달)\s?완료\s*[—–-]/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       // 접수 표시는 실제 상태대로: 알림이 갔으면 "전달됐어요", 알림은 실패했지만 시트에 남았으면 "확인 후 연락", 시트도 안 됐으면 아래에서 상담 기록 저장 결과로 정함
       const lstate = leadKind ? leadState(leadDeliveries) : null;
       // 위 장치들이 문장을 빼다 답이 통째로 비는 일 막기(예: 모델 답이 연락처 요청 한 문장뿐 — 11-27 시험에서 빈 답이 나감)
