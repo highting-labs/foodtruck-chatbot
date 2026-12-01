@@ -666,6 +666,13 @@ module.exports = async function handler(req, res) {
         const saidUnknown = /몰라|모르|미정|아직|정해지지|정해진\s?게\s?없|확인\s?중|나중에\s?(정|알려)/.test(userAll);
         const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim() && (!UNDECIDED.test(v) || saidUnknown)) out[k] = cleanLeadValue(v, 200); }); return out; };
         let slots = {}, noted = false;
+        // 분류되기 전 턴에 손님이 말한 숫자 정보도 칸에 넣음 — 모델이 note_inquiry에 빠뜨려 같은 것을 다시 묻던 일(테스터 G08-02-S: 1턴의 "방문객 1,000명"을 3~5턴에 다시 물음)
+        if (T === 'sales') {
+          const vis = userAll.match(/(?:방문객|관람객|유동\s?인구|인원|손님)[^\d\n]{0,12}(?:약\s?)?([\d,]+\s?(?:만\s?)?명)|(?:약\s?)?([\d,]+\s?(?:만\s?)?명)\s?(?:정도|가량|내외|예상|쯤|이상)?[^\n]{0,6}(?:방문|올|오|예상)/);
+          if (vis) slots.visitors = (vis[1] || vis[2]).replace(/\s/g, '');
+          const tr = userAll.match(/(?:트럭|푸드트럭|차량)\s?(\d+)\s?대|(\d+)\s?대\s?(?:정도\s?)?(?:희망|섭외|필요|정도)/);
+          if (tr) slots.trucks = (tr[1] || tr[2]) + '대 희망';
+        }
         const history = prevBot;
         const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText() }, ...leadNote];
         const ROUNDS = 3;
@@ -1324,6 +1331,13 @@ module.exports = async function handler(req, res) {
         reply = hasPhone ? (english ? 'Got it. Is there anything else you would like to add or change?' : '확인했어요. 더 알려 주실 내용이나 바꿀 부분이 있으면 말씀해 주세요.')
           : (english ? 'Got it. Please leave a phone number or email where we can send the quote.' : '확인했어요. 견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주시겠어요?');
         meta.emptyReplyGuard = true;
+      }
+      if (leadKind && meta.tools.some((t) => t.name === 'submit_lead' && /^(submitted|received)$/.test(t.status) && !t.duplicate)) {
+        const REASK = /(번호|연락처|이메일)[^.?!\n]{0,40}(빠진|틀린|맞지\s?않|다시\s?(한\s?번\s?)?(알려|확인|적어|남겨)|확인해\s?주시)|한\s?자리[^.?!\n]{0,10}빠진/;
+        // 재요청 문장 바로 뒤의 "다시 알려 주시겠어요?"처럼 번호라는 말 없이 다시 묻는 질문도 함께 뺌
+        const AGAIN = /다시\s?(한\s?번\s?)?(알려|확인|적어|남겨)|확인\s?부탁/;
+        const cut = reply.split('\n').map((l) => { if (!REASK.test(l)) return l; let drop = false; return l.split(/(?<=[.?!])\s+/).filter((sn) => { if (REASK.test(sn)) { drop = true; return false; } if (drop && AGAIN.test(sn)) return false; drop = false; return true; }).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut !== reply) { reply = cut || reply; meta.reaskAfterLeadGuard = true; }
       }
       if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       if (lstate) meta.leadState = lstate;
