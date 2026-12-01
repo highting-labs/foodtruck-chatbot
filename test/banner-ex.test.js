@@ -30,12 +30,12 @@ async function run({ messages, script, state }) {
   return (res.body && res.body.reply) || '';
 }
 const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
-const PICS = /!\[9호 차량 예시 — 좌·우만 기본 현수막\]\(\/banner-ex-t09-sides-chat\.jpg\) !\[9호 차량 예시 — 4곳 모두 기본 현수막\]\(\/banner-ex-t09-full-chat\.jpg\) !\[12호 차량 예시 — 좌·우만 기본 현수막\]\(\/banner-ex-t12-sides-chat\.jpg\) !\[12호 차량 예시 — 4곳 모두 기본 현수막\]\(\/banner-ex-t12-full-chat\.jpg\)/;
+const PICS = /!\[9호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/banner-ex-t09-sides-chat\.jpg\) !\[9호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/banner-ex-t09-custom-chat\.jpg\) !\[12호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/banner-ex-t12-sides-chat\.jpg\) !\[12호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/banner-ex-t12-custom-chat\.jpg\)/;
 const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true };
 const QUOTE = '- 베이직세트(커피음료 7종) 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)\n\n트럭에 행사용 현수막을 붙여 드려요. 상단·중앙은 서비스로 들어가요. 그 외에 좌·우 옆면이나 X배너에도 현수막을 다실 생각 있으세요? 추가는 1장당 20,000원이에요.\n![푸드트럭 현수막 위치 안내](/banner-guide-chat.jpg)';
 
 test('사진 파일: 채팅용·확대용 8개가 있고 채팅용은 150KB 이하', () => {
-  for (const v of ['t09', 't12']) for (const k of ['sides', 'full']) {
+  for (const v of ['t09', 't12']) for (const k of ['sides', 'custom']) {
     const chat = path.join(__dirname, '..', `banner-ex-${v}-${k}-chat.jpg`), zoom = path.join(__dirname, '..', `banner-ex-${v}-${k}-zoom.jpg`);
     assert.ok(fs.existsSync(chat) && fs.existsSync(zoom), chat);
     assert.ok(fs.statSync(chat).size < 150 * 1024, 'chat size ' + chat);
@@ -45,7 +45,7 @@ test('사진 파일: 채팅용·확대용 8개가 있고 채팅용은 150KB 이�
 
 test('처음 항목별 견적: 답 끝에 안내 문구와 예시 4장(한 줄), 위치 그림은 빼고 견적 질문은 그대로', async () => {
   const r = await run({ messages: [U('베이직 200잔 12월 12일 강남구 14시, 전기 돼요. 010-5555-0199')], script: [tool('calculate_quote', CALC), text(QUOTE)] });
-  assert.match(r, /별도 디자인 요청이 없으시면 기본 현수막 디자인으로 준비해 드려요\. 아래는 차량별 현수막 적용 예시예요\. 기본 디자인은 샘플 시안 중 랜덤으로 배치되고, 실제 배정 차량과 디자인은 담당자가 확인 후 정해요\./);
+  assert.match(r, /별도 디자인 요청이 없으시면 기본 현수막 디자인으로 준비해 드려요\. 아래는 차량별 예시예요 — 좌·우만 기본 디자인인 경우\(상단·중앙은 행사 디자인\)와 4곳 모두 행사 디자인으로 따로 제작한 경우예요\. 기본 디자인은 샘플 시안 중 랜덤으로 배치되고, 실제 배정 차량과 디자인은 담당자가 확인 후 정해요\./);
   assert.match(r, PICS);
   assert.doesNotMatch(r, /banner-guide-chat\.jpg/);
   assert.match(r, /추가는 1장당 20,000원이에요/);   // 견적 규칙·질문은 그대로
