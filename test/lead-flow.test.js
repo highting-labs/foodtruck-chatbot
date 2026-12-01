@@ -140,6 +140,36 @@ test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
   assert.equal(sideBannerCost(0, 3, 20000), 0);
 });
 
+// 커피차 소개(이슈 #84): 실속 2종 포함 4세트 + 간식 안내
+test('커피차 소개: 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식 안내·간식 메뉴판을 한 번 붙임', async () => {
+  const intro = '커피차 세트는 이렇게 있어요.\n- 간편세트(4종) — 1잔 3,000원\n- 베이직세트(7종) — 1잔 3,500원\n- 클래식세트(15종) — 1잔 4,000원\n어떤 세트가 좋으세요?';
+  const r = await run({ messages: [{ role: 'user', content: '커피차 문의드려요' }], script: [text(intro)] });
+  const lines = r.reply.split('\n');
+  const v = lines.findIndex((l) => /실속세트\(2종\) — 1잔 [\d,]+원/.test(l));
+  assert.ok(v >= 0 && v < lines.findIndex((l) => /간편세트/.test(l)));   // 실속 → 간편 순서
+  assert.match(lines[v], /아메리카노/);   // 사무실 기본 구성
+  assert.match(r.reply, /커피와 함께 간식도 같이 주문하실 수 있어요\. 커피에는 츄러스/);
+  assert.match(r.reply, /menu-snack-chat\.jpg/);
+  assert.match(r.reply, /menu-coffee-set-chat\.jpg/);
+  assert.equal(r.calls.model, 1);   // 간식을 견적에 넣는 계산은 없음
+  // 이미 간식 메뉴판을 보여 준 대화면 다시 붙이지 않음
+  const again = await run({ messages: [{ role: 'user', content: '커피차 문의드려요' }, { role: 'assistant', content: r.reply }, { role: 'user', content: '세트 다시 알려 주세요' }], script: [text(intro)] });
+  assert.equal((again.reply.match(/menu-snack-chat\.jpg/g) || []).length, 0);
+  assert.match(again.reply, /실속세트\(2종\)/);
+});
+
+test('커피차 소개: 4세트를 다 적은 답은 그대로, 세트를 정해 견적을 받은 답에는 간식 권유를 붙이지 않음', async () => {
+  const full = '- 실속세트(2종) — 1잔 2,500원\n- 간편세트(4종) — 1잔 3,000원\n- 베이직세트(7종) — 1잔 3,500원\n- 클래식세트(15종) — 1잔 4,000원\n간식도 같이 주문하실 수 있어요.';
+  const a = await run({ messages: [{ role: 'user', content: '커피차 가격 알려 주세요' }], script: [text(full)] });
+  assert.equal((a.reply.match(/실속세트/g) || []).length, 1);
+  assert.ok(!a.meta.valueSetGuard);
+  assert.equal((a.reply.match(/간식도 같이 주문/g) || []).length, 1);
+  const quoted = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원**\n간편세트·클래식세트로 바꾸실 수도 있어요.')] });
+  assert.ok(!/menu-snack-chat\.jpg/.test(quoted.reply));
+  assert.ok(!quoted.meta.snackSuggest);
+});
+
 // ───────── 연락처 판정 ─────────
 test('연락처 판정: 남의 번호로 말한 것은 손님 연락처가 아님', () => {
   const u = (content) => [{ role: 'user', content }];
