@@ -90,10 +90,11 @@ test('일반판매: 유형이 여러 턴 유지되고(분류 호출 없음), 정
   assert.equal(r2.calls.model.length, 2);   // 날짜·시간·전기만 더한 말 — 다시 분류하지 않음
   noCatering(r2.calls.model[0]);
   assert.equal(r2.body.card, 'ask');
+  assert.equal(r2.body.cardKind, 'inquiry');   // 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
   assert.match(r2.reply, /담당자가 검토 후 연락드릴 수 있게 연락처/);
   assert.equal(r2.body.state.type, 'sales');
-  const turn3 = [...turn2, A(r2.reply), U('010-5555-0199 김담당입니다')];
-  const r3 = await run({ messages: turn3, state: { type: 'sales' }, script: [tool('note_inquiry', full), tool('submit_lead', { contactName: '김담당', phone: '010-5555-0199', eventDate: '2026-12-20', quote: '3,500,000원' }), text('일반판매 문의로 접수했어요. 담당자가 검토 후 연락드릴게요.')] });
+  const turn3 = [...turn2, A(r2.reply), U('연락받을 곳: 010-5555-0199')];   // 연락처 칸이 보내는 말
+  const r3 = await run({ messages: turn3, state: { type: 'sales' }, script: [tool('note_inquiry', full), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', eventDate: '2026-12-20', quote: '3,500,000원' }), text('일반판매 문의로 접수했어요. 담당자가 검토 후 연락드릴게요.')] });
   assert.equal(r3.calls.sms.length, 1);
   const sms = r3.calls.sms[0];
   assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 신청 · 일반판매\(방문객 직접 구매\)\]/);
