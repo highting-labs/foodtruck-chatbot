@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
   SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000',
+  LEAD_SMS_ENABLED: 'true', // 알림 내용 검사는 문자 경로로(#108 뒤 기본은 Slack 전용)
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });
 delete process.env.SLACK_WEBHOOK_LEAD;
@@ -91,4 +92,49 @@ test('#87: 구성만 바꾸고 이번 턴에 견적이 없으면, 앞선 견적�
   const r = await run({ messages: msgs, script: [text('6종 구성은 담당자가 확인해서 금액과 함께 안내드려요.')] });
   assert.equal(r.calls.sms.length, 1);
   assert.match(r.calls.sms[0], /손님 희망 6종: 아메리카노, 카페라떼, 딸기라떼, 애플시나몬티, 초코라떼, 유자차 · 이 구성으로는 아직 견적 전\(앞서 안내한 견적은 이전 구성 기준\)/);
+});
+
+// 테스터 G10-112B·112D: 손님이 가짓수 없이 목록을 줄이거나 다시 정하면 가짓수도 목록을 따라감(가짓수 확인 필요로 보이지 않게)
+test('G10-112B·D: 삭제·전체 재지정 뒤 가짓수는 목록 수, 첫 말의 가짓수 불일치는 그대로 표시', () => {
+  const del = drinkRequest([FIVE, '초코라떼는 빼 주세요.']);
+  assert.equal(del.count, 4); assert.equal(del.mismatch, false);
+  const re = drinkRequest([FIVE, '음료는 다시 정할게요. 아메리카노, 카페라떼, 핫초코 세 가지로 해 주세요.']);
+  assert.equal(re.count, 3); assert.deepEqual(re.names, ['아메리카노', '카페라떼', '핫초코']); assert.equal(re.mismatch, false);
+  const add = drinkRequest([FIVE, '유자차도 추가해 주세요']);
+  assert.equal(add.count, 6); assert.equal(add.mismatch, false);
+  const e = drinkRequest(['음료는 6종으로 할게요: 아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼']);
+  assert.equal(e.count, 6); assert.equal(e.names.length, 5); assert.equal(e.mismatch, true);
+});
+
+test('G10-112E: 이번 말에서 가짓수와 음료 수가 다르면 손님에게 확인 질문을 붙임', async () => {
+  const r = await run({ messages: [U('커피 200잔 강남구 12월 12일 14시, 전기 돼요. 음료는 6종으로 할게요: 아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼.')], script: [text('6종은 담당자가 확인해서 안내드릴게요.')] });
+  assert.match(r.reply, /음료를 6종으로 말씀하셨는데 적어 주신 음료는 5가지\(아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼\)예요\. 나머지 음료도 알려 주시겠어요, 아니면 이 5가지로 할까요\?/);
+  // 다음 턴(다른 말)에는 다시 묻지 않음
+  const r2 = await run({ messages: [U('음료는 6종으로 할게요: 아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼'), A('확인했어요.'), U('날짜는 12월 12일이에요')], script: [text('확인했어요.')] });
+  assert.doesNotMatch(r2.reply, /적어 주신 음료는/);
+});
+
+test('G10-112RB: 베이직으로 5종만 — 모델이 음료 요청을 offMenu에 넣어도 빼고 베이직 기준으로 계산', async () => {
+  const r = await run({ messages: [U('베이직으로 5종만 할게요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드. 200잔 강남구 12월 12일 14시, 전기 돼요, 연락처 010-5555-0199')],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '서울 강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true, offMenu: '베이직 기준 5종 요청(아메리카노·카페라떼·유자차·핫초코·레몬에이드)' }), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(calc.input.offMenu, undefined);
+  assert.equal(r.meta.drinkOffMenuGuard, true);
+  assert.equal(calc.status, 'ok');
+});
+
+test('G10-112B: 5종에서 하나 빼 4종이 되면 간편(4종) 기준으로 계산(금액을 막지 않음)', async () => {
+  const msgs = [U('커피 200잔 12월 24일 서울대 14시, 전기 가능. ' + FIVE), A('간편 기준으로 볼게요.'), U('초코라떼는 빼 주세요.')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '서울 관악구', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }), text('다시 계산했어요.')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(calc.status, 'ok');
+  assert.equal(calc.input.items[0].name, '간편세트(커피음료 4종)');
+});
+
+test('요일 바로잡기: 12월 20일(토) → (일), 맞는 요일은 그대로, 지난 날짜는 다음 해 기준', () => {
+  const { fixWeekdays } = handler;
+  const now = Date.UTC(2026, 11, 1, 3);   // 2026-12-01 한국 시각 낮
+  assert.equal(fixWeekdays('12월 20일(토) 행사', now), '12월 20일(일) 행사');
+  assert.equal(fixWeekdays('12월 24일(목)', now), '12월 24일(목)');
+  assert.equal(fixWeekdays('1월 5일(월요일)', now), '1월 5일(화요일)');   // 2027-01-05는 화요일
 });

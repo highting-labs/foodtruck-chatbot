@@ -30,14 +30,14 @@ const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', serving
 
 /** 가짜 바깥 서비스와 함께 대화 한 턴을 돌린다. */
 async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state }) {
-  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0 };
+  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [] };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
   const realFetch = global.fetch;
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
-    if (u.startsWith('https://api.anthropic.com/')) { calls.model++; if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.anthropic.com/')) { calls.model++; calls.bodies.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
     if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return solapi === 'ok' ? json(200, { statusCode: '2000' }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
     if (u === 'https://slack.test/lead') { calls.slackLead.push(body.text); return json(slackLead === 'ok' ? 200 : 500, {}); }
     if (u === 'https://slack.test/quote') { calls.slackQuote.push(body.text); return json(200, {}); }
@@ -54,6 +54,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
   const leads = logged && logged.meta ? (logged.meta.tools || []).filter((t) => t.name === 'submit_lead') : [];
   return { reply: (res.body && res.body.reply) || '', body: res.body, code: res.code, calls, leads, meta: logged && logged.meta };
 }
+const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
 const lastLine = (s) => s.trim().split('\n').pop().trim();
 
 // ───────── 견적 계산 회귀(계산기 결과가 바뀌면 여기서 걸림) ─────────
@@ -1080,4 +1081,22 @@ test('모두 실패한 다음 턴: 접수 표시가 없으므로 다시 접수�
   assert.equal(r.calls.sms.length, 1);
   assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);
   assert.equal(lastLine(r.reply), MARK);
+});
+
+// 테스터 G10-107-PWR: 전기 "확인 중"이라고 한 손님 — 조건 대기에 멈추지 않고 카드, 번호를 주면 다시 계산해 금액, 접수 확인 문장 중복 없음
+test('G10-107-PWR: 전기 확인 중이면 전기를 다시 붙잡지 않고 카드, 번호 뒤에는 다시 계산 안내', async () => {
+  const first = [U('베이직 커피세트 200잔, 서울 강남구 역삼동, 12월 12일 14시 시작이요. 전기 가능 여부는 확인 중이에요.')];
+  const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '서울', eventDate: '2026-12-12', startTime: '14:00' };
+  const a = await run({ messages: first, script: [tool('calculate_quote', CALC), text('베이직세트 200잔, 12월 12일 14시로 정리했어요.')] });
+  assert.equal(a.body.state.quote, 'ok');
+  assert.equal(a.body.card, 'ask');
+  assert.equal(a.meta.tools[0].waitConditions, undefined);
+  // 카드 전에 번호를 준 경우(앞 상태 wait)도 다시 계산하라는 안내가 모델에 감
+  const msgs = [...first, A('전기 연결 여부가 정해지면 알려 주세요.'), U('연락처 010-5555-0199')];
+  const b = await run({ messages: msgs, state: { type: 'catering', quote: 'wait', asked: ['전기(220V) 연결 가능 여부'] },
+    script: [tool('calculate_quote', CALC), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔' }), text('**합계 800,000원** (확정 전 예상 금액)\n\n상담 신청이 접수되었습니다.')] });
+  assert.ok(JSON.stringify(b.calls.bodies[0]).includes('손님이 견적서 받을 곳(연락처)을 남겼어요'));
+  assert.doesNotMatch(b.reply, /상담 신청이 접수되었습니다/);
+  assert.equal(lastLine(b.reply), MARK);
+  assert.match(b.calls.sms[0], /전기: 확인 필요/);
 });

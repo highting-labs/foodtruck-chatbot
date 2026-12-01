@@ -174,14 +174,18 @@ function drinkRequest(userTexts) {
     const found = drinkTokens(t);
     // 이미 음료 요청이 있는 대화면 "6종으로 늘려 주세요"처럼 가짓수만 말해도 반영
     const hasCount = /음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t) || found.length || (count || names.length);
-    if (hasCount) for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
+    let countHere = false;   // 이 말에 가짓수가 들어 있는지 — 없으면 아래 삭제·추가·재지정 뒤 가짓수를 목록에 맞춤
+    if (hasCount) for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; countHere = true; } }
     if (!found.length) continue;
+    // 손님이 가짓수 없이 목록만 줄이거나 늘리거나 다시 정하면 가짓수도 그 목록 수로(테스터 G10-112B·112D: "초코라떼는 빼 주세요" 뒤에도 '5종'·가짓수 확인 필요로 남음)
+    const matched = count > 0 && names.length === count;
+    const follow = () => { if (!countHere && count && (matched || !names.length)) count = names.length; };
     const swap = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
     const swapFrom = swap ? drinkTokens(swap[1])[0] : null, swapTo = swap ? drinkTokens(swap[2])[0] : null;
     if (swapFrom && swapTo) { const i = names.indexOf(swapFrom); if (i >= 0) names[i] = swapTo; else if (!names.includes(swapTo)) names.push(swapTo); said = t; continue; }
-    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { names = names.filter((n) => !found.includes(n)); said = t; continue; }
-    if (/추가|더\s?(넣|해)|넣어|포함/.test(t) && names.length) { found.forEach((n) => { if (!names.includes(n)) names.push(n); }); said = t; continue; }
-    if (found.length >= 2) { names = found; said = t; continue; }   // 여러 개를 한 번에 말함 = 전체 재지정
+    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { names = names.filter((n) => !found.includes(n)); follow(); said = t; continue; }
+    if (/추가|더\s?(넣|해)|넣어|포함/.test(t) && names.length) { found.forEach((n) => { if (!names.includes(n)) names.push(n); }); follow(); said = t; continue; }
+    if (found.length >= 2) { const had = names.length > 0; names = found; if (!countHere && count && had) count = names.length; said = t; continue; }   // 여러 개를 한 번에 말함 = 전체 재지정
     if (!names.length && count) { names = found; said = t; }
   }
   if (!count) return null;
@@ -214,6 +218,23 @@ function fixPastDate(d) {
   if (d >= today) return { date: d, note: '' };
   const next = (Number(d.slice(0, 4)) + 1) + d.slice(4);
   return next >= today ? { date: next, note: ' (연도 자동 보정, 확인 필요)' } : { date: d, note: ' (지난 날짜, 확인 필요)' };
+}
+
+// 답 속 "12월 20일(토)"의 요일을 달력대로 바로잡음 — 모델이 요일을 틀리게 쓰는 일(테스터 G10-110B: 2026-12-20은 일요일)
+// 연도는 오늘(한국 시각) 기준, 이미 지난 날짜면 다음 해
+function fixWeekdays(text, now = Date.now()) {
+  const today = new Date(now + 9 * 3600 * 1000);
+  const ty = today.getUTCFullYear(), tm = today.getUTCMonth() + 1, td = today.getUTCDate();
+  const W = '일월화수목금토';
+  return String(text).replace(/(\d{1,2})월\s?(\d{1,2})일\s?\(([일월화수목금토])(요일)?\)/g, (all, m, d, w, yo) => {
+    const M = Number(m), D = Number(d);
+    if (M < 1 || M > 12 || D < 1 || D > 31) return all;
+    const y = M < tm || (M === tm && D < td) ? ty + 1 : ty;
+    const dt = new Date(Date.UTC(y, M - 1, D));
+    if (dt.getUTCMonth() !== M - 1) return all;
+    const right = W[dt.getUTCDay()];
+    return right === w ? all : all.replace('(' + w + (yo || '') + ')', '(' + right + (yo || '') + ')');
+  });
 }
 
 // 글 속 금액 → 숫자 목록 ("1,215,000~1,350,000원", "133만 1천 원")
@@ -596,7 +617,9 @@ module.exports = async function handler(req, res) {
     let lastLeadKey = '', lastLeadOut = null;   // 같은 답 안에서 같은 내용으로 두 번 접수하는 일 막기
     const gate = hasContact ? null : cardSkipped ? 'range' : 'ask';
     const quoteBefore = messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(m.content));
-    const cardNote = hasContact && (cardShown || cardSkipped) && !quoteBefore && !leadSent
+    // 카드 없이 번호를 먼저 준 손님도 앞 턴 계산이 유효(ok·wait)했으면 다시 계산해 금액을 보여 줌(테스터 G10-107-PWR: 번호를 줘도 금액 안 나오고 알림 '아직 금액 안 봄')
+    const prevQuote = inquiry.cleanState(req.body && req.body.state).quote;
+    const cardNote = hasContact && (cardShown || cardSkipped || prevQuote === 'ok' || prevQuote === 'wait') && !quoteBefore && !leadSent
       ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
     // ── 최소 주문 기준을 안내받은 손님이 맞추지 않겠다고 하면 더 묻지 않고 정해진 글로 정중히 마무리(이슈 #85 실무 검수) — 모델 호출 없음 ──
     {
@@ -863,8 +886,16 @@ module.exports = async function handler(req, res) {
                 cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(userSet[0]) ? Object.assign({}, it, { name: SET_FULL[userSet[0]] }) : it));
                 drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)'; meta.drinkBasisGuard = true;
               }
+              else if (STD_DRINK_COUNTS.includes(dreq.count) && dreq.count !== 2) {
+                // 손님이 목록을 줄이거나 늘려 메뉴판 가짓수(4·7·15종)가 됐으면 같은 가짓수 세트 기준(테스터 G10-112B: 5종에서 하나 빼 4종)
+                const SAME = { 4: ['간편', '간편세트(커피음료 4종)'], 7: ['베이직', '베이직세트(커피음료 7종)'], 15: ['클래식', '클래식세트(커피음료 15종+)'] }[dreq.count];
+                cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(SAME[0]) ? Object.assign({}, it, { name: SAME[1] }) : it));
+                drinkBasis = SAME[0] + '세트(' + dreq.count + '종)'; meta.drinkBasisGuard = true;
+              }
               else basisBlocked = true;
             }
+            // 희망 음료는 서버가 drinkWish로 따로 다룸 — 모델이 같은 내용을 offMenu에 넣으면 '메뉴판에 없는 요청'으로 보고 금액을 숨기던 일(테스터 G10-112RB)
+            if (drinkBasis && cin.offMenu && /\d+\s?종|음료|커피|라떼|에이드|티|차/.test(cin.offMenu) && !/주류|칵테일|맥주|와인|술/.test(cin.offMenu)) { delete cin.offMenu; meta.drinkOffMenuGuard = true; }
             if (basisBlocked) {
               out = { status: 'drink_basis_unconfirmed', wish: `${dreq.count}종${dreq.names.length ? ': ' + dreq.names.join(', ') : ''}`,
                 message: `[봇에게] 손님이 원한 음료 ${dreq.count}종은 메뉴판에 없는 구성이고, 어떤 세트 가격을 기준으로 임시 견적을 낼지도 정해지지 않았어요. 임의로 세트를 골라 금액을 말하지 마세요. "${dreq.count}종 구성은 담당자가 확인해서 금액과 함께 안내드려요"라고 답하고, 손님이 메뉴판의 세트(간편 4종·베이직 7종 등) 기준으로 먼저 보고 싶다고 하면 그 세트로 계산하세요. 연락처가 있으면 submit_lead로 접수하고 drinkChoice에 손님이 말한 음료를 모두 적으세요.` };
@@ -880,7 +911,7 @@ module.exports = async function handler(req, res) {
             out = await calculateQuote(cin);
             if (drinkBasis && out.status === 'ok') {
               const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}${dreq.mismatch ? ` (적어 주신 음료 ${dreq.names.length}개 — 가짓수 확인 필요)` : ''}`;
-              out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지 마세요.`] });
+              out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. 이 기준 세트는 서버가 정한 것이 맞으니 금액(항목·합계)은 평소처럼 보여 주되, ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지는 마세요.`] });
             }
             // 영어 손님이면 장소 안내 자리에 정해 둔 영어 문구를 넣음(매뉴얼 지시만으로는 한국어 원문이 가끔 그대로 나감)
             if (english && out.venueNoticeEn) out = Object.assign({}, out, { venueNotice: out.venueNoticeEn });
@@ -897,7 +928,8 @@ module.exports = async function handler(req, res) {
               if (!cin.eventDate) need.push('행사 날짜');
               if (!String(cin.region || '').trim()) need.push('행사 장소 정확한 주소');
               if (!cin.startTime) need.push('배식 시작 시각(기본 제공 3시간)');
-              if (cin.powerAvailable === undefined) need.push('전기(220V) 연결 가능 여부');
+              // 손님이 전기에 대해 이미 답했으면(확인 중·몰라요 포함) 다시 붙잡지 않음 — "확인 중"이면 계산 입력을 비워 두어 끝까지 대기에 머물던 일(테스터 G10-107-PWR)
+              if (cin.powerAvailable === undefined && !powerState) need.push('전기(220V) 연결 가능 여부');
               // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
               const ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
               const botAll = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join('\n');
@@ -1212,7 +1244,7 @@ module.exports = async function handler(req, res) {
       if (minBlock) {
         meta.minBlock = true;
         // 모델이 쓴 연락처·견적서 받기·담당자 연결 유도 문장은 뺌(미달 안내와 진행 방법은 남김)
-        const NUDGE = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|견적서\s?받기|대략\s?금액만|담당자(가|에게|와)[^.?!\n]{0,20}(연결|연락|확인해\s?(드|안내))/;
+        const NUDGE = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|견적서\s?받기|대략\s?금액만|대략\s?금액을?[^.?!\n]{0,20}(보여|알려|안내)|담당자(가|에게|와)[^.?!\n]{0,20}(연결|연락|확인해\s?(드|안내))/;
         reply = reply.split('\n').map((l) => (!NUDGE.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !NUDGE.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
       } else if (gate && !meta.lead) {
         const askNow = calcs.some((c) => c._gate === 'ask' && !c._wait), rangeNow = calcs.some((c) => c._gate === 'range');
@@ -1353,6 +1385,8 @@ module.exports = async function handler(req, res) {
       const markTexts = LEAD_MARKS.map((t) => t.replace(/^✅\s*/, ''));
       // 모델이 표시 줄을 흉내 낸 줄("변경 요청 접수 완료 — 담당자에게 전달됐어요")도 뺌 — 서버 줄과 같은 뜻이 두 줄로 보이던 일(12-01 테스터)
       reply = reply.split('\n').filter((l) => { const b = l.replace(/^[\s*_\-•·>✅]+/, '').replace(/[\s*_]+$/, ''); return !markTexts.includes(b) && !/^((상담|추가 정보|변경 요청)\s?)?(접수|전달)\s?완료\s*[—–·-]/.test(b); }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      // 접수 표시 줄이 붙는 답이면 "상담 신청이 접수되었습니다." 같은 접수 확인 한 줄도 뺌 — 같은 뜻이 두 줄로 보이던 일(테스터 G10-107-PWR)
+      if (leadKind) reply = reply.split('\n').filter((l) => !/^\s*((상담|견적)\s?(신청|요청|문의)?\s?(이|가)?\s?)?(접수|전달)(가|이)?\s?(완료\s?)?(되었습니다|됐습니다|됐어요|되었어요|했습니다|했어요)[.!]?\s*$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       // 접수 표시는 실제 상태대로: 알림이 갔으면 "전달됐어요", 알림은 실패했지만 시트에 남았으면 "확인 후 연락", 시트도 안 됐으면 아래에서 상담 기록 저장 결과로 정함
       const lstate = leadKind ? leadState(leadDeliveries) : null;
       // 위 장치들이 문장을 빼다 답이 통째로 비는 일 막기(예: 모델 답이 연락처 요청 한 문장뿐 — 11-27 시험에서 빈 답이 나감)
@@ -1368,6 +1402,15 @@ module.exports = async function handler(req, res) {
         const cut = reply.split('\n').map((l) => { if (!REASK.test(l)) return l; let drop = false; return l.split(/(?<=[.?!])\s+/).filter((sn) => { if (REASK.test(sn)) { drop = true; return false; } if (drop && AGAIN.test(sn)) return false; drop = false; return true; }).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut !== reply) { reply = cut || reply; meta.reaskAfterLeadGuard = true; }
       }
+      // 이번 말에서 가짓수와 적은 음료 수가 어긋나면 손님에게 한 번 확인(이슈 #87 완료 기준 "불명확하면 확인 질문" — 테스터 G10-112E: 알림에만 표시되고 손님에게는 묻지 않음)
+      {
+        const dq = drinkRequest(allUserTexts);
+        if (!english && dq && dq.mismatch && dq.said === String((lastUser && lastUser.content) || '') && !/가짓수|몇\s?(가지|종)|\d+\s?(가지|종)[^.?!\n]{0,30}(맞으|할까요|확인해\s?주)/.test(reply)) {
+          reply += `\n\n음료를 ${dq.count}종으로 말씀하셨는데 적어 주신 음료는 ${dq.names.length}가지(${dq.names.join(', ')})예요. ${dq.count > dq.names.length ? '나머지 음료도 알려 주시겠어요, 아니면 이 ' + dq.names.length + '가지로 할까요?' : '어떤 ' + dq.count + '가지로 할지 알려 주시겠어요?'}`;
+          meta.drinkMismatchAsk = true;
+        }
+      }
+      { const fixedW = fixWeekdays(reply); if (fixedW !== reply) { reply = fixedW; meta.weekdayGuard = true; } }
       if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       if (lstate) meta.leadState = lstate;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
@@ -1420,3 +1463,4 @@ module.exports = async function handler(req, res) {
   }
 };
 module.exports.drinkRequest = drinkRequest;   // 시험용(손님 희망 음료 목록 파서)
+module.exports.fixWeekdays = fixWeekdays;   // 시험용(요일 바로잡기)
