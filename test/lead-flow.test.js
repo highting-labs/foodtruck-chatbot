@@ -157,6 +157,20 @@ test('할인: 차량 1대 매출 기준으로만 안내하고 기준 금액은 �
   assert.equal(two.discountCheck, true);
 });
 
+test('할인 문의: 메뉴·인원을 줄이자는 권유 문장은 빠지고, 다시 안내한 합계 줄에 "부가세 별도"가 붙지 않음(12-01 실무 검수)', async () => {
+  const prev = [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }, { role: 'assistant', content: '- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)\n\n' + MARK }];
+  const r = await run({ messages: [...prev, { role: 'user', content: '좀 비싼데 할인 안 되나요?' }],
+    script: [text('할인 여부는 담당자가 확인해 드려요. 인원을 150명으로 줄이시면 금액을 낮출 수 있어요. 간편세트로 바꾸시면 더 저렴해요.\n**합계 800,000원** (부가세 별도, 확정 전 예상 금액)')] });
+  assert.match(r.reply, /할인 여부는 담당자가 확인해 드려요/);
+  assert.ok(!/줄이시면|간편세트로 바꾸시면/.test(r.reply));
+  assert.match(r.reply, /\*\*합계 800,000원\*\* \(확정 전 예상 금액\)/);
+  assert.ok(!/부가세 별도/.test(r.reply));
+  assert.equal(r.meta.downsellGuard, true);
+  // 손님이 줄이는 방법을 물었을 때는 그대로
+  const ask = await run({ messages: [...prev, { role: 'user', content: '비싼데 인원을 줄이면 얼마예요?' }], script: [text('인원을 150명으로 줄이시면 금액이 내려가요. 계산해 드릴까요?')] });
+  assert.match(ask.reply, /줄이시면/);
+});
+
 test('할인·차량: 담당자 알림에 할인 검토 대상·증차 확인이 표시됨', async () => {
   const r = await run({
     messages: [{ role: 'user', content: '베이직세트 600잔 강남구 견적 주세요. 010-5555-0199' }],
