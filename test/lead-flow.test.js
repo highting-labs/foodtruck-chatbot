@@ -266,10 +266,16 @@ test('연락처 카드: 날짜·시간·전기를 받기 전에는 카드 대신
     script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('조건 확인했어요.')] });
   assert.equal(ready.body.card, 'ask');
   assert.match(ready.reply, /견적서를 받으실 연락처/);
-  // 한 번 물었는데 손님이 모른다고 하면 더 붙잡지 않고 카드
+  // 일부만 답하면(날짜만 미정) 남은 조건(시간·전기)만 다시 묻고 카드는 아직(이슈 #121 — 전에는 물어본 것만으로 카드)
   const asked = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요' }, { role: 'assistant', content: early.reply }, { role: 'user', content: '날짜는 아직 미정이에요' }],
     script: [tool('calculate_quote', BASIC200), text('네, 날짜는 정해지면 알려 주세요.')] });
-  assert.equal(asked.body.card, 'ask');
+  assert.equal(asked.body.card, undefined);
+  assert.deepEqual(asked.meta.tools[0].waitConditions, ['배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부']);
+  // 남은 것도 모른다고 하면 카드
+  const all = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요' }, { role: 'assistant', content: early.reply }, { role: 'user', content: '날짜는 아직 미정이에요' },
+    { role: 'assistant', content: asked.reply }, { role: 'user', content: '시간이랑 전기도 아직 몰라요' }],
+    script: [tool('calculate_quote', BASIC200), text('알겠습니다.')] });
+  assert.equal(all.body.card, 'ask');
 });
 
 test('접수 뒤 시작 시각 변경: 14시 → 17시는 기본 3시간 기준 17:00~20:00으로 전달되고 손님 답에도 범위가 보임', async () => {
@@ -540,10 +546,10 @@ test('전기·현수막을 말하지 않은 접수: 알림에 "확인 필요", �
     script: [tool('calculate_quote', Object.assign({}, BASIC200, { sideBanners: [] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', drinkChoice: '기본 구성(임시) · 담당자 확인' }), text('접수했어요.')],
   });
   assert.match(r.calls.sms[0], /전기: 확인 필요\(있다고 보고 계산\)/);
-  assert.match(r.calls.sms[0], /현수막: 확인 필요\(상단·중앙 기본\)/);
+  assert.match(r.calls.sms[0], /현수막: 확인 필요\(상단·중앙 서비스 · 좌·우 기본 디자인 예정\)/);
   assert.match(r.calls.sms[0], /견적서 빈 칸: .*전기, 출력물\(현수막\)/);
   const f = r.leads[0].fields;
-  assert.deepEqual(f.assumed, ['전기 220V 연결 가능', '현수막 상단·중앙만', '음료 기본 구성', '배식 3시간']);
+  assert.deepEqual(f.assumed, ['전기 220V 연결 가능', '현수막 좌·우 기본 디자인', '음료 기본 구성', '배식 3시간']);
   assert.ok(f.needsCheck.includes('전기') && f.needsCheck.includes('출력물(현수막)') && f.needsCheck.includes('주소'));
   assert.equal(f.said.drinkChoice, undefined);
 });
@@ -554,9 +560,9 @@ test('손님이 전기 없음·좌우 현수막을 말한 접수: 가정으로 �
     script: [tool('calculate_quote', Object.assign({}, BASIC200, { powerAvailable: false, sideBanners: ['좌', '우'] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔' }), text('접수했어요.')],
   });
   assert.match(r.calls.sms[0], /전기: 없음\(자가발전기 포함\)/);
-  assert.match(r.calls.sms[0], /현수막: 상단·중앙 \+ 좌·우/);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙 서비스 · 좌·우 따로 제작/);
   assert.ok(!r.leads[0].fields.assumed.includes('전기 220V 연결 가능'));
-  assert.ok(!r.leads[0].fields.assumed.includes('현수막 상단·중앙만'));
+  assert.ok(!r.leads[0].fields.assumed.includes('현수막 좌·우 기본 디자인'));
 });
 
 test('잘못된 번호(10자리 010): 모델이 숫자를 보태 접수하려 해도 접수 안 됨, 접수 표시 없음', async () => {
@@ -610,7 +616,7 @@ test('국제 형식(+82) 번호: 모델이 그대로 넣어도, 010으로 바꿔
 
 test('남의 번호만 말한 대화: 서버가 대신 접수하지 않고, 연락처 카드 단계 그대로', async () => {
   const r = await run({
-    messages: [{ role: 'user', content: '베이직세트 200잔 강남구요. 행사장 관리실 번호는 02-123-4567이에요' }],
+    messages: [{ role: 'user', content: '베이직세트 200잔 강남구, 12월 20일 14시 시작이고 전기 돼요. 행사장 관리실 번호는 02-123-4567이에요' }],
     script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('베이직세트 200잔, 강남구로 확인했어요.')],   // 행사 조건이 모인 상태(카드 단계)
   });
   assert.equal(r.calls.sms.length, 0);
@@ -1107,11 +1113,11 @@ test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견
   const CALC = { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true };
   // ① 최초 접수 → 상태에 조건(전기 있음·시작 12:00)
   const a = await run({ messages: [START], script: [tool('calculate_quote', CALC), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '간편세트 400잔' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
-  assert.deepEqual(a.body.state.cond, { power: 'yes', start: '12:00' });
+  assert.deepEqual(a.body.state.cond, { power: 'yes', start: '12:00', date: '2026-12-24' });
   // ② 좌우 현수막 제거(계산 있음) → 현수막 '상단·중앙만'이 상태에 남음
   const hist = [START, A(a.reply), U('좌우 현수막은 빼 주세요')];
   const b = await run({ messages: hist, state: a.body.state, script: [tool('calculate_quote', Object.assign({}, CALC, { sideBanners: [] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 → 없음' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
-  assert.deepEqual(b.body.state.cond, { power: 'yes', start: '12:00', sides: [] });
+  assert.deepEqual(b.body.state.cond, { power: 'yes', start: '12:00', date: '2026-12-24', sides: [] });
   // ③ 시간만 변경(계산 없음): 모델이 바뀐 내용에 앞서 처리한 현수막 제거를 섞고, 이전 시각을 14시로 잘못 씀
   const hist2 = [...hist, A(b.reply), U('배식 시작 시간을 오후 3시로 변경해 주세요')];
   const c = await run({ messages: hist2, state: b.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 제거 / 배식 시작: 14시 → 15시' }), text('변경 요청을 담당자에게 전달했어요.')] });
@@ -1119,7 +1125,7 @@ test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견
   assert.match(sms, /바뀐 내용: 배식 시작: 12시 → 15시\n/);
   assert.doesNotMatch(sms, /바뀐 내용:[^\n]*현수막/);
   assert.match(sms, /전기: 있음/);
-  assert.match(sms, /현수막: 상단·중앙만/);
+  assert.match(sms, /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
   assert.doesNotMatch(sms, /견적서 빈 칸:[^\n]*(전기|출력물)/);
   assert.equal(c.body.state.cond.start, '15:00');
   // ④ 300잔으로 줄임(계산 있음): 모델 견적 설명의 "1,000,000원 아님"은 견적 줄에 붙지 않음
@@ -1141,7 +1147,7 @@ test('#113: 접수 뒤 "전기 아직 모르겠어요" — 모델이 전달하�
   assert.equal(r.calls.sms.length, 1);
   assert.match(r.calls.sms[0], /바뀐 내용: 전기: 있음 → 미정\(손님 확인 중\)/);
   assert.match(r.calls.sms[0], /전기: 확인 필요\(손님 미정\)/);
-  assert.match(r.calls.sms[0], /현수막: 상단·중앙만/);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
   assert.doesNotMatch(r.reply, /가능한 것으로 보고/);
   assert.equal(lastLine(r.reply), MARK_CHANGE);
   assert.equal(r.body.state.cond.power, 'unknown');
@@ -1172,7 +1178,7 @@ test('G12-113: 재계산 턴에도 현수막 조건 유지', async () => {
     script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true }),
       tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '커피: 400잔 → 300잔' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
   assert.deepEqual(r.meta.tools.find((t) => t.name === 'calculate_quote').input.sideBanners, []);
-  assert.match(r.calls.sms[0], /현수막: 상단·중앙만/);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
   assert.doesNotMatch(r.calls.sms[0], /견적서 빈 칸:[^\n]*출력물/);
 });
 

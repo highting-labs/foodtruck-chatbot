@@ -100,7 +100,10 @@ const tools = [
 // 카드 문장·건너뛰기 말·제출 말은 화면과 같은 글자(바꾸면 index.html도 같이)
 const CARD_LINE = { ko: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.', en: 'Leave a phone number or email below and I will show the itemized quote right away. You can also just see a rough total without it.' };
 const RANGE_LINE = { ko: '항목별 금액과 견적서는 아래 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드릴게요.', en: 'For the itemized quote, tap [Get quote] below and leave a phone number or email.' };
-const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
+// 행사 조건(이슈 #121): 손님 말에서 그 조건을 가리키는 말(COND_KW), 챗봇이 그 조건을 물은 말(COND_ASKED) — 이름은 상태 asked 목록과 같은 글자
+const COND_KW = { '행사 날짜': /날짜|일자|며칠|언제|요일/, '행사 장소 정확한 주소': /장소|주소|지역|어디|위치/, '배식 시작 시각(기본 제공 3시간)': /시간|시각|몇\s?시|배식/, '전기(220V) 연결 가능 여부': /전기|220\s?V|콘센트/i };
+const COND_ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
+const SKIP_TEXT =/^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
 const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|나중에|다음에|이따|있다가|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
 const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');
@@ -312,6 +315,8 @@ function quoteLine(modelQuote, botTexts, calcs = []) {
     const pick = [...ok].reverse().find((c) => same(nums(c))) || last;   // 같은 요청에 A·B를 계산했으면 모델이 고른 쪽
     const allowed = [pick.subtotal, pick.total, pick.food, pick.foodValue, pick.vat, ...Object.values(pick.costs || {}), ...(pick.items || []).flatMap((x) => [x.amount, x.unitPrice])]
       .filter((n) => typeof n === 'number').flatMap((n) => [Math.round(n), Math.round(n * 1.1)]);
+    // 출장비가 들어간 계산인데 모델 설명이 "출장비 미포함"이면(앞 턴 설명을 그대로 씀) 붙이지 않음 — 3차 검수 재현
+    if (!pick.travelPending && /출장비\s?(미포함|미반영|빠|없|제외|별도\s?확인)/.test(String(modelQuote || ''))) return amountText(nums(pick));
     return amountText(nums(pick)) + quoteExtra(modelQuote, allowed);
   }
   const sums = [];
@@ -346,7 +351,7 @@ async function handleLead(input, ctx = {}) {
   const lastSum = lastSums.length ? lastSums[lastSums.length - 1] : null;
   // 다시 계산하지 않은 추가 접수(이메일만 보탬·삭제 요청 등): 챗봇이 적은 금액과 맞는 합계가 있으면 그대로, 없을 때만 마지막 합계 — "견적 확인 필요"가 잘못 붙던 일
   const baseQuote = quoteLine(p.quote, ctx.botTexts || [], calcs);
-  const quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
+  let quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
   // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
   { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
   // 접수 뒤 손님이 배식 시작 시각만 바꿨으면(끝 시각·길이를 말하지 않음) 기본 3시간으로 범위를 다시 잡음: 14시 → 17시면 17:00~20:00(이슈 #86 실무 검수)
@@ -363,10 +368,30 @@ async function handleLead(input, ctx = {}) {
   }
   // 변경 요청 글 다듬기(이슈 #113) — 모델이 쓴 '바뀐 내용'·'문의'는 서버가 아는 사실과 맞춤
   const pc = ctx.prevCond || {};
+  const TOPIC = { banner: /현수막|배너/, time: /\d\s?시(?!간)|시작\s?시|배식\s?시|\d:\d{2}/, power: /전기|발전기|220\s?V/, qty: /\d+\s?(잔|인분|개)|수량/, date: /\d+\s?월|\d+\s?일\b|날짜/, place: /주소|장소|지역/ };
+  const topics = (s) => Object.keys(TOPIC).filter((k) => TOPIC[k].test(s));
+  // 변경 접수의 '바뀐 내용'에서 모델이 쓴 "합계 A원 → B원"은 뺌 — 직전 금액을 틀리게 쓰는 일이 있고(3차 검수 TC-07: 1,440,000 대신 1,420,000), 금액 변화는 서버 '변경:' 줄이 계산 결과로 적음
+  if (p.isUpdate && p.changes) {
+    const noAmt = String(p.changes).replace(/\s*\(?\s*(?:합계|견적|금액|총액)?\s*:?\s*[\d,]{5,}\s*원\s*(?:→|->|에서)\s*[\d,]{5,}\s*원(?:으로)?\s*\)?/g, '').replace(/\s*[,/]\s*(?=[,/]|$)/g, '').replace(/\(\s*\)/g, '').trim();
+    if (noAmt) p.changes = noAmt;
+  }
+  if (p.isUpdate && ctx.lastUserText && !/^손님 말 그대로:/.test(p.changes || '')) {
+    // 문의(note)도 이번 손님 말과 관계없는 앞선 변경 이야기는 뺌(3차 검수 TC-07: 전기 변경 알림에 예전 12→15시 변경이 다시 나옴)
+    const saidN = topics(ctx.lastUserText);
+    if (p.note) {
+      const sns = String(p.note).split(/(?<=[.!?])\s+|\s+·\s+/).filter(Boolean);
+      const keepN = sns.filter((s) => { const t = topics(s); return !t.length || (saidN.length ? t.some((k) => saidN.includes(k)) : !(t.length === 1 && t[0] === 'time')); });
+      if (keepN.length < sns.length) p.note = keepN.join(' ');   // 모두 이번 말과 무관하면 비움(앞선 변경 이야기만 남은 메모)
+    }
+    // 전기 변경은 서버가 아는 직전 값 → 지금 값으로 바로잡음(3차 검수 재현: 모델이 "미확인 → 미확인"으로 씀)
+    const PL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
+    if (p.changes && ctx.powerState && pc.power && ctx.powerState !== pc.power && /전기/.test(ctx.lastUserText)) {
+      const fixed = String(p.changes).split(/\s*(?:\/|;|\n)\s*|,\s+/).filter(Boolean).map((sn) => (topics(sn).includes('power') ? `전기: ${PL[pc.power]} → ${PL[ctx.powerState]}` : sn));
+      p.changes = [...new Set(fixed)].join(' / ');
+    }
+  }
   if (p.isUpdate && p.changes && !/^손님 말 그대로:/.test(p.changes) && ctx.lastUserText) {
     // ① 이번 손님 말과 관계없는 항목(앞서 이미 처리한 현수막 제거 등)은 뺌. 다 빠지면 원문 그대로
-    const TOPIC = { banner: /현수막|배너/, time: /\d\s?시(?!간)|시작\s?시|배식\s?시|\d:\d{2}/, power: /전기|발전기|220\s?V/, qty: /\d+\s?(잔|인분|개)|수량/, date: /\d+\s?월|\d+\s?일\b|날짜/, place: /주소|장소|지역/ };
-    const topics = (s) => Object.keys(TOPIC).filter((k) => TOPIC[k].test(s));
     const said = topics(ctx.lastUserText);
     const segs = String(p.changes).split(/\s*(?:\/|;|\n)\s*|,\s+/).filter(Boolean);   // 주제가 없는 조각(음료 이름 나열 등)은 아래에서 그대로 남음
     // 손님 말에 주제어가 있으면 그 주제만, 없으면("원래대로 할게요") 시간 조각만 뺌 — 시간은 손님이 말하지 않으면 서버가 직전 값을 유지하므로(테스터 G12-CHG)
@@ -384,6 +409,12 @@ async function handleLead(input, ctx = {}) {
     });
     if (p.changes) p.changes = fixFrom(p.changes);
     if (p.note) p.note = fixFrom(p.note);
+  }
+  // 행사 날짜를 빠뜨린 접수(자동 전달 등)는 이번 계산 입력 → 직전 견적 조건의 날짜로 채움(3차 검수 TC-02: 날짜·시간 줄에 14:00~17:00만)
+  if (!p.eventDate && !inqT) {
+    const lcIn = ([...calcs].reverse().find((c) => c && c.status === 'ok' && c._input) || {})._input || {};
+    const d = lcIn.eventDate || pc.date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))) p.eventDate = fixPastDate(d).date;
   }
   const when = [p.eventDate, p.serveTime].filter(Boolean).join(' ') + (p.serveTimeBasis === 'default3h' && p.serveTime ? '(끝 시각은 기본 3시간 기준)' : '');
   const org = [p.company, p.contactPerson].filter(Boolean).join(' ');
@@ -410,7 +441,10 @@ async function handleLead(input, ctx = {}) {
     }
     // 임시 견적이 이번 턴(이 구성)으로 계산됐을 때만 '임시 계산'이라고 씀 — 앞서 다른 구성으로 낸 견적을 이 구성의 견적처럼 쓰지 않음(이슈 #87)
     const quotedNow = calcs.some((c) => c && c.status === 'ok'), quotedBefore = (ctx.botTexts || []).some((t) => /\*\*(합계|Total)/i.test(String(t || '')));
-    drinkWarn = quotedNow ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : quotedBefore ? `⚠ 음료 구성 확인 필요 — ${wish} · 이 구성으로는 아직 견적 전(앞서 안내한 견적은 이전 구성 기준)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
+    // 가짓수는 그대로고 음료만 바꾼 경우(딸기 → 바닐라 교체 등): 앞선 임시 견적의 세트 기준이 그대로라 '견적 전'이 아님 — 손님 답("베이직 기준 임시 1,200,000원 그대로")과 알림을 맞춤(3차 검수 #87 TC-02 4차)
+    const prevDr = drinkRequest((ctx.userTexts || []).slice(0, -1));
+    const sameBasis = !quotedNow && quotedBefore && prevDr && prevDr.count === dr.count;
+    drinkWarn = quotedNow ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : sameBasis ? `⚠ 음료 구성 확인 필요 — ${wish} · 가짓수는 같고 음료만 바뀜 — 앞서 안내한 세트 기준 임시 견적 그대로(제공 여부·금액 미확정)` : quotedBefore ? `⚠ 음료 구성 확인 필요 — ${wish} · 이 구성으로는 아직 견적 전(앞서 안내한 견적은 이전 구성 기준)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
   } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸) · 견적은 기존 세트 기준';   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
   const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
@@ -433,6 +467,8 @@ async function handleLead(input, ctx = {}) {
   else if (/견적 확인 필요/.test(quote)) warn.push('⚠ 챗봇이 적은 금액과 계산 결과가 다름 — 견적 확인');
   // 추가 접수에서 견적이 바뀌었으면 이전 → 지금
   const lc = [...calcs].reverse().find((c) => c && c.status === 'ok');
+  // 행사 지역을 몰라 출장비 없이 계산한 견적은 그렇다고 표시(출장비가 포함된 총액처럼 보이지 않게 — 이슈 #121)
+  if (lc && lc.travelPending && quote) { quote += ' · 출장비 미포함(행사 지역 확인 전)'; warn.push('⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함'); }
   // 음식값이 60만 원보다 적어 모자란 금액을 더한 견적 → 담당자가 견적서에 같은 줄로 옮기게(대표 확정 11-25)
   if (lc && lc.costs && lc.costs.최소주문맞춤 > 0) tags.push(`최소 주문 금액 맞춤 +${won(lc.costs.최소주문맞춤)}원(음식값 ${won(lc.foodValue || 0)}원, 손님 동의)`);
   // 최소 주문 금액에 못 미쳤는데 손님이 맞춤/수량 늘리기를 고르기 전에 접수된 건 → 담당자가 첫 연락에서 물어보게(11-27)
@@ -462,13 +498,16 @@ async function handleLead(input, ctx = {}) {
   const pw = inqT ? null : ctx.powerState || pc.power;   // 케이터링이 아닌 문의는 전기를 상담 칸(slots)으로만
   const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? '없음(자가발전기 포함)' : pw === 'unknown' ? '확인 필요(손님 미정)' : '') : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
   const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
-  const banner = !lc ? (Array.isArray(pc.sides) ? (pc.sides.length ? `상단·중앙 + ${pc.sides.join('·')}` : '상단·중앙만') : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 + ${ci.sideBanners.join('·')}${sideCost ? `(추가 ${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : '상단·중앙만') : '확인 필요(상단·중앙 기본)';
+  // 현수막 표시(12-01 정책): 상단·중앙은 서비스, 좌·우는 요청이 없으면 기본 디자인, 행사 문구로 따로 제작하면 1장당 과금 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
+  const sideLabel = (arr) => (arr.length === 1 ? `${arr[0]}측 따로 제작 · ${arr[0] === '좌' ? '우' : '좌'}측 기본 디자인` : '좌·우 따로 제작');
+  const BASIC_SIDES = '상단·중앙 서비스 · 좌·우 기본 디자인';
+  const banner = !lc ? (Array.isArray(pc.sides) ? (pc.sides.length ? `상단·중앙 서비스 · ${sideLabel(pc.sides)}` : BASIC_SIDES) : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 서비스 · ${sideLabel(ci.sideBanners)}${sideCost ? `(${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : BASIC_SIDES) : '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)';
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
   if (!p.eventDate && !p.datetime) missing.push('날짜');
   if (!p.serveTime) missing.push('시간');
-  if (!p.address) missing.push('주소');
+  if (!p.address) missing.push(lc && lc.travelPending ? '주소(출장비 지역)' : '주소');
   if (!p.payMethod) missing.push('결제방식');
   if (!p.menu && !lc) missing.push('메뉴·인분');
   if (!power || power.startsWith('확인')) missing.push('전기');
@@ -546,7 +585,7 @@ async function handleLead(input, ctx = {}) {
   if (p.drinkChoice && !/^기본 구성\(임시\)/.test(p.drinkChoice)) said.drinkChoice = p.drinkChoice;
   const assumed = [];
   if (power.startsWith('확인')) assumed.push('전기 220V 연결 가능');
-  if (banner.startsWith('확인')) assumed.push('현수막 상단·중앙만');
+  if (banner.startsWith('확인')) assumed.push('현수막 좌·우 기본 디자인');
   if (/^기본 구성\(임시\)/.test(p.drinkChoice || '')) assumed.push('음료 기본 구성');
   if (lc && (lc.serveHoursDefault !== undefined ? lc.serveHoursDefault : !ci.serviceHours)) assumed.push('배식 3시간');
   const lastAnyCalc = calcs[calcs.length - 1];
@@ -662,6 +701,10 @@ module.exports = async function handler(req, res) {
       .matchAll(/(?:출장비|Travel fee)\s?\(([^),]+)/gi)].map((m) => m[1].trim());
     const knownRegion = regionHits.length ? regionHits[regionHits.length - 1] : '';
     const regionNote = knownRegion ? [{ type: 'text', text: `[봇에게] 이 대화에서 이미 받은 행사 지역: ${knownRegion} — 메뉴·인분을 바꿔도 지역은 다시 묻지 말고 이 지역으로 계산하세요(손님이 지역을 바꾸면 그때만 새 지역).` }] : [];
+    // 앞선 견적이 행사 지역 없이(출장비 빠짐) 계산됐으면: 손님이 지역·장소를 알려 준 턴에는 수량이 같아도 다시 계산하게(이슈 #121: 강남대학교를 알려 줘도 출장비가 안 붙던 일)
+    const noRegionBefore = !!(inquiry.cleanState(req.body && req.body.state).cond || {}).noRegion
+      || (!(req.body && req.body.state) && messages.some((m) => m.role === 'assistant' && /출장비는 행사 지역을 알려 주시면/.test(String(m.content || ''))));
+    const travelNote = noRegionBefore ? [{ type: 'text', text: '[봇에게] 앞선 견적은 행사 지역 없이 계산돼 출장비가 빠져 있어요. 이번 말에 행사 장소·지역이 있으면 메뉴·수량이 같아도 그 지역을 region에 넣어 calculate_quote를 다시 부르고 출장비가 들어간 견적으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달). 장소만으로 시·구를 알 수 없으면 지역을 추측하지 말고 시·구를 물어보세요.' }] : [];
     // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
     const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
     // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
@@ -680,6 +723,24 @@ module.exports = async function handler(req, res) {
       return st;
     })();
     const powerUnknownSaid = powerState === 'unknown';
+    // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
+    // 물어본 사실만으로는 답한 것으로 보지 않음 — 메뉴만 말한 손님에게 첫 안내의 질문 목록 때문에 카드가 뜨던 일
+    const condUnknown = (() => {
+      const UNKNOWN = /몰라|모르|모름|미정|아직|정해지지|안\s?정해|못\s?정|확인\s?(중|해\s?봐|전|이\s?필요)|미확정/;
+      const out = new Set();
+      messages.forEach((m, i) => {
+        if (m.role !== 'user' || typeof m.content !== 'string' || !UNKNOWN.test(m.content)) return;
+        const prevBot = String(((messages.slice(0, i).reverse().find((x) => x.role === 'assistant')) || {}).content || '');
+        for (const sn of m.content.split(/(?<=[.?!])\s+|\n|,\s*/)) {
+          if (!UNKNOWN.test(sn)) continue;
+          const named = Object.keys(COND_KW).filter((k) => COND_KW[k].test(sn.replace(/가능\s?(여부|한지|할지)/g, '')));
+          if (named.length) named.forEach((k) => out.add(k));
+          else Object.keys(COND_ASKED).forEach((k) => { if (COND_ASKED[k].test(prevBot)) out.add(k); });   // "둘 다 몰라요" — 바로 앞에서 물은 조건
+        }
+      });
+      if (powerState === 'unknown') out.add('전기(220V) 연결 가능 여부');
+      return out;
+    })();
     const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
     const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
     const cardShown = messages.some(isCard);
@@ -909,6 +970,7 @@ module.exports = async function handler(req, res) {
             ...leadNote,
             ...setNote,
             ...regionNote,
+            ...travelNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
           ],
@@ -983,6 +1045,8 @@ module.exports = async function handler(req, res) {
             // 손님이 이번 말에서 시간을 말하지 않았으면 직전 유효 견적의 시작 시각 유지 — 시작 시각을 바꾼 뒤 수량만 바꿨는데 모델이 예전 시각으로 다시 계산하던 일(이슈 #113 재현)
             {
               const keepStart = inState.cond && inState.cond.start, ut = String((lastUser && lastUser.content) || '');
+              // 손님이 시간을 한 번도 말하지 않았는데 모델이 시작 시각을 지어 넣으면 뺌 — 배식 시간을 아직 물어야 할 조건으로 남김(3차 검수 재현: 14시를 지어 넣고 같은 답에서 '미정'으로 변경 접수)
+              if (cin.startTime && !keepStart && !/\d\s?시|:\d{2}|오전|오후|아침|점심|저녁|낮|정오|자정|noon|[ap]\.?m\b|o'?clock/i.test(userAll)) { delete cin.startTime; delete cin.endTime; meta.startInventGuard = true; }
               if (keepStart && cin.startTime !== keepStart && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)) { cin.startTime = keepStart; delete cin.endTime; meta.startKeepGuard = true; }
               // 좌·우 현수막도 손님이 이번 말에서 현수막 이야기를 하지 않았으면 직전 유효 견적 값 유지(모델이 sideBanners를 빠뜨리면 '확인 필요'로 되돌아가던 일 — 테스터 G12-113 6차)
               const keepSides = inState.cond && inState.cond.sides;
@@ -1012,16 +1076,16 @@ module.exports = async function handler(req, res) {
               // 서버가 정함: 아직 없는 조건이 있고 챗봇이 그 조건을 물은 적이 없으면 카드 대신 그것부터 한 번 묻게 함. 한 번 물은 뒤에는(손님이 모른다고 해도) 카드로 넘어감
               const need = [];
               if (!cin.eventDate) need.push('행사 날짜');
-              if (!String(cin.region || '').trim()) need.push('행사 장소 정확한 주소');
+              // 장소: 출장비 권역을 정할 수 있는 지역이면 충분(정확한 주소는 알림 '견적서 빈 칸'으로 남김). 지역을 말했어도 권역을 못 정하면 다시 확인(이슈 #121)
+              if (!String(cin.region || '').trim() || !out.regionGroup) need.push('행사 장소 정확한 주소');
               if (!cin.startTime) need.push('배식 시작 시각(기본 제공 3시간)');
               // 손님이 전기에 대해 이미 답했으면(확인 중·몰라요 포함) 다시 붙잡지 않음 — "확인 중"이면 계산 입력을 비워 두어 끝까지 대기에 머물던 일(테스터 G10-107-PWR)
               if (cin.powerAvailable === undefined && !powerState) need.push('전기(220V) 연결 가능 여부');
               // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
-              const ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
-              const botAll = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join('\n');
-              // 상태를 받은 화면이면 서버가 실제로 물었던 조건 목록으로 판단, 상태가 없으면(예전 화면·시험 도구) 앞선 답의 글로 판단
-              const askedConditions = need.length > 0 && need.every((n) => (inState.asked ? inState.asked.includes(n) : ASKED[n].test(botAll)));
-              if (gate === 'ask' && need.length && !askedConditions && !cardShown) { c._wait = true; askedNow.push(...need); meta.tools[meta.tools.length - 1].waitConditions = need; }
+              // 물어본 것만으로는 답한 것이 아님(이슈 #121): 값이 없는 조건 중 손님이 "모른다·미정"이라고 답한 것만 넘어가고, 아직 답하지 않은 조건은 그것만 다시 물음
+              const pending = need.filter((n) => !condUnknown.has(n));
+              meta.condUnknown = need.filter((n) => condUnknown.has(n));
+              if (gate === 'ask' && pending.length && !cardShown) { c._wait = true; askedNow.push(...pending); meta.tools[meta.tools.length - 1].waitConditions = pending; }
               const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
               out = c._wait
@@ -1345,11 +1409,17 @@ module.exports = async function handler(req, res) {
         const lastBotTxt = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
         // 조건을 물은 다음 턴에 모델이 견적을 다시 계산하지 않아도 카드를 띄우는 것은, 서버 상태로 확인된 유효한 견적(최근 계산 ok·최소 주문 통과)이 있을 때만(리뷰 #107-2)
         // 상태가 없는 화면, 최소 미달·메뉴 미정·계산 전, 손님이 거절·취소한 말에는 띄우지 않음
+        // 기다리던 조건마다 손님이 "모른다·미정"이라고 답했을 때만(물어본 것만으로는 안 됨 — 이슈 #121). 값을 말했으면 다음 계산에서 판단
         const waitedBefore = (inState.quote === 'ok' || inState.quote === 'wait') && Array.isArray(inState.asked) && inState.asked.length > 0 && !calcs.length && !cardShown
+          && inState.asked.every((a) => condUnknown.has(a))
           && !/안\s?할|취소|그만|다음에|됐어요|안\s?하겠|보류|다시\s?생각/.test(lastUserText);
         if (gate === 'ask' && waitedBefore) {
           reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
           reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko); card = 'ask'; meta.cardAfterWait = true;
+        } else if (gate === 'ask' && !calcs.length && !cardShown && inState.quote === 'wait') {
+          // 행사 조건을 아직 기다리는 중인데 계산 없이 답한 턴: 모델이 직접 쓴 연락처 요청도 뺌(카드·본문 요청 모두 같은 기준 — 이슈 #121)
+          const cut = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          if (cut && cut !== reply) { reply = cut; meta.contactHeldForConditions = true; }
         } else if (gate === 'ask' && (askNow || cardShown)) {
           // 카드를 이미 본 손님이 답하지 않고 질문을 이어 가면 큰 카드를 다시 띄우지 않고 작은 버튼 두 개만(시험 세션: 카드 반복 31/35)
           // 단, 손님이 진행하겠다고 하면 큰 카드를 다시 띄우고 모델의 연락처 요청 글은 그대로 둠
@@ -1510,6 +1580,15 @@ module.exports = async function handler(req, res) {
         const cut = reply.split('\n').map((l) => { if (!REASK.test(l)) return l; let drop = false; return l.split(/(?<=[.?!])\s+/).filter((sn) => { if (REASK.test(sn)) { drop = true; return false; } if (drop && AGAIN.test(sn)) return false; drop = false; return true; }).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut !== reply) { reply = cut || reply; meta.reaskAfterLeadGuard = true; }
       }
+      // 성함·회사명은 한 대화에 한 번만 물음 — 이미 물었으면(손님이 답하지 않았어도) 다시 묻는 문장을 뺌(3차 검수 #113·#87: 접수·변경 뒤마다 반복)
+      {
+        const NAME_ASK = /(성함|회사명|담당자\s?(분\s?)?(이름|성함)|이름\s?\(|이름을?\s?(알려|남겨))[^.?!\n]{0,60}(남겨|알려|주시|주세요|부탁|적어)/;
+        const askedName = messages.some((m) => m.role === 'assistant' && NAME_ASK.test(String(m.content || '')));
+        if (askedName && NAME_ASK.test(reply)) {
+          const cutN = reply.split('\n').map((l) => (!NAME_ASK.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !NAME_ASK.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          if (cutN) { reply = cutN; meta.nameAskOnce = true; }
+        }
+      }
       // 이번 말에서 가짓수와 적은 음료 수가 어긋나면 손님에게 한 번 확인(이슈 #87 완료 기준 "불명확하면 확인 질문" — 테스터 G10-112E: 알림에만 표시되고 손님에게는 묻지 않음)
       {
         const dq = drinkRequest(allUserTexts);
@@ -1523,7 +1602,10 @@ module.exports = async function handler(req, res) {
       // 이미 보여 준 대화에서 수량·시간만 바꾸면 다시 붙이지 않음(모델이 붙였어도 뺌). 케이터링 상담만, 한국어 손님만
       {
         const hadEx = messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(BANNER_EX_MARK));
-        const asked = /현수막|배너|banner/i.test(lastUserText) && /디자인|종류|모양|샘플|예시|사진|시안|어떻게\s?생|어떤\s?(거|것|모양|디자인)|보여/.test(lastUserText);
+        // 손님이 예시·디자인을 보여 달라거나 묻는 말일 때만(3차 검수: "좌우는 기본 디자인으로 할게요"·"맞춤 현수막 취소" 같은 선택하는 말에도 사진 4장이 다시 붙음)
+        const SHOW = /보여|볼\s?수|예시|샘플|사진|시안|어떻게\s?(생|나와|붙|보여)|어떤\s?(거|것|모양|디자인|느낌)|무슨\s?디자인|디자인[은는이가]?\s?(뭐|어떤|어때)|종류[는가]?\s?(뭐|어떤|있)|\?/;
+        const CHOICE = /(으로|로)\s?(할게|해\s?주|갈게|하겠|부탁|진행|바꿔|변경)|빼\s?(주|줘|고|요)|취소|안\s?(해|할|만들)|필요\s?없|괜찮아요|됐어요/;
+        const asked = /현수막|배너|banner/i.test(lastUserText) && SHOW.test(lastUserText) && !CHOICE.test(lastUserText);
         const firstQuote = /\*\*(합계|Total)/.test(reply) && !messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(String(m.content || '')));
         const stripped = stripBannerEx(reply);
         if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
@@ -1556,7 +1638,8 @@ module.exports = async function handler(req, res) {
       const picker = drinkPicker(reply);
       // 상담 상태: 유형 + 최근 견적 상태 + 이미 물은 조건(화면이 다음 요청에 그대로 돌려줌)
       const lastQ = calcs.filter((c) => c && c.status).pop();
-      const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: [...new Set([...(inState.asked || []), ...askedNow])] };
+      // asked = 아직 답을 기다리는 조건(이슈 #121: 예전에 물었다가 답을 받은 조건이 남아 있으면 '모두 답함' 판정이 틀어짐) — 이번에 계산했으면 이번에 남은 것, 아니면 그대로
+      const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: calcs.some((c) => c && c.status === 'ok') ? [...new Set(askedNow)] : [...new Set([...(inState.asked || []), ...askedNow])] };
       if (!outState.quote) delete outState.quote; if (!outState.asked.length) delete outState.asked;
       // 최근 유효 견적의 행사 조건(이슈 #113) — 이번 계산이 있으면 그 입력, 없으면 받은 값 유지. 전기는 손님의 최근 말 우선, 시작 시각은 이번 접수의 배식 시간도 반영
       {
@@ -1566,6 +1649,8 @@ module.exports = async function handler(req, res) {
         if (powerState) cond.power = powerState;
         if (Array.isArray(ci.sideBanners)) cond.sides = ci.sideBanners.filter((s) => s === '좌' || s === '우');
         if (/^\d{2}:\d{2}$/.test(ci.startTime || '')) cond.start = ci.startTime;
+        if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
         const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();
         if (leadT) { const m = leadT.input.serveTime.match(/^(\d{1,2}):(\d{2})/); cond.start = m[1].padStart(2, '0') + ':' + m[2]; }
         if (Object.keys(cond).length) outState.cond = inquiry.cleanState({ cond }).cond;
