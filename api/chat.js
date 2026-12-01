@@ -581,6 +581,18 @@ module.exports = async function handler(req, res) {
       const askedMin = /최소 주문|최소\s?\d+\s?(인분|잔)|minimum order/i.test(lastBot) && /어떻게 할까요|계산해 볼까요|늘리|맞추실|①|would you like|how would you/i.test(lastBot);
       const DECLINE = /안\s?할|안\s?하겠|안\s?맞출|못\s?맞추|맞추기\s?(는\s?)?(어렵|힘들|싫)|늘리기\s?(는\s?)?(어렵|힘들|싫)|그만\s?(할|둘|두)|됐어요|됐습니다|다음에\s?(할|다시|문의|이용)|취소할|포기|진행\s?안|필요\s?없|no,? thanks|never ?mind|not interested/i;
       const choosing = /①|②|1번|2번|맞춤으로|더해서|더해\s?주|늘릴게|늘려|\d+\s?(인분|잔|명|개)|진행할게|진행해\s?주/.test(lastText);
+      // 미달 조건 그대로 진행하겠다는 말: 진행할 수 없음을 분명히 하고 진행 가능한 두 방법만 다시 안내(이슈 #85 — 연락처·담당자 확인으로 넘기지 않음)
+      const ANYWAY = /그냥\s?(진행|해\s?주|할게)|맞추지\s?(말고|않고)|이대로\s?(진행|해)|부족해도|모자라도|미달(이어도|인데도|이라도)/;
+      // ("진행해 주세요"는 고르는 말에도 들어가 있어, 여기서는 실제로 고른 말 — 번호·맞춤·수량 — 만 봄)
+      const pickedOption = /①|②|1번|2번|맞춤으로|더해서|더해\s?주|늘릴게|늘려|\d+\s?(인분|잔|명|개)/.test(lastText);
+      if (askedMin && ANYWAY.test(lastText) && !pickedOption) {
+        const reply = english
+          ? 'Sorry, we cannot run an event below the minimum order (food total of 600,000 KRW, VAT and travel fee separate). You can either add the shortfall as a "minimum order adjustment" or increase the menu/quantity — tell me which and I will continue the quote right away.'
+          : `최소 주문 금액(음식값 ${QRULES.MIN_FOOD.toLocaleString('ko-KR')}원, 부가세 별도·출장비 따로)에 못 미치면 행사 진행이 어려워요.\n모자란 금액을 '최소 주문 금액 맞춤'으로 더하시거나 메뉴·수량을 늘리시면 바로 견적을 이어서 안내해 드릴게요. 어느 쪽으로 할까요?`;
+        meta.minProceedBlock = true;
+        await logChat({ sessionId, page, userText: lastText, reply, meta }).catch(() => {});
+        return res.status(200).json({ reply, state: Object.assign({ type: 'catering' }, { quote: (inquiry.cleanState(req.body && req.body.state).quote) || 'below_minimum' }) });
+      }
       if (askedMin && DECLINE.test(lastText) && !choosing) {
         const reply = english
           ? 'Understood. We are sorry, but we cannot run an event below the minimum order. Please feel free to contact us again whenever you need a food truck. Thank you.'
@@ -1153,8 +1165,20 @@ module.exports = async function handler(req, res) {
       }
       // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
       // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
-      let card = null;
-      if (gate && !meta.lead) {
+      let card = null, minBlock = false;
+      // ── 최소 주문 미달이 아직 풀리지 않은 상태(이슈 #85) ──
+      // 이번 계산이 미달이거나(뒤에 정상 계산 없음), 이번에 계산이 없고 직전 상태·답이 미달이면: 카드·견적서 받기·대략 금액 버튼·연락처 요청 없이 미달 안내만
+      const okNow = calcs.some((c) => c && c.status === 'ok');
+      const minNow = calcs.some((c) => c && (c.status === 'below_minimum' || c.status === 'below_min_servings'));
+      const lastBotMin = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
+      const minBefore = ['below_minimum', 'below_min_servings'].includes(inState.quote) || (!inState.quote && /최소\s?주문[^\n]{0,80}(모자라|부족|못\s?미치)|최소\s?\d+\s?(인분|잔)부터/.test(lastBotMin) && !/\*\*(합계|Total)/.test(lastBotMin));
+      minBlock = !meta.lead && !okNow && (minNow || (minBefore && !calcs.length));
+      if (minBlock) {
+        meta.minBlock = true;
+        // 모델이 쓴 연락처·견적서 받기·담당자 연결 유도 문장은 뺌(미달 안내와 진행 방법은 남김)
+        const NUDGE = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|견적서\s?받기|대략\s?금액만|담당자(가|에게|와)[^.?!\n]{0,20}(연결|연락|확인해\s?(드|안내))/;
+        reply = reply.split('\n').map((l) => (!NUDGE.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !NUDGE.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
+      } else if (gate && !meta.lead) {
         const askNow = calcs.some((c) => c._gate === 'ask' && !c._wait), rangeNow = calcs.some((c) => c._gate === 'range');
         // 조건을 먼저 묻는 답(카드 전): 모델이 쓴 연락처 요청 문장은 뺌 — 조건이 모인 뒤 카드가 받음
         if (gate === 'ask' && !askNow && !cardShown && calcs.some((c) => c._wait)) {
@@ -1255,7 +1279,7 @@ module.exports = async function handler(req, res) {
       // 손님이 번호·이메일을 줬는데 모델이 접수(submit_lead)를 빠뜨렸으면 서버가 대신 접수 — 접수 손실 막기
       // (회귀 재생 11-26: 번호를 받고 견적만 보여 준 뒤, 다음 답에서 도구 없이 "접수해 두었어요"라고 함)
       // 남의 번호로 말한 것만 있으면 대신 접수하지 않음(손님 연락처가 아님 — 11-27)
-      if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length)) {
+      if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length) && !(minBlock && !/전화|통화|연락\s?(주|부탁|해\s?주|바랍)|콜\s?(백|주)/.test(lastUserText))) {   // 최소 미달이 풀리기 전에는 서버가 대신 접수하지 않음(이슈 #85), 손님이 연락을 분명히 요청하면 예외
         const phones = own.phones;
         const input = {
           contactName: '미기재',
