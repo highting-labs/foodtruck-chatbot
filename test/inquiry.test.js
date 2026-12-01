@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  LEAD_SMS_ENABLED: 'true', // 기존 문자 경로의 회귀 시험은 명시적으로 활성화
   SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000',
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });

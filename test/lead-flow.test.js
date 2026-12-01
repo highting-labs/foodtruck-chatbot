@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 // 환경변수는 모듈을 읽기 전에(주소 상수가 읽는 시점에 정해짐). 전부 가짜 값.
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  LEAD_SMS_ENABLED: 'true', // 기존 문자 경로의 회귀 시험은 명시적으로 활성화
   SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000',
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });
@@ -886,6 +887,30 @@ const LEAD_TURN = {
   messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
   script: () => [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔' }), text('접수했어요.')],
 };
+
+test('기본 Slack 전용: 문자 API 호출 없이 접수 전달, 실패·미설정 시 기록만 남김', async () => {
+  const old = process.env.LEAD_SMS_ENABLED;
+  delete process.env.LEAD_SMS_ENABLED;
+  try {
+    for (const slackLead of ['ok', 'fail', null]) {
+      const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), slackLead });
+      assert.equal(r.calls.sms.length, 0);
+      assert.equal(r.calls.sheet.length, 1);
+      assert.equal(r.calls.slackLead.length, slackLead ? 1 : 0);
+      if (slackLead === 'ok') {
+        assert.equal(lastLine(r.reply), MARK);
+        assert.equal(r.leads[0].delivery.channel, 'slack');
+        assert.match(r.calls.slackLead[0], /견적: 800,000원/);
+        assert.equal(r.calls.slackQuote.length, 0);
+      } else {
+        assert.equal(lastLine(r.reply), MARK_STORED);
+        assert.equal(r.leads[0].delivery.alert, 'fail');
+        assert.match(r.calls.slackQuote[0], /Slack 접수 알림 실패/);
+        assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+      }
+    }
+  } finally { if (old === undefined) delete process.env.LEAD_SMS_ENABLED; else process.env.LEAD_SMS_ENABLED = old; }
+});
 
 test('문자 실패 + 슬랙 접수 채널 성공: 전달된 것으로 봄', async () => {
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail', slackLead: 'ok' });
