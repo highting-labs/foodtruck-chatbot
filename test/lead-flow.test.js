@@ -779,6 +779,24 @@ test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요�
   assert.equal(resend.calls.sms.length, 0);
 });
 
+test('5종 요청: 세트 줄 아래 구성 줄에 희망 음료를 쓰면 기준 세트의 기본 구성으로 바로잡고, 대략 금액 줄의 "부가세 별도"도 뺌(테스터 G03-103A)', async () => {
+  const msg = '음료 5종으로 200잔 강남구 견적 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드요. 010-5555-0199';
+  const r = await run({ messages: [{ role: 'user', content: msg }],
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }),
+      text('간편세트(커피음료 4종) 3,300원 × 200잔 — 660,000원\n└ 아메리카노·카페라떼·유자차·핫초코·레몬에이드\n출장비(강남구) — 100,000원\n**합계 760,000원** (확정 전 예상 금액)')] });
+  const lines = r.reply.split('\n');
+  const at = lines.findIndex((l) => /간편세트/.test(l) && /×/.test(l));
+  assert.match(lines[at + 1], /^└ 기본 구성: /);
+  assert.ok(!/레몬에이드|카페라떼/.test(lines[at + 1]));   // 간편 겨울 기본 구성에는 없는 음료
+  assert.match(r.reply, /희망 구성: 5종 — 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드/);
+  assert.equal(r.meta.drinkContentsGuard, true);
+  // 연락처 카드를 건너뛴 손님의 대략 금액 줄
+  const rough = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }, { role: 'assistant', content: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.' }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('대략 80만 원(부가세 별도, 확정 전)이에요.')] });
+  assert.match(rough.reply, /대략 80만 원/);
+  assert.ok(!/부가세 별도/.test(rough.reply));
+});
+
 test('5종 요청: 모델이 베이직 7종으로 올려 계산해도 간편 4종 기준으로 고정되고, 답에 희망 구성과 임시 기준이 구분돼 나옴(12-01 실무 검수)', async () => {
   const msg = '음료 5종으로 200잔 강남구 견적 주세요. 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드요. 010-5555-0199';
   const r = await run({ messages: [{ role: 'user', content: msg }],

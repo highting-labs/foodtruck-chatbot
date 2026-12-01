@@ -54,7 +54,8 @@ test('판정 계획: 단서가 없으면 호출 없이 케이터링, 단서가 �
   assert.equal(inquiry.plan(['축제에 푸드트럭 입점해서 방문객 대상으로 판매하고 싶어요'], null).need, true);
   for (const t of ['12월 20일이에요', '장소는 수원시청 광장입니다', '10시부터 19시까지요', '전기는 없어요', '네 맞아요', '방문객은 1,000명 정도예요'])
     assert.deepEqual(inquiry.plan(['일반판매 문의', t], { type: 'sales' }), { need: false, keep: 'sales' }, t);
-  assert.equal(inquiry.plan(['일반판매 문의', '판매 말고 케이터링으로 할게요'], { type: 'sales' }).need, true);   // 목적을 바꾸는 말
+  assert.deepEqual(inquiry.plan(['일반판매 문의', '판매 말고 케이터링으로 할게요'], { type: 'sales' }), { need: false, keep: 'catering', rule: 'catering_ask' });   // 케이터링을 분명히 고른 말은 규칙으로
+  assert.equal(inquiry.plan(['일반판매 문의', '사실은 행사장 렌탈이 필요해요'], { type: 'sales' }).need, true);   // 그 밖에 목적을 바꾸는 말은 분류
   assert.equal(inquiry.plan(['커피차 견적', '아 그런데 푸드트럭 대여도 되나요?'], { type: 'catering' }).need, true);
   assert.equal(inquiry.plan(['견적'], { type: '엉뚱한값' }).keep, 'catering');   // 허용 목록 밖 상태는 버림
 });
@@ -125,9 +126,31 @@ test('일반판매: 연락처를 줬는데 모델이 접수를 빠뜨리면 서�
 
 test('유형 바꾸기: 일반판매에서 "케이터링으로 할게요"라고 하면 케이터링 흐름(메뉴판·가격 도구)으로 돌아감', async () => {
   const r = await run({ messages: [U(SALES), A('운영 시간을 알려 주세요.'), U('아니요, 판매 말고 저희가 비용을 내는 케이터링으로 할게요. 커피 200잔이요')], state: { type: 'sales' },
-    script: [text('TYPE: catering'), text('커피 세트를 안내해 드릴게요.')] });
+    script: [text('커피 세트를 안내해 드릴게요.')] });
   assert.equal(r.body.state.type, 'catering');
-  assert.ok(r.calls.model[1].tools.some((t) => t.name === 'calculate_quote'));
+  assert.equal(r.calls.model.length, 1);   // 분류 호출 없이 바로 케이터링
+  assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+});
+
+test('유형 바꾸기: 일반판매 도중 "케이터링 견적도 주세요. 베이직 커피세트 300잔"은 분류 호출 없이 케이터링으로(상태 있든 없든)', async () => {
+  const msgs = [U(SALES), A('운영 시간을 알려 주세요.'), U('그럼 케이터링 견적도 주세요. 베이직 커피세트 300잔으로요')];
+  const withState = await run({ messages: msgs, state: { type: 'sales' }, script: [text('베이직세트 300잔으로 견적을 낼게요.')] });
+  assert.equal(withState.body.state.type, 'catering');
+  assert.equal(withState.calls.model.length, 1);   // 분류 호출 없음
+  assert.ok(withState.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+  assert.equal(withState.meta.inquiry.rule, 'catering_ask');
+  const noState = await run({ messages: msgs, script: [text('베이직세트 300잔으로 견적을 낼게요.')] });   // 상태를 안 보내는 경로(시험장 도구·예전 화면)
+  assert.equal(noState.body.state.type, 'catering');
+  assert.equal(noState.calls.model.length, 1);
+  // "케이터링 말고"는 규칙으로 바꾸지 않음
+  assert.equal(inquiry.CATERING_ASK('케이터링 말고 판매로 할게요'), false);
+  assert.equal(inquiry.CATERING_ASK('그럼 케이터링 견적도 주세요'), true);
+  assert.equal(inquiry.CATERING_ASK('간편세트 200잔 견적 부탁해요'), true);
+  assert.equal(inquiry.CATERING_ASK('10시부터 19시까지요'), false);
+});
+
+test('케이터링이 아닌 답의 안내문에 요일을 쓰지 말라는 규칙이 있음', () => {
+  assert.match(inquiry.systemFor('sales'), /요일은 쓰지 않습니다/);
 });
 
 // ───────── #82 렌탈·비지원 ─────────
