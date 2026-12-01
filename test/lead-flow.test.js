@@ -184,6 +184,28 @@ test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
   assert.equal(sideBannerCost(0, 3, 20000), 0);
 });
 
+// 메뉴별 최소 수량(이슈 #85): 손님에게 먼저 말하지 않음. 내부 검증(below_min_servings)·최소 주문 금액은 그대로
+test('최소 수량 안내: 혼합 가능 문의에 "각 50인분부터" 문장은 빠지고, 메뉴판 글에도 손님용 최소 표시가 없음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '커피랑 분식 같이 주문할 수 있나요?' }],
+    script: [text('네, 커피와 분식을 함께 주문하실 수 있어요. 커피와 분식 각 50인분부터 주문 가능해요. 최소 주문은 음식값 60만 원(부가세 별도) 이상부터 진행되고, 출장비는 따로예요.')] });
+  assert.ok(!/50인분/.test(r.reply));
+  assert.match(r.reply, /함께 주문하실 수 있어요/);
+  assert.match(r.reply, /음식값 60만 원\(부가세 별도\) 이상부터/);   // 전체 최소 주문 금액 안내는 유지
+  assert.equal(r.meta.perMenuMinGuard, true);
+  const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+  assert.ok(!/※ \d+인분 이상부터/.test(menuPromptText(await getMenuData())));
+});
+
+test('최소 수량 안내: 손님이 최소를 물었거나 메뉴별 최소보다 적게 주문하면 그대로 안내(검증 유지)', async () => {
+  const ask = await run({ messages: [{ role: 'user', content: '츄러스는 최소 몇 인분부터예요?' }], script: [text('츄러스는 50인분부터 주문하실 수 있어요.')] });
+  assert.match(ask.reply, /50인분부터/);
+  const few = await run({ messages: [{ role: 'user', content: '츄러스 30인분 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', { items: [{ name: '츄러스(30cm)', servings: 30 }], region: '강남구' }), text('츄러스는 최소 50인분부터 주문할 수 있어요. 50인분으로 계산해 볼까요?')] });
+  assert.match(few.reply, /50인분부터/);
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
+  assert.equal(q.status, 'below_minimum');   // 여러 메뉴 각 50인분은 자동 확정되지 않음 — 동의 전에는 금액을 더하지 않음
+});
+
 // ───────── 연락처 판정 ─────────
 test('연락처 판정: 남의 번호로 말한 것은 손님 연락처가 아님', () => {
   const u = (content) => [{ role: 'user', content }];
