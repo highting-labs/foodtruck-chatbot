@@ -153,7 +153,7 @@ function drinkRequest(userTexts) {
   const texts = (userTexts || []).map((t) => String(t || ''));
   let count = 0, said = '';
   for (const t of texts) {
-    if (!/음료|커피|세트|라떼|에이드|티\b|차\b|종류/.test(t)) continue;
+    if (!/음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t)) continue;   // "베이직으로 5종만"처럼 세트 이름만 말한 경우도
     for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
   }
   if (!count) return null;
@@ -785,11 +785,18 @@ module.exports = async function handler(req, res) {
             const isSet = (n) => /(실속|간편|베이직|클래식)\s?세트|커피음료\s?\d+종/.test(String(n || ''));
             let drinkBasis = '', basisBlocked = false;
             if (dreq && (cin.items || []).some((it) => isSet(it.name))) {
-              const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].find(([k, n]) => new RegExp(k + '|(^|\\D)' + n + '\\s?종').test(userAll));
+              // 손님이 말한 세트 중 가장 나중에 말한 것(앞에서 간편을 말했다가 "베이직으로"라고 바꾼 경우)
+              const lastPos = ([k, n]) => Math.max(userAll.lastIndexOf(k), ...[...userAll.matchAll(new RegExp('(^|\\D)' + n + '\\s?종', 'g'))].map((m) => m.index));
+              const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].map((s) => [s, lastPos(s)]).filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)[0];
               if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {
                 cin.items = cin.items.map((it) => (isSet(it.name) && !/간편/.test(it.name) ? Object.assign({}, it, { name: '간편세트(커피음료 4종)' }) : it));
                 drinkBasis = '간편세트(4종)'; meta.drinkBasisGuard = true;
-              } else if (userSet) drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)';
+              } else if (userSet) {
+                // 손님이 세트를 직접 골랐으면(예: "베이직으로 5종만") 그 세트가 기준 — 모델이 5종 규칙에 끌려 간편으로 요청해도 손님이 고른 세트로 맞춤(테스터 G03-103C·G06-103C)
+                const SET_FULL = { 실속: '실속세트(커피음료 2종)', 간편: '간편세트(커피음료 4종)', 베이직: '베이직세트(커피음료 7종)', 클래식: '클래식세트(커피음료 15종+)' };
+                cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(userSet[0]) ? Object.assign({}, it, { name: SET_FULL[userSet[0]] }) : it));
+                drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)'; meta.drinkBasisGuard = true;
+              }
               else basisBlocked = true;
             }
             if (basisBlocked) {
@@ -1026,6 +1033,11 @@ module.exports = async function handler(req, res) {
           return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
         }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
+      }
+      // 대략 금액만 보여 주는 답(연락처 카드를 건너뜀)에서 모델이 따로 쓴 "금액은 부가세 별도예요" 문장도 뺌 — 손님이 부가세를 물었을 때는 그대로(테스터 G06-102SKIP)
+      if (calcs.some((c) => c && c._gate === 'range') && !/부가세|vat|tax/i.test(lastUserText)) {
+        const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut) reply = cut;
       }
       // 합계 줄에 모델이 습관으로 붙인 "부가세 별도"를 뺌(사용자 결정 12-01 — 합계를 다시 안내할 때 되살아나던 일)
       reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)|대략\s*\**\s*\d|about [\d,]+ KRW/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');

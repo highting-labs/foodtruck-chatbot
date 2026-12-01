@@ -792,9 +792,10 @@ test('5종 요청: 세트 줄 아래 구성 줄에 희망 음료를 쓰면 기�
   assert.equal(r.meta.drinkContentsGuard, true);
   // 연락처 카드를 건너뛴 손님의 대략 금액 줄
   const rough = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }, { role: 'assistant', content: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.' }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
-    script: [tool('calculate_quote', BASIC200), text('대략 80만 원(부가세 별도, 확정 전)이에요.')] });
+    script: [tool('calculate_quote', BASIC200), text('대략 80만 원(부가세 별도, 확정 전)이에요.\n금액은 부가세 별도예요. 날짜가 정해지면 알려 주세요.')] });
   assert.match(rough.reply, /대략 80만 원/);
   assert.ok(!/부가세 별도/.test(rough.reply));
+  assert.match(rough.reply, /날짜가 정해지면 알려 주세요/);   // 같은 줄의 다른 문장은 남김
 });
 
 test('5종 요청: 모델이 베이직 7종으로 올려 계산해도 간편 4종 기준으로 고정되고, 답에 희망 구성과 임시 기준이 구분돼 나옴(12-01 실무 검수)', async () => {
@@ -811,6 +812,18 @@ test('5종 요청: 모델이 베이직 7종으로 올려 계산해도 간편 4�
   // 손님이 직접 베이직을 골랐으면 그대로
   const own = await run({ messages: [{ role: 'user', content: '베이직세트로 하되 5종만 해 주세요. 200잔 강남구. 010-5555-0199' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원**')] });
   assert.equal(own.meta.tools.find((t) => t.name === 'calculate_quote').input.items[0].name, '베이직세트(커피음료 7종)');
+  // 손님이 베이직을 골랐는데 모델이 5종 규칙에 끌려 간편으로 요청한 경우(테스터 G03-103C·G06-103C) → 베이직으로 맞춤
+  const SIMPLE = { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' };
+  const pulled = await run({ messages: [{ role: 'user', content: '베이직으로 5종만 할게요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드. 200잔 강남구 12월 12일. 010-5555-0199' }],
+    script: [tool('calculate_quote', SIMPLE), text('**합계 800,000원**')] });
+  const pc = pulled.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(pc.input.items[0].name, '베이직세트(커피음료 7종)');
+  assert.equal(pc.subtotal, 800000);
+  assert.match(pulled.reply, /희망 구성: 5종 — 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드 \(베이직세트\(7종\) 기준 임시 견적/);
+  // 앞에서 간편을 말했다가 베이직으로 바꾼 경우 — 나중에 말한 세트
+  const changed = await run({ messages: [{ role: 'user', content: '간편세트 보고 있는데요' }, { role: 'assistant', content: '네, 간편세트 안내해 드릴게요.' }, { role: 'user', content: '아니다, 베이직으로 5종만 할게요. 200잔 강남구. 010-5555-0199' }],
+    script: [tool('calculate_quote', SIMPLE), text('**합계 800,000원**')] });
+  assert.equal(changed.meta.tools.find((t) => t.name === 'calculate_quote').input.items[0].name, '베이직세트(커피음료 7종)');
 });
 
 test('6종 요청: 임시 가격 기준이 정해지지 않아 임의 세트로 계산하지 않고, 손님이 세트를 고르면 그 세트로 계산', async () => {
