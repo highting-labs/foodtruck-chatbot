@@ -126,7 +126,7 @@ test('#113: 바뀐 내용의 모델 금액(직전 금액 틀림)은 빼고 서�
   const r = await run({ messages: msgs, state: STATE_OK, script: [tool('calculate_quote', Object.assign({}, CALC400, { sideBanners: ['좌'] })),
     tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '좌측 현수막 1장 추가 (합계 1,400,000원 → 1,440,000원)' }), text('**합계 1,440,000원** (확정 전 예상 금액)')] });
   const sms = r.calls.sms[0];
-  assert.match(sms, /바뀐 내용: 좌측 현수막 1장 추가\n/);
+  assert.match(sms, /바뀐 내용: 현수막: 좌·우 기본 디자인 → 좌측 따로 제작 · 우측 기본 디자인\n/);   // 4차 검수: 현수막 변경은 서버가 아는 직전 → 지금 값으로
   assert.doesNotMatch(sms, /1,400,000원 →/);
   assert.match(sms, /변경: 견적 1,420,000원 → 1,440,000원/);
   assert.match(sms, /현수막: 상단·중앙 서비스 · 좌측 따로 제작 · 우측 기본 디자인\(1장 20,000원\)/);
