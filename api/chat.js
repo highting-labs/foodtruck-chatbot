@@ -325,7 +325,10 @@ async function handleLead(input, ctx = {}) {
   // 이번 요청에 계산이 없으면(견적 다음 턴에 접수) 앞서 보여 준 답의 "차량 N대"로
   const prevTrucks = Number(((ctx.botTexts || []).join('\n').match(/차량\s?(\d)대/g) || []).map((s) => s.replace(/\D/g, '')).pop() || 1);
   const trucks = lc ? lc.trucks || 1 : prevTrucks;
-  if (trucks > 1) lines.push(`차량: ${trucks}대(인분 합계 500 이상, 출장비 ${trucks}대분)`);
+  if (trucks > 1) lines.push(`차량: ${trucks}대 기준 계산(출장비 ${trucks}대분)`);
+  // 일반 견적은 차량 1대 기준(이슈 #83). 규모가 큰 견적은 증차 여부를, 차량 1대 매출 기준에 든 견적은 할인 여부를 담당자가 확인하게 표시
+  if (lc && trucks === 1 && lc.large) lines.push('차량: 1대 기준 계산 — 증차 필요 여부 운영 확인');
+  if (lc && lc.discountable) lines.push('할인: 검토 대상(차량 1대 매출 기준) — 손님에게는 "담당자가 확인해 안내"라고만 함, 약속 안 함');
   if (power) lines.push(`전기: ${power}`);
   if (banner) lines.push(`현수막: ${banner}`);
   if (quote) lines.push(`견적: ${quote}`);

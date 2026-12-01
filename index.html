@@ -406,7 +406,7 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
       <!-- 출력물 -->
       <div class="sec">
         <div class="lab">차량 출력물 (현수막)</div>
-        <div class="hint" style="margin-top:0;margin-bottom:8px"><b>상단·중앙(행사 메뉴판) 2면은 서비스로 들어가요.</b> 그 외에 <b>좌·우측</b>에도 현수막을 원하시면 그림 아래 버튼에서 골라 주세요 — <b>1장당 <span data-fee="print" data-fmt="won">20,000원</span></b>, 차량이 2대면 트럭마다 붙어 2장씩 견적에 함께 계산돼요. 아래 그림은 부착 위치 <b>참고용</b>이에요. ※ 좌·우를 선택하지 않으면 <b>기본 현수막(맛있게 드세요)</b>이 자동으로 부착돼요.</div>
+        <div class="hint" style="margin-top:0;margin-bottom:8px"><b>상단·중앙(행사 메뉴판) 2면은 서비스로 들어가요.</b> 그 외에 <b>좌·우측</b>에도 현수막을 원하시면 그림 아래 버튼에서 골라 주세요 — <b>1장당 <span data-fee="print" data-fmt="won">20,000원</span></b>, 견적에 함께 계산돼요. 아래 그림은 부착 위치 <b>참고용</b>이에요. ※ 좌·우를 선택하지 않으면 <b>기본 현수막(맛있게 드세요)</b>이 자동으로 부착돼요.</div>
         <div class="truckwrap">
           <img src="banner-guide.jpg.png" alt="위치별 현수막·출력물 부착 위치 배치도" style="width:100%;display:block;border-radius:12px">
           <!-- 사진 위 클릭 존: 상단·중앙은 고정 체크, 좌·우·X배너·스티커는 클릭 토글(하단과 동기화). 좌표는 % (필요 시 미세조정) -->
@@ -744,7 +744,7 @@ document.getElementById('calc').onclick=()=>{
     return;
   }
   const items=R.items, travel=R.travel, gen=R.gen, overFee=R.overFee, xb=R.xb, stk=R.stk, sector=R.sector, monitor=R.monitor;
-  const bannerRows=R.bannerRows, subtotal=R.subtotal, reasons=R.reasons, trucks=R.trucks;   // 인분 합계 500 이상이면 2대(출장비 2대분)
+  const bannerRows=R.bannerRows, subtotal=R.subtotal, reasons=R.reasons, trucks=R.trucks;   // 차량 1대 기준(증차는 운영매니저 검토 — lib/quote-calc.js)
   const large=R.large, needConsult=R.needConsult, vat=R.vat, total=R.total;
 
   let lines=items.map(m=>`<div class="qline"><span>${m.label} ${won(m.price)} × ${m.qty}인분</span><span>${won(m.amount)}</span></div>`).join('');   // 개당 가격도 함께(11-23 실무자 의견)
@@ -760,7 +760,7 @@ document.getElementById('calc').onclick=()=>{
   const info=`<div class="qinfo">배식 ${startH}시~${endLabel}시</div>`;
   const adj=adjusts.length?`<div class="qnote" style="color:var(--tomato-deep)">※ ${adjusts.join(' / ')}</div>`:'';
 
-  // 대표 결정(11-26): 범위 없이 정가 한 금액만. 200만 원 이상이면 담당자 재량 할인 한 줄(챗봇과 같은 문장)
+  // 대표 결정(11-26): 범위 없이 정가 한 금액만. 차량 1대 매출이 내부 기준 이상이면 할인 확인 안내 한 줄(챗봇과 같은 문장, 기준 금액은 쓰지 않음)
   const badge=`<span class="badge fix">예상 견적</span>`;
   const valHtml=`<span class="val">${won(subtotal)}</span>`;
   const note=`부가세 별도 (세금계산서 발행 가능). 확정 전 예상 금액이에요. · 기본 3시간·배식 1시간 전 셋팅 포함.`+(needConsult?' 담당자가 조건을 확인한 뒤 확정해 드려요.':'')+(R.discountable?' '+QuoteCalc.DISCOUNT_NOTICE:'');
