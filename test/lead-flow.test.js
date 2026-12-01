@@ -421,6 +421,27 @@ test('접수 뒤 옵션 추가: 메뉴·인분이 같아도 "추가해 주세요
   assert.equal(ask.calls.sms.length, 0);
 });
 
+test('접수 뒤 되돌리기: 옵션을 빼거나 수량을 되돌려 예전 금액이 돼도 전달, 전달 안 된 비교 뒤 원래대로는 전달 안 함', async () => {
+  const sent850 = { role: 'assistant', content: '- 자가발전기 — 50,000원\n**합계 850,000원** (부가세 별도)\n\n' + MARK_CHANGE };
+  const back = await run({ messages: [...FIRST, { role: 'user', content: '전기가 없어서 발전기도 추가해 주세요' }, sent850, { role: 'user', content: '발전기는 빼 주세요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(back.calls.sms.length, 1);
+  assert.match(back.calls.sms[0], /850,000원 → 800,000원/);
+  const sent975 = { role: 'assistant', content: '- 베이직세트 3,500원 × 250잔 — 875,000원\n**합계 975,000원** (부가세 별도)\n\n' + MARK_CHANGE };
+  const qty = await run({ messages: [...FIRST, { role: 'user', content: '250잔으로 바꿔 주세요' }, sent975, { role: 'user', content: '다시 200잔으로 바꿔 주세요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(qty.calls.sms.length, 1);
+  assert.match(qty.calls.sms[0], /975,000원 → 800,000원/);
+  // 비교만 해 본 금액(전달 안 됨) 뒤에 원래대로 — 담당자 쪽은 이미 800,000원이라 다시 보내지 않음
+  const shown = { role: 'assistant', content: '발전기를 넣으면\n**합계 850,000원** (부가세 별도)' };
+  const keep = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }, shown, { role: 'user', content: '그냥 원래대로 할게요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(keep.calls.sms.length, 0);
+});
+
+test('표시 줄 흉내: 모델이 쓴 "변경 요청 접수 완료 — …" 줄은 빼고 서버 표시 한 줄만', async () => {
+  const r = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }), text('가능한지는 담당자가 확인해 드려요.\n✅ 변경 요청 접수 완료 — 담당자에게 전달됐어요')] });
+  assert.equal((r.reply.match(/완료 —/g) || []).length, 1);
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+});
+
 test('최소 주문 금액 미달인데 고르기 전에 접수: 알림에 "손님 선택 전" 표시, 금액을 더하지 않음', async () => {
   const r = await run({
     messages: [{ role: 'user', content: '실속세트 50잔 견적, a.b@example.com 으로 보내주세요' }],

@@ -783,7 +783,11 @@ module.exports = async function handler(req, res) {
       const lastCalc = calcs.filter((c) => c && c.status === 'ok').pop();
       // 부가세만 묻는 등 같은 금액으로 다시 계산한 경우는 보내지 않음(앞서 안내한 합계 줄 중 숫자가 같은 게 있으면)
       const digits = (s) => String(s || '').replace(/[^\d~]/g, '');
-      const prevSums = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n').match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
+      // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 마지막 접수 표시가 붙은 답(그 답에 합계가 없으면 그 앞의 가장 가까운 합계)
+      // (전에는 대화 앞부분 아무 합계와 비교해, 옵션을 뺐다가·수량을 되돌려 예전 금액으로 돌아가면 전달되지 않았음 — 12-01 테스터)
+      const botMsgs = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+      let prevSums = [];
+      for (let k = botMsgs.map(endsWithLeadMark).lastIndexOf(true); k >= 0 && !prevSums.length; k--) prevSums = botMsgs[k].match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
       const sameQuote = lastCalc && prevSums.some((l) => digits(l) === digits(lastCalc.summaryLine));
       // 같은 답에서 서로 다른 견적을 여럿 계산했으면 손님이 고르기 전의 비교(예: 발전기·현수막을 넣으면 얼마) → 자동 전달 안 함(HKM-FS-14)
       const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => c.summaryLine)).size;
@@ -792,7 +796,7 @@ module.exports = async function handler(req, res) {
       const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
       const changeSaid = leadBefore && looksLikeChange(lastUserText);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
       // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
-      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || optionDecided(lastUserText))) {
+      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
         const phones = own.phones;   // 남의 번호로 말한 것은 빼고
         const input = {
           contactName: '(앞 접수와 같은 손님)',
@@ -856,7 +860,8 @@ module.exports = async function handler(req, res) {
       reply = reply.replace(/^([ \t]*)✅\s*/gm, '$1');
       // 모델이 접수 표시 문장을 그대로 썼으면(✅만 빠진 같은 문장) 줄째 뺌 — 서버 줄과 같은 문장이 두 번 보이던 일(FC-FS-05)
       const markTexts = LEAD_MARKS.map((t) => t.replace(/^✅\s*/, ''));
-      reply = reply.split('\n').filter((l) => !markTexts.includes(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      // 모델이 표시 줄을 흉내 낸 줄("변경 요청 접수 완료 — 담당자에게 전달됐어요")도 뺌 — 서버 줄과 같은 뜻이 두 줄로 보이던 일(12-01 테스터)
+      reply = reply.split('\n').filter((l) => !markTexts.includes(l.trim()) && !/^\s*(상담|추가 정보|변경 요청)\s?(접수|전달)\s?완료\s*[—–-]/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       // 접수 표시는 실제 상태대로: 알림이 갔으면 "전달됐어요", 알림은 실패했지만 시트에 남았으면 "확인 후 연락", 시트도 안 됐으면 아래에서 상담 기록 저장 결과로 정함
       const lstate = leadKind ? leadState(leadDeliveries) : null;
       // 위 장치들이 문장을 빼다 답이 통째로 비는 일 막기(예: 모델 답이 연락처 요청 한 문장뿐 — 11-27 시험에서 빈 답이 나감)
