@@ -759,6 +759,16 @@ module.exports = async function handler(req, res) {
           }
         }
       }
+      // 메뉴별 최소 수량("각 50인분부터 주문 가능")을 먼저 꺼낸 문장은 뺌 — 여러 메뉴를 조금씩 시켜도 되는 것으로 오해(이슈 #85).
+      // 손님이 최소를 물었거나, 이번 계산이 메뉴별 최소 미달(below_min_servings)이면 그대로 둠(내부 검증·실제 주문 기준은 그대로)
+      if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings')) {
+        const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+        const cut = reply.split('\n').map((l) => {
+          if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
+          return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
+        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
+      }
       // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)
       if (/출력물|인쇄물|현수막|배너/.test(lastUserText) && !english && !/상단·?\s?중앙/.test(reply.split('\n').filter((l) => l.trim()).slice(0, 3).join('\n'))) reply = '상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n' + reply;   // 첫 세 줄 안에 없으면(아래쪽에만 있어도) 맨 앞에
       // 커피 세트를 고르라고 나열한 답에 세트 메뉴판 사진 보장(11-27 사용자 대화 — 매뉴얼만으로는 6번 중 1번만 붙음). 한 대화에서 한 번만
