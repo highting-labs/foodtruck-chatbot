@@ -406,7 +406,7 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
       <!-- 출력물 -->
       <div class="sec">
         <div class="lab">차량 출력물 (현수막)</div>
-        <div class="hint" style="margin-top:0;margin-bottom:8px"><b>상단·중앙(행사 메뉴판) 2면은 서비스로 들어가요.</b> 그 외에 <b>좌·우측</b>에도 현수막을 원하시면 그림 아래 버튼에서 골라 주세요 — 견적에 함께 계산돼요. 아래 그림은 부착 위치 <b>참고용</b>이에요. ※ 좌·우를 선택하지 않으면 <b>기본 현수막(맛있게 드세요)</b>이 자동으로 부착돼요.</div>
+        <div class="hint" style="margin-top:0;margin-bottom:8px"><b>상단·중앙(행사 메뉴판) 2면은 서비스로 들어가요.</b> 그 외에 <b>좌·우측</b>에도 현수막을 원하시면 그림 아래 버튼에서 골라 주세요 — <b>1장당 <span data-fee="print" data-fmt="won">20,000원</span>(부가세 별도)</b>, 차량이 2대면 트럭마다 붙어 2장씩 견적에 함께 계산돼요. 아래 그림은 부착 위치 <b>참고용</b>이에요. ※ 좌·우를 선택하지 않으면 <b>기본 현수막(맛있게 드세요)</b>이 자동으로 부착돼요.</div>
         <div class="truckwrap">
           <img src="banner-guide.jpg.png" alt="위치별 현수막·출력물 부착 위치 배치도" style="width:100%;display:block;border-radius:12px">
           <!-- 사진 위 클릭 존: 상단·중앙은 고정 체크, 좌·우·X배너·스티커는 클릭 토글(하단과 동기화). 좌표는 % (필요 시 미세조정) -->
@@ -417,7 +417,7 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
           <button type="button" class="zonebtn zlight" data-opt="xbanner" onclick="toggleOpt('xbanner')" style="top:50.8%;left:83.1%;width:14.7%;height:41.8%" aria-label="X배너 추가"></button>
           <button type="button" class="zonebtn zlight" data-opt="sticker" onclick="toggleOpt('sticker')" style="top:78%;left:48%;width:23%;height:14.6%" aria-label="컵홀더 스티커 추가"></button>
         </div>
-        <div class="poslabel">현수막 부착 위치 <span class="pl-sub">(상단·중앙은 서비스 · 좌·우는 원하시면 눌러 주세요)</span></div>
+        <div class="poslabel">현수막 부착 위치 <span class="pl-sub">(상단·중앙은 서비스 · 좌·우는 추가 요금, 원하시면 눌러 주세요)</span></div>
         <div class="pos-grid">
           <div class="poschip on locked">상단<small>서비스</small></div>
           <button type="button" class="poschip" data-face="좌" onclick="toggleFace('좌')">좌측<small>추가</small></button>
@@ -708,7 +708,7 @@ document.getElementById('calc').onclick=()=>{
   const R=QuoteCalc.calc({
     items: menus.map(m=>({name:m.label, price:m.price, qty:m.qty, cat:m.cat})),
     region, travel: REGION, loc, elecOk: elec!=='불가능', startH, endH,
-    sides: {좌:!!faceState['좌'], 우:!!faceState['우']},   // 좌·우: 기준 이상이면 서비스, 아니면 면당 출력물 가격 (기준은 quote-calc.js SIDE_FREE)
+    sides: {좌:!!faceState['좌'], 우:!!faceState['우']},   // 좌·우: 1장당 출력물 가격 × 차량 대수 (계산은 quote-calc.js)
     xbannerQty: xbannerOn?xbannerQty:0, stickerBundles: stickerOn?stickerBundle:0,
     sectorQty: exMap['섹터이동']||0, monitorQty: exMap['모니터']||0, offMenu
   }, {gen:GEN, overHour:OVER_HOUR, print:XBANNER, sticker:STICKER, sector:SECTOR, monitor:MONITOR});
@@ -756,7 +756,7 @@ document.getElementById('calc').onclick=()=>{
   if(sector) lines+=`<div class="qline"><span>섹터이동 ×${exMap['섹터이동']}</span><span>${won(sector)}</span></div>`;
   if(monitor) lines+=`<div class="qline"><span>모니터(스탠바이미GO) ×${exMap['모니터']}</span><span>${won(monitor)}</span></div>`;
 
-  bannerRows.forEach(b=>{ lines+=`<div class="qline"><span>${b.f} 현수막</span>${b.free?'<span style="color:var(--ok)">서비스</span>':`<span>${won(XBANNER)}</span>`}</div>`; });
+  bannerRows.forEach(b=>{ lines+=`<div class="qline"><span>${b.f} 현수막${!b.free&&b.qty>1?` <span style="color:var(--muted);font-size:13px">· ${b.qty}장(차량 ${b.qty}대)</span>`:''}</span>${b.free?'<span style="color:var(--ok)">서비스</span>':`<span>${won(b.amount)}</span>`}</div>`; });
   const info=`<div class="qinfo">배식 ${startH}시~${endLabel}시</div>`;
   const adj=adjusts.length?`<div class="qnote" style="color:var(--tomato-deep)">※ ${adjusts.join(' / ')}</div>`:'';
 
@@ -781,7 +781,7 @@ document.getElementById('calc').onclick=()=>{
   if(stk) btxt.push('- 원형스티커 '+(stickerBundle*1000)+'장: '+won(stk)+' (제작 1주일 소요)');
   if(sector) btxt.push('- 섹터이동 '+exMap['섹터이동']+'구역: '+won(sector));
   if(monitor) btxt.push('- 모니터 '+exMap['모니터']+'대: '+won(monitor));
-  bannerRows.forEach(b=>btxt.push('- '+b.f+' 현수막: '+(b.free?'서비스':won(XBANNER))));
+  bannerRows.forEach(b=>btxt.push('- '+b.f+' 현수막'+(!b.free&&b.qty>1?' '+b.qty+'장':'')+': '+(b.free?'서비스':won(b.amount))));
   const alertText='[푸드트럭 견적 신청]'
     +'\n담당자/회사: '+cname
     +'\n연락처: '+cphone

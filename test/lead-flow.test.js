@@ -99,6 +99,46 @@ test('견적: 전기가 없으면 자가발전기 비용이 붙고, 말하지 �
   assert.equal(off.subtotal - none.subtotal, off.costs.자가발전기);
 });
 
+// 좌·우 추가 현수막: 1장당 20,000원 × 차량 대수, 견적 규모와 상관없이 과금(2026-12-01 확정)
+test('현수막: 차량 1대 — 좌측만·우측만 20,000원, 양쪽 40,000원, 고르지 않으면 0원', async () => {
+  const none = await calculateQuote(Object.assign({}, BASIC200, { sideBanners: [] }));
+  for (const [sides, cost] of [[['좌'], 20000], [['우'], 20000], [['좌', '우'], 40000]]) {
+    const q = await calculateQuote(Object.assign({}, BASIC200, { sideBanners: sides }));
+    assert.equal(q.trucks, 1);
+    assert.equal(q.costs.좌우현수막, cost, sides.join('·'));
+    assert.equal(q.subtotal - none.subtotal, cost);
+  }
+  assert.equal(none.costs.좌우현수막, 0);
+  assert.deepEqual(none.banners.map((b) => [b.f, b.free]), [['상단', true], ['중앙', true]]);   // 상단·중앙은 기본 제공
+});
+
+test('현수막: 차량 2대(500인분 이상) — 한쪽 40,000원, 양쪽 80,000원', async () => {
+  const big = { items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' };
+  const one = await calculateQuote(Object.assign({}, big, { sideBanners: ['우'] }));
+  const both = await calculateQuote(Object.assign({}, big, { sideBanners: ['좌', '우'] }));
+  assert.equal(both.trucks, 2);
+  assert.equal(one.costs.좌우현수막, 40000);
+  assert.equal(both.costs.좌우현수막, 80000);
+  assert.ok(both.notes.some((n) => /4장/.test(n) && /80,000원/.test(n)));
+});
+
+test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아님', async () => {
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 400 }], region: '강남구', sideBanners: ['좌', '우'] });
+  assert.ok(q.foodValue >= 1000000);
+  assert.equal(q.costs.좌우현수막, 40000);
+  assert.ok(q.banners.filter((b) => /측/.test(b.f)).every((b) => b.free === false && b.amount === 20000));
+  assert.ok(!JSON.stringify([q.notes, q.benefits]).includes('좌·우도 서비스'));
+  assert.ok(!(q.benefits || []).some((b) => /현수막/.test(b)));
+});
+
+test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
+  const { sideBannerCost, RULES } = require('../lib/quote-calc.js');
+  assert.equal(RULES.SIDE_FREE, undefined);
+  assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(1, t, 20000)), [20000, 40000, 60000]);
+  assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(2, t, 20000)), [40000, 80000, 120000]);
+  assert.equal(sideBannerCost(0, 3, 20000), 0);
+});
+
 // ───────── 연락처 판정 ─────────
 test('연락처 판정: 남의 번호로 말한 것은 손님 연락처가 아님', () => {
   const u = (content) => [{ role: 'user', content }];
