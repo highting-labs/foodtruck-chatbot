@@ -97,6 +97,25 @@ test('#121: 손님이 시간을 말하지 않았는데 모델이 시작 시각�
   assert.equal(r.body.card, undefined);
 });
 
+test('조건을 2번 물어도 답이 없으면 미정으로 넘기고 카드(사용자 결정 12-01) — 1번째·2번째는 다시 물음', async () => {
+  const ASK2 = ['배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부'];
+  const CALC = { items: ITEMS, region: '강남대학교', eventDate: '2026-12-24' };
+  const msgs = [U('간편세트 300잔이랑 츄러스 300인분, 12월 24일 강남대학교요'), A('배식 시작 시각과 220V 전기를 알려 주세요.'), U('츄러스는 무슨 맛이에요?')];
+  // 한 번 물은 뒤 답 없음 → 다시 물음(물은 횟수 2)
+  const second = await run({ messages: msgs, state: { type: 'catering', quote: 'wait', asked: ASK2, askN: { [ASK2[0]]: 1, [ASK2[1]]: 1 } },
+    script: [tool('calculate_quote', CALC), text('시나몬이에요. 배식 시작 시각과 전기도 알려 주세요.')] });
+  assert.equal(second.body.card, undefined);
+  assert.deepEqual(second.body.state.askN, { [ASK2[0]]: 2, [ASK2[1]]: 2 });
+  // 두 번 물었는데도 답 없음 → 미정으로 넘기고 카드
+  const third = await run({ messages: [...msgs, A(second.reply), U('커피는 따뜻한 것도 되죠?')], state: second.body.state,
+    script: [tool('calculate_quote', CALC), text('네, 따뜻한 음료도 돼요.')] });
+  assert.equal(third.body.card, 'ask');
+  assert.deepEqual(third.meta.condGaveUp, ASK2);
+  // 계산 없는 턴도 같은 기준
+  const noCalc = await run({ messages: [...msgs, A(second.reply), U('커피는 따뜻한 것도 되죠?')], state: second.body.state, script: [text('네, 따뜻한 음료도 돼요.')] });
+  assert.equal(noCalc.body.card, 'ask');
+});
+
 // ── 알림 정확성(3차 검수 #113·#87) ──
 const STATE_OK = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24', sides: [] } };
 const CALC400 = { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true };

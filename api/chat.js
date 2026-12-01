@@ -103,7 +103,15 @@ const RANGE_LINE = { ko: '항목별 금액과 견적서는 아래 [견적서 받
 // 행사 조건(이슈 #121): 손님 말에서 그 조건을 가리키는 말(COND_KW), 챗봇이 그 조건을 물은 말(COND_ASKED) — 이름은 상태 asked 목록과 같은 글자
 const COND_KW = { '행사 날짜': /날짜|일자|며칠|언제|요일/, '행사 장소 정확한 주소': /장소|주소|지역|어디|위치/, '배식 시작 시각(기본 제공 3시간)': /시간|시각|몇\s?시|배식/, '전기(220V) 연결 가능 여부': /전기|220\s?V|콘센트/i };
 const COND_ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
-const SKIP_TEXT =/^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
+// 미정으로 넘긴 조건을 다시 묻는 부분을 답에서 뺌: 그 조건의 목록 줄, 그 조건을 묻는 문장, "아래 N가지"·"아는 것부터" 같은 머리말
+function stripCondAsk(text, conds) {
+  const ASKQ = /알려|말씀해|주세요|주시겠|주시면|\?|가능한지|어떻게\s?되/;
+  const hit = (s) => conds.some((a) => COND_KW[a].test(s));
+  const out = String(text).split('\n').map((l) => (/^\s*([-·•*]|\d+\.)\s/.test(l) && hit(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !(hit(sn) && ASKQ.test(sn)) && !/(아래|다음)\s?\d*\s?가지|아는\s?것부터|모르시면\s?비워/.test(sn)).join(' ').trim() || null))
+    .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return out || text;
+}
+const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
 const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|나중에|다음에|이따|있다가|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
 const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');
@@ -1083,8 +1091,12 @@ module.exports = async function handler(req, res) {
               if (cin.powerAvailable === undefined && !powerState) need.push('전기(220V) 연결 가능 여부');
               // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
               // 물어본 것만으로는 답한 것이 아님(이슈 #121): 값이 없는 조건 중 손님이 "모른다·미정"이라고 답한 것만 넘어가고, 아직 답하지 않은 조건은 그것만 다시 물음
-              const pending = need.filter((n) => !condUnknown.has(n));
+              // 2번 물어도 답이 없으면 미정으로 넘김(사용자 결정 12-01) — 횟수는 상태 askN, 상태가 없는 화면은 앞선 챗봇 글에서 그 조건을 물은 횟수
+              const askN = (k) => (inState.askN ? inState.askN[k] || 0 : messages.filter((m) => m.role === 'assistant' && COND_ASKED[k].test(String(m.content || ''))).length);
+              const gaveUp = need.filter((n) => !condUnknown.has(n) && askN(n) >= 2);
+              const pending = need.filter((n) => !condUnknown.has(n) && askN(n) < 2);
               meta.condUnknown = need.filter((n) => condUnknown.has(n));
+              if (gaveUp.length) meta.condGaveUp = gaveUp;
               if (gate === 'ask' && pending.length && !cardShown) { c._wait = true; askedNow.push(...pending); meta.tools[meta.tools.length - 1].waitConditions = pending; }
               const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
@@ -1411,16 +1423,30 @@ module.exports = async function handler(req, res) {
         // 상태가 없는 화면, 최소 미달·메뉴 미정·계산 전, 손님이 거절·취소한 말에는 띄우지 않음
         // 기다리던 조건마다 손님이 "모른다·미정"이라고 답했을 때만(물어본 것만으로는 안 됨 — 이슈 #121). 값을 말했으면 다음 계산에서 판단
         const waitedBefore = (inState.quote === 'ok' || inState.quote === 'wait') && Array.isArray(inState.asked) && inState.asked.length > 0 && !calcs.length && !cardShown
-          && inState.asked.every((a) => condUnknown.has(a))
+          && inState.asked.every((a) => condUnknown.has(a) || ((inState.askN || {})[a] || 0) >= 2)   // 2번 물어도 답이 없으면 미정으로 넘김
           && !/안\s?할|취소|그만|다음에|됐어요|안\s?하겠|보류|다시\s?생각/.test(lastUserText);
         if (gate === 'ask' && waitedBefore) {
+          // 2번 물어도 답이 없어 미정으로 넘긴 조건은 이번 답에서 다시 묻지 않음(목록 줄·"알려 주세요" 문장·"아래 N가지" 머리말)
+          const gaveUpN = inState.asked.filter((a) => !condUnknown.has(a));
+          if (gaveUpN.length) { reply = stripCondAsk(reply, gaveUpN); meta.condGaveUp = gaveUpN; }
           reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
           reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko); card = 'ask'; meta.cardAfterWait = true;
         } else if (gate === 'ask' && !calcs.length && !cardShown && inState.quote === 'wait') {
           // 행사 조건을 아직 기다리는 중인데 계산 없이 답한 턴: 모델이 직접 쓴 연락처 요청도 뺌(카드·본문 요청 모두 같은 기준 — 이슈 #121)
           const cut = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
           if (cut && cut !== reply) { reply = cut; meta.contactHeldForConditions = true; }
+          // 기다리는 조건(아직 2번 안 물었고 답도 없는 것)을 모델이 다시 묻지 않았으면 서버가 한 줄로 물음 — 실제 모델이 엉뚱한 것(이미 받은 주소)만 되물어 흐름이 멈추던 일
+          const waitingN = (inState.asked || []).filter((a) => !condUnknown.has(a) && ((inState.askN || {})[a] || 0) < 2 && COND_ASKED[a]);
+          const notAsked = waitingN.filter((a) => !COND_ASKED[a].test(reply));
+          if (notAsked.length && !english) {
+            const L = { '행사 날짜': '행사 날짜', '행사 장소 정확한 주소': '행사 장소(시·구)', '배식 시작 시각(기본 제공 3시간)': '배식 시작 시각', '전기(220V) 연결 가능 여부': '220V 전기 연결 가능 여부' };
+            reply = (reply ? reply + '\n\n' : '') + `견적을 마무리하려면 ${notAsked.map((a) => L[a]).join('·')}도 알려 주시겠어요? (모르시면 비워 두셔도 돼요)`;
+            meta.condReask = notAsked;
+          }
         } else if (gate === 'ask' && (askNow || cardShown)) {
+          // 2번 물어 미정으로 넘긴 조건은 카드를 띄운 뒤에도 다시 묻지 않음
+          const gaveUpC = Object.keys(inState.askN || {}).filter((a) => inState.askN[a] >= 2 && !condUnknown.has(a) && COND_KW[a]);
+          if (gaveUpC.length) { const s = stripCondAsk(reply, gaveUpC); if (s && s !== reply) { reply = s; meta.condGaveUpStrip = true; } }
           // 카드를 이미 본 손님이 답하지 않고 질문을 이어 가면 큰 카드를 다시 띄우지 않고 작은 버튼 두 개만(시험 세션: 카드 반복 31/35)
           // 단, 손님이 진행하겠다고 하면 큰 카드를 다시 띄우고 모델의 연락처 요청 글은 그대로 둠
           // (그 글에서 연락처 줄만 빼면 "아래 두 가지만" 뒤에 한 줄만 남음 — 11-23과 같은 모양, CC3-01)
@@ -1641,6 +1667,14 @@ module.exports = async function handler(req, res) {
       // asked = 아직 답을 기다리는 조건(이슈 #121: 예전에 물었다가 답을 받은 조건이 남아 있으면 '모두 답함' 판정이 틀어짐) — 이번에 계산했으면 이번에 남은 것, 아니면 그대로
       const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: calcs.some((c) => c && c.status === 'ok') ? [...new Set(askedNow)] : [...new Set([...(inState.asked || []), ...askedNow])] };
       if (!outState.quote) delete outState.quote; if (!outState.asked.length) delete outState.asked;
+      // 조건별로 물은 횟수 — 이번에 물으라고 한 조건은 1 더함
+      // 계산 없는 턴에 모델이 기다리던 조건을 다시 물었으면 그것도 셈(실제 모델: 계산 없이 질문에 답하며 조건을 다시 물어 횟수가 늘지 않던 일)
+      {
+        const n = Object.assign({}, inState.askN || {});
+        const again = !calcs.length && !card && inState.quote === 'wait' ? (inState.asked || []).filter((a) => COND_ASKED[a] && COND_ASKED[a].test(reply)) : [];
+        for (const k of new Set([...askedNow, ...again])) n[k] = (n[k] || 0) + 1;
+        if (Object.keys(n).length) outState.askN = n;
+      }
       // 최근 유효 견적의 행사 조건(이슈 #113) — 이번 계산이 있으면 그 입력, 없으면 받은 값 유지. 전기는 손님의 최근 말 우선, 시작 시각은 이번 접수의 배식 시간도 반영
       {
         const okQ = [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input);
