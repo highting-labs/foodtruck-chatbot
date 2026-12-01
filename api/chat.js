@@ -149,21 +149,44 @@ function alreadyDelivered(messages) {
 // 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
 // 반환: { count, names(음료 26종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
 const STD_DRINK_COUNTS = [2, 4, 7, 15];
+// 손님 희망 음료 목록(이슈 #87): 메뉴판 음료 목록과 따로, 손님 말을 차례대로 다시 읽어 최신 구성을 만듦
+// - 메뉴판에 없는 음료(초코라떼·딸기라떼 등)도 손님 표현 그대로 보존(제공 가능 여부는 담당자 확인)
+// - 여러 개를 한 번에 말하면 전체 재지정, "○○도 추가"는 추가, "○○ 빼고/빼 주세요"는 삭제, "○○ 대신 △△"·"○○를 △△로 바꿔"는 교체
+// - 가격 기준만 바꾸는 말("베이직세트 가격 기준으로")은 목록을 바꾸지 않음
+const DRINK_SUFFIX = /(라떼|티|차|에이드|아메리카노|커피|초코|스무디|주스|쥬스|모카|마끼아또|마키아토|코코아|에스프레소|프라페|쉐이크|셰이크|요거트|밀크티|캐모마일|아인슈페너|콜드브루|카푸치노|식혜|수정과|뱅쇼|레모네이드)$/;
+const NOT_DRINK = /^(커피|음료|차|커피차|커피음료|세트|커피세트|티|녹차세트|분식|간식)$/;
+const DRINK_SET = new Set(CLASSIC_DRINKS.map((d) => d.replace(/\(.*?\)/g, '')));
+const PARTICLE = /(이랑|하고|까지|으로|에도|에서|이요|로|랑|와|과|도|를|을|는|은|이|가|만|요|고)$/;
+function drinkTokens(t) {
+  const out = [];
+  for (let w of String(t || '').split(/[\s,，、·/()\[\]]+|그리고|및/)) {
+    w = w.replace(/[.!?~"'“”‘’]/g, '').trim();
+    for (let k = 0; k < 2 && w.length > 2 && !DRINK_SET.has(w) && !DRINK_SUFFIX.test(w); k++) w = w.replace(PARTICLE, '');
+    if (!w || NOT_DRINK.test(w) || /세트$|\d/.test(w)) continue;
+    if (DRINK_SET.has(w) || (w.length >= 3 && DRINK_SUFFIX.test(w)) || /^(녹차|홍차|식혜)$/.test(w)) { if (!out.includes(w)) out.push(w); }
+  }
+  return out;
+}
 function drinkRequest(userTexts) {
   const texts = (userTexts || []).map((t) => String(t || ''));
-  let count = 0, said = '';
+  let count = 0, said = '', names = [];
   for (const t of texts) {
-    if (!/음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t)) continue;   // "베이직으로 5종만"처럼 세트 이름만 말한 경우도
-    for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
+    const found = drinkTokens(t);
+    // 이미 음료 요청이 있는 대화면 "6종으로 늘려 주세요"처럼 가짓수만 말해도 반영
+    const hasCount = /음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t) || found.length || (count || names.length);
+    if (hasCount) for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
+    if (!found.length) continue;
+    const swap = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+    const swapFrom = swap ? drinkTokens(swap[1])[0] : null, swapTo = swap ? drinkTokens(swap[2])[0] : null;
+    if (swapFrom && swapTo) { const i = names.indexOf(swapFrom); if (i >= 0) names[i] = swapTo; else if (!names.includes(swapTo)) names.push(swapTo); said = t; continue; }
+    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { names = names.filter((n) => !found.includes(n)); said = t; continue; }
+    if (/추가|더\s?(넣|해)|넣어|포함/.test(t) && names.length) { found.forEach((n) => { if (!names.includes(n)) names.push(n); }); said = t; continue; }
+    if (found.length >= 2) { names = found; said = t; continue; }   // 여러 개를 한 번에 말함 = 전체 재지정
+    if (!names.length && count) { names = found; said = t; }
   }
   if (!count) return null;
-  const flat = texts.join(' ').replace(/\s/g, '');
-  // 긴 이름부터 찾아 겹치는 짧은 이름(헤이즐넛아메리카노 안의 아메리카노)은 따로 나올 때만 셈
-  let rest = flat; const names = [];
-  [...CLASSIC_DRINKS].map((d) => d.replace(/\(.*?\)/g, '')).sort((a, b) => b.length - a.length).forEach((d) => { if (rest.includes(d)) { names.push(d); rest = rest.split(d).join('|'); } });
-  const order = CLASSIC_DRINKS.map((d) => d.replace(/\(.*?\)/g, ''));
-  names.sort((a, b) => flat.indexOf(a) - flat.indexOf(b) || order.indexOf(a) - order.indexOf(b));
-  return { count, names, said };
+  // 손님이 말한 가짓수와 적은 음료 수가 다르면 임의로 채우거나 빼지 않고 그대로 두고 표시만(담당자 확인)
+  return { count, names, said, mismatch: names.length > 0 && names.length !== count };
 }
 
 // 손님이 넣은 값 정리 — 담당자 문자에 줄바꿈으로 가짜 머리글·"대표 승인 완료" 같은 줄이 끼던 일 막기
@@ -288,13 +311,14 @@ async function handleLead(input, ctx = {}) {
   let drinkWarn = '';
   if (dr) {
     if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
-    const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}`;
+    const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}${dr.mismatch ? ` (적어 주신 음료 ${dr.names.length}개 — 가짓수 확인 필요)` : ''}`;
     const missingNames = dr.names.filter((n) => !String(p.drinkChoice || '').replace(/\s/g, '').includes(n));
     if (!p.drinkChoice || missingNames.length || !new RegExp(dr.count + '\\s?종').test(p.drinkChoice)) {
       p.drinkChoice = [p.drinkChoice, `${wish} (손님 말: ${cleanLeadValue(dr.said, 120)})`].filter(Boolean).join(' / ');
     }
-    const quoted = calcs.some((c) => c && c.status === 'ok') || (ctx.botTexts || []).some((t) => /\*\*(합계|Total)/i.test(String(t || '')));
-    drinkWarn = quoted ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
+    // 임시 견적이 이번 턴(이 구성)으로 계산됐을 때만 '임시 계산'이라고 씀 — 앞서 다른 구성으로 낸 견적을 이 구성의 견적처럼 쓰지 않음(이슈 #87)
+    const quotedNow = calcs.some((c) => c && c.status === 'ok'), quotedBefore = (ctx.botTexts || []).some((t) => /\*\*(합계|Total)/i.test(String(t || '')));
+    drinkWarn = quotedNow ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : quotedBefore ? `⚠ 음료 구성 확인 필요 — ${wish} · 이 구성으로는 아직 견적 전(앞서 안내한 견적은 이전 구성 기준)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
   } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸) · 견적은 기존 세트 기준';   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   if (/최소 금액 미달/.test(quote)) tags.push('최소 금액 미달');
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
@@ -848,7 +872,7 @@ module.exports = async function handler(req, res) {
             else if (powerState === 'yes' && cin.powerAvailable === false) { cin.powerAvailable = true; meta.powerStateGuard = 'yes'; }
             out = await calculateQuote(cin);
             if (drinkBasis && out.status === 'ok') {
-              const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}`;
+              const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}${dreq.mismatch ? ` (적어 주신 음료 ${dreq.names.length}개 — 가짓수 확인 필요)` : ''}`;
               out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지 마세요.`] });
             }
             // 영어 손님이면 장소 안내 자리에 정해 둔 영어 문구를 넣음(매뉴얼 지시만으로는 한국어 원문이 가끔 그대로 나감)
@@ -1117,9 +1141,14 @@ module.exports = async function handler(req, res) {
             ls[at + 1] = '└ 기본 구성: ' + item.contents; reply = ls.join('\n'); meta.drinkContentsGuard = true;
           }
         }
-        if (dc && /\*\*(합계|Total)/i.test(reply) && !/희망 구성|임시 견적|임시 계산/.test(reply)) {
+        const wishLine = dc ? `희망 구성: ${dc.drinkWish} (${dc.drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)` : '';
+        if (dc && /희망\s?구성/.test(reply)) {
+          const before = reply;
+          reply = reply.split('\n').map((l) => (/희망\s?구성/.test(l) ? (l.match(/^\s*([-·•*└]\s*)?/)[0] + wishLine) : l)).join('\n');
+          if (reply !== before) meta.drinkWishFixGuard = true;
+        } else if (dc && /\*\*(합계|Total)/i.test(reply) && !/임시 견적|임시 계산/.test(reply)) {
           const ls = reply.split('\n'), at = ls.findIndex((l) => /\*\*(합계|Total)/i.test(l));
-          ls.splice(at, 0, `희망 구성: ${dc.drinkWish} (${dc.drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)`);
+          ls.splice(at, 0, wishLine);
           reply = ls.join('\n'); meta.drinkWishGuard = true;
         }
       }
@@ -1376,3 +1405,4 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: String(e) });
   }
 };
+module.exports.drinkRequest = drinkRequest;   // 시험용(손님 희망 음료 목록 파서)
