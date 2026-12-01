@@ -1100,3 +1100,95 @@ test('G10-107-PWR: 전기 확인 중이면 전기를 다시 붙잡지 않고 카
   assert.equal(lastLine(b.reply), MARK);
   assert.match(b.calls.sms[0], /전기: 확인 필요/);
 });
+
+// 이슈 #113: 접수 뒤 변경에서 계산이 없어도 전기·현수막을 이어 쓰고, 바뀐 내용은 이번 말 기준·직전 시각 기준, 견적 줄에 엉뚱한 금액 설명을 붙이지 않음
+test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견적 줄 금액 설명', async () => {
+  const START = U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199');
+  const CALC = { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true };
+  // ① 최초 접수 → 상태에 조건(전기 있음·시작 12:00)
+  const a = await run({ messages: [START], script: [tool('calculate_quote', CALC), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '간편세트 400잔' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
+  assert.deepEqual(a.body.state.cond, { power: 'yes', start: '12:00' });
+  // ② 좌우 현수막 제거(계산 있음) → 현수막 '상단·중앙만'이 상태에 남음
+  const hist = [START, A(a.reply), U('좌우 현수막은 빼 주세요')];
+  const b = await run({ messages: hist, state: a.body.state, script: [tool('calculate_quote', Object.assign({}, CALC, { sideBanners: [] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 → 없음' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
+  assert.deepEqual(b.body.state.cond, { power: 'yes', start: '12:00', sides: [] });
+  // ③ 시간만 변경(계산 없음): 모델이 바뀐 내용에 앞서 처리한 현수막 제거를 섞고, 이전 시각을 14시로 잘못 씀
+  const hist2 = [...hist, A(b.reply), U('배식 시작 시간을 오후 3시로 변경해 주세요')];
+  const c = await run({ messages: hist2, state: b.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 제거 / 배식 시작: 14시 → 15시' }), text('변경 요청을 담당자에게 전달했어요.')] });
+  const sms = c.calls.sms[0];
+  assert.match(sms, /바뀐 내용: 배식 시작: 12시 → 15시\n/);
+  assert.doesNotMatch(sms, /바뀐 내용:[^\n]*현수막/);
+  assert.match(sms, /전기: 있음/);
+  assert.match(sms, /현수막: 상단·중앙만/);
+  assert.doesNotMatch(sms, /견적서 빈 칸:[^\n]*(전기|출력물)/);
+  assert.equal(c.body.state.cond.start, '15:00');
+  // ④ 300잔으로 줄임(계산 있음): 모델 견적 설명의 "1,000,000원 아님"은 견적 줄에 붙지 않음
+  const hist3 = [...hist2, A(c.reply), U('커피를 300잔으로 줄여주세요')];
+  const d = await run({ messages: hist3, state: c.body.state, script: [tool('calculate_quote', Object.assign({}, CALC, { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], startTime: '15:00', sideBanners: [] })),
+    tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '커피: 400잔 → 300잔, 좌·우 현수막 제외', quote: '1,090,000원 (1,000,000원 아님)' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  const sms2 = d.calls.sms[0];
+  assert.match(sms2, /견적: 1,090,000원 \(부가세 별도\) · 부가세 포함 1,199,000원\n/);
+  assert.doesNotMatch(sms2, /1,000,000원 아님/);
+  assert.match(sms2, /바뀐 내용: 커피: 400잔 → 300잔\n/);
+  // 상태로 받은 조건은 정해진 값만(엉뚱한 값은 버림)
+  const inquiry = require('../lib/inquiry.js');
+  assert.deepEqual(inquiry.cleanState({ cond: { power: 'maybe', sides: ['좌', '<b>'], start: '25:99' } }), {});
+});
+
+test('#113: 접수 뒤 "전기 아직 모르겠어요" — 모델이 전달하지 않아도 서버가 전기 변경을 알리고, 손님 답은 가능으로 확정하지 않음', async () => {
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('전기 사용 가능 여부는 아직 모르겠어요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', sides: [] } }, script: [text('전기는 모르셔도 괜찮아요. 가능한 것으로 보고 계산해 둔 상태라 그대로 두면 돼요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /바뀐 내용: 전기: 있음 → 미정\(손님 확인 중\)/);
+  assert.match(r.calls.sms[0], /전기: 확인 필요\(손님 미정\)/);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙만/);
+  assert.doesNotMatch(r.reply, /가능한 것으로 보고/);
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+  assert.equal(r.body.state.cond.power, 'unknown');
+  // 같은 말을 다시 하면(전기 상태 그대로) 다시 알리지 않음
+  const again = await run({ messages: [...msgs, A(r.reply), U('전기는 아직 몰라요')], state: r.body.state, script: [text('네, 확인되면 알려 주세요.')] });
+  assert.equal(again.calls.sms.length, 0);
+});
+
+test('#113: 시작 시각을 바꾼 뒤 수량만 바꾸면 모델이 예전 시각을 넣어도 직전 시작 시각으로 계산', async () => {
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('배식 시작 시간을 오후 3시로 변경해 주세요'), A('변경 요청을 전달했어요.\n\n' + MARK_CHANGE), U('커피를 300잔으로 줄여주세요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '15:00', sides: [] } },
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true, sideBanners: [] }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '커피: 400잔 → 300잔', serveTime: '12:00~15:00' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(calc.input.startTime, '15:00');
+  assert.equal(r.meta.startKeepGuard, true);
+  assert.match(r.calls.sms[0], /날짜·시간: (2026-12-24 )?15:00~18:00/);
+  // 손님이 이번 말에서 시간을 말하면 그 시각 그대로
+  const r2 = await run({ messages: [...msgs.slice(0, 4), U('배식 시작을 오후 5시로 다시 바꿔 주세요')], state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '15:00' } },
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '17:00', powerAvailable: true }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
+  assert.equal(r2.meta.tools.find((t) => t.name === 'calculate_quote').input.startTime, '17:00');
+});
+
+// 테스터 G12-113 6차: 다시 계산한 턴에 모델이 sideBanners를 빠뜨려도 직전 현수막(상단·중앙만) 유지
+test('G12-113: 재계산 턴에도 현수막 조건 유지', async () => {
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('커피를 300잔으로 줄여주세요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', sides: [] } },
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '커피: 400잔 → 300잔' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  assert.deepEqual(r.meta.tools.find((t) => t.name === 'calculate_quote').input.sideBanners, []);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙만/);
+  assert.doesNotMatch(r.calls.sms[0], /견적서 빈 칸:[^\n]*출력물/);
+});
+
+// 테스터 G12-CHG: 시간 변경 접수 뒤 발전기 비교(850,000원)를 보고 "원래대로 할게요" — 시간은 그대로, 비교 금액을 이전 견적으로 쓰지 않음
+test('G12-CHG: "원래대로"는 비교만 되돌림 — 시간 유지, 바뀐 내용에서 시간 빼기, 이전 견적은 접수된 금액', async () => {
+  const msgs = [U('베이직 200잔 12월 12일 강남구 14시, 전기 돼요. 010-5555-0199'), A('**합계 800,000원** (확정 전 예상 금액)\n\n' + MARK),
+    U('17시로 바꿔 주세요'), A('배식 17:00~20:00으로 변경 요청을 전달했어요.\n\n' + MARK_CHANGE),
+    U('발전기 넣으면 얼마예요?'), A('발전기를 넣으면 이렇게 돼요.\n**합계 850,000원** (확정 전 예상 금액)'),
+    U('원래대로 할게요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '17:00', sides: [] } },
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '배식 시작 시각: 17시 → 14시(원래대로), 발전기 추가 취소' }), text('원래 조건으로 정리했어요.\n**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.meta.tools.find((t) => t.name === 'calculate_quote').input.startTime, '17:00');
+  assert.ok(JSON.stringify(r.calls.bodies[1]).includes('배식 시작 시각은 손님이 앞서 정한 17:00 그대로예요'));
+  const sms = r.calls.sms[0];
+  assert.match(sms, /바뀐 내용: 발전기 추가 취소\n/);
+  assert.match(sms, /17:00~20:00/);
+  assert.doesNotMatch(sms, /850,000원 →/);
+});

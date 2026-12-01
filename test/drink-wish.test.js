@@ -138,3 +138,10 @@ test('요일 바로잡기: 12월 20일(토) → (일), 맞는 요일은 그대�
   assert.equal(fixWeekdays('12월 24일(목)', now), '12월 24일(목)');
   assert.equal(fixWeekdays('1월 5일(월요일)', now), '1월 5일(화요일)');   // 2027-01-05는 화요일
 });
+
+test('G12-112E: 모델 답에 "가짓수"라는 말만 있고 묻지 않았으면 확인 질문을 붙임', async () => {
+  const r = await run({ messages: [U('커피 200잔 강남구 12월 12일 14시, 전기 돼요. 음료는 6종으로 할게요: 아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼.')], script: [text('음료 6종은 메뉴판에 없는 가짓수라 금액을 여기서 확정해 드리기 어려워요.')] });
+  assert.match(r.reply, /적어 주신 음료는 5가지/);
+  const asked = await run({ messages: [U('음료는 6종으로 할게요: 아메리카노, 카페라떼, 유자차, 핫초코, 초코라떼.')], script: [text('6종 중 나머지 한 가지는 어떤 음료로 할까요? 가짓수를 확인해 주세요?')] });
+  assert.doesNotMatch(asked.reply, /적어 주신 음료는/);
+});
