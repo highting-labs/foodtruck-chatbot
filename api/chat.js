@@ -53,7 +53,7 @@ const tools = [
         eventDate: { type: 'string', description: '행사 날짜 YYYY-MM-DD (손님이 날짜를 말했으면 오늘 날짜 기준으로 바꿔서 꼭 넣기. 모르면 비움)' },
         powerAvailable: { type: 'boolean', description: '220V 전기 연결 가능 여부. 고객이 "전기 없다/모른다"면 false, 말 안 했으면 넣지 않음' },
         venueStatus: { type: 'string', enum: ['확정', '미정', '허가필요'], description: '트럭 배치 장소: 정해짐 / 아직 미정(또는 섭외 없이 도로·공터에 세우려 함) / 손님이 허가·승인을 아직 못 받았다고 한 곳. 학교·회사 이름만 들었으면 넣지 않음. 말 안 했으면 넣지 않음' },
-        sideBanners: { type: 'array', items: { type: 'string', enum: ['좌', '우'] }, description: '좌·우 옆면 현수막: 원하면 ["좌","우"](한쪽만이면 그쪽), 필요 없다고 했으면 [] 빈 배열, 아직 안 물어봤으면 넣지 않음 (상단·중앙은 항상 기본이라 넣지 않음)' },
+        sideBanners: { type: 'array', items: { type: 'string', enum: ['좌', '우'] }, description: '좌·우 옆면 현수막을 행사 문구로 따로 제작(유료): 따로 제작하면 ["좌","우"](한쪽만이면 그쪽), 기본 디자인으로 두거나 필요 없다고 했으면 [] 빈 배열, 아직 안 물어봤으면 넣지 않음 (상단·중앙은 항상 서비스라 넣지 않음, 좌·우는 요청이 없으면 기본 디자인)' },
         extras: {
           type: 'array',
           description: '고객이 원한 기타비용만: 발전기 / X배너 / 스티커(1,000장 단위 qty) / 섹터이동 / 모니터 / 실내부스. 여러 개면 qty',
