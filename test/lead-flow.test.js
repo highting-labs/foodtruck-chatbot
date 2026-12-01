@@ -400,6 +400,27 @@ test('변경 요청 아님: 접수 뒤 일반 질문·정보 추가는 변경 �
   assert.equal(lastLine(add.reply), MARK_UPDATE);
 });
 
+test('변경 요청 아님: 묻기만 하는 말은 전달하지 않고, 바꿀 값이 있는 질문은 전달', async () => {
+  for (const q of ['메뉴 바꿀 수 있나요?', '혹시 날짜 변경도 가능한가요?', '시간 변경하면 추가 비용 있나요?', '장소를 바꿔도 되는지요']) {
+    const r = await run({ messages: [...FIRST, { role: 'user', content: q }], script: [text('네, 담당자와 협의해 도와드려요.')] });
+    assert.equal(r.calls.sms.length, 0, q);
+    assert.ok(!/✅/.test(r.reply), q);
+  }
+  const r = await run({ messages: [...FIRST, { role: 'user', content: '14시에서 17시로 변경 가능할까요?' }], script: [text('담당자가 확인해 드려요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /변경 요청\(자동 전달\)/);
+});
+
+test('접수 뒤 옵션 추가: 메뉴·인분이 같아도 "추가해 주세요"면 바뀐 견적 전달, "넣으면 얼마예요?"는 전달 안 함', async () => {
+  const calc = tool('calculate_quote', Object.assign({}, BASIC200, { powerAvailable: false }));
+  const add = await run({ messages: [...FIRST, { role: 'user', content: '전기가 없어서 발전기도 추가해 주세요' }], script: [calc, text('**합계 850,000원** (부가세 별도)')] });
+  assert.equal(add.calls.sms.length, 1);
+  assert.match(add.calls.sms[0], /견적 변경\(자동 전달\)/);
+  assert.match(add.calls.sms[0], /800,000원 → 8\d\d,000원/);
+  const ask = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }], script: [calc, text('**합계 850,000원** (부가세 별도)')] });
+  assert.equal(ask.calls.sms.length, 0);
+});
+
 test('최소 주문 금액 미달인데 고르기 전에 접수: 알림에 "손님 선택 전" 표시, 금액을 더하지 않음', async () => {
   const r = await run({
     messages: [{ role: 'user', content: '실속세트 50잔 견적, a.b@example.com 으로 보내주세요' }],

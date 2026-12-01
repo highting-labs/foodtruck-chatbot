@@ -127,7 +127,13 @@ const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮
 const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|수량|인분|인원|\d+\s*(명|잔|개)/;
 const CHANGE_EN = /\b(change|reschedul\w*|move|switch|instead|postpone|push back|bring forward)\b/i;
 const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|people|guests?|cups?|\d{1,2}\s?(am|pm)|\d{1,2}:\d{2})\b/i;
-const looksLikeChange = (s) => { s = String(s || ''); return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
+// 묻기만 하는 말("메뉴 바꿀 수 있나요?", "날짜 변경도 가능한가요?", "시간 변경하면 추가 비용 있나요?")은 변경 요청이 아님 — 바꿀 값(숫자·"○○(으)로")이 없는 질문은 뺌
+// ("14시에서 17시로 변경 가능할까요?"처럼 바꿀 값이 있으면 질문 모양이어도 변경 요청)
+const isQuestion = (s) => /[?？]\s*$|(나요|가요|까요|ㄹ까요|을까요|는지요?|can i|could i|is it possible|how much)[\s.!~]*$/i.test(String(s || '').trim());
+const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''));
+const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
+// 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
+const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 접수 표시로 끝났으면 이미 전달된 내용
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
 function alreadyDelivered(messages) {
@@ -785,7 +791,8 @@ module.exports = async function handler(req, res) {
       const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
       const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
       const changeSaid = leadBefore && looksLikeChange(lastUserText);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
-      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && !sameItems) {
+      // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
+      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || optionDecided(lastUserText))) {
         const phones = own.phones;   // 남의 번호로 말한 것은 빼고
         const input = {
           contactName: '(앞 접수와 같은 손님)',
