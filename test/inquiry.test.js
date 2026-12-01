@@ -87,7 +87,7 @@ test('일반판매: 케이터링 메뉴판·가격 도구 없이 정보만 모�
 
 test('일반판매: 유형이 여러 턴 유지되고(분류 호출 없음), 정보가 다 모이면 연락처 칸, 연락처를 받으면 "일반판매"로 접수', async () => {
   const full = { date: '12월 20일', place: '수원시청 광장', hours: '10:00~19:00', trucks: '3대 희망(커피·간식·분식)', power: '없음', visitors: '1,000명', overview: '시 주최 겨울 축제', layout: '미정' };   // 손님이 모른다고 한 칸은 '미정'
-  const turn2 = [U(SALES), A('운영 시간과 전기 지원 가능 여부를 알려 주시겠어요?'), U('10시부터 19시까지고 전기는 없어요')];
+  const turn2 = [U(SALES), A('운영 시간과 전기 지원 가능 여부를 알려 주시겠어요?'), U('10시부터 19시까지고 전기는 없어요. 시 주최 겨울 축제고 배치 공간은 아직 몰라요')];
   const r2 = await run({ messages: turn2, state: { type: 'sales' }, script: [tool('note_inquiry', full), text('말씀해 주신 내용 확인했어요. 12월 20일 수원시청 광장, 10~19시, 트럭 3대 희망이에요.')] });
   assert.equal(r2.calls.model.length, 2);   // 날짜·시간·전기만 더한 말 — 다시 분류하지 않음
   noCatering(r2.calls.model[0]);
@@ -164,8 +164,22 @@ test('TC-01: "푸드트럭 대여해서 학생들에게 간식을 제공" — �
   // 목적 규칙이 다른 문의를 잘못 건드리지 않음
   for (const t of ['브랜드 팝업에 푸드트럭 차량만 대여해서 저희 제품을 나눠 드리고 싶어요', '축제에 트럭 섭외해서 방문객에게 간식을 판매하려고요', '푸드트럭 빌려서 직원들 상대로 장사 좀 해보려고요'])
     assert.notEqual(inquiry.plan([t], null).rule, 'catering_purpose', t);
+  for (const t of ['밥차 대여해서 스태프에게 식사 제공하려고요', '차량만 대여해서 직원들에게 간식을 제공하려고요', '트럭만 빌려서 학생들한테 간식 나눠 주려고요'])   // 리뷰 #107-3: 분류(또는 목적 확인)로
+    assert.notEqual(inquiry.plan([t], null).rule, 'catering_purpose', t);
   for (const t of ['커피차 섭외해서 임직원들에게 커피 대접하려고요', '렌탈해서 행사 참석자에게 무료로 음식 나눠 주려고요'])
     assert.equal(inquiry.plan([t], null).keep, 'catering', t);
+});
+
+test('일반판매: 모델이 묻지도 않은 칸을 "미정"으로 채워도 손님이 모른다고 한 적이 없으면 연락처 칸을 띄우지 않음', async () => {
+  const filled = { date: '12월 20일', place: '용인', trucks: '2대 희망', visitors: '500명', hours: '미정', power: '미정', overview: '미정', layout: '미정' };
+  const r = await run({ messages: [U('축제에서 손님들이 직접 구매하는 방식으로 트럭 2대'), A('일자와 장소를 알려 주세요.'), U('12월 20일 용인이고 방문객은 500명이에요')], state: { type: 'sales' },
+    script: [tool('note_inquiry', filled), text('정리했어요.')] });
+  assert.equal(r.body.card, undefined);
+  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부', '행사 성격·개요(어떤 행사인지)', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃']);
+  // 손님이 모른다고 했으면 "미정"으로 받아 연락처 칸
+  const ok = await run({ messages: [U('축제에서 손님들이 직접 구매하는 방식으로 트럭 2대'), A('운영 시간 등을 알려 주세요.'), U('12월 20일 용인, 500명이고 나머지는 아직 몰라요')], state: { type: 'sales' },
+    script: [tool('note_inquiry', filled), text('정리했어요.')] });
+  assert.equal(ok.body.card, 'ask');
 });
 
 test('일반판매: 개요 칸에 방문객 수만 있으면 행사 성격을 더 확인하고, 손님이 모른다고 한 칸은 "미정"으로 채워짐', () => {

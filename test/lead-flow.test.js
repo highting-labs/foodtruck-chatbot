@@ -28,7 +28,7 @@ const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + ++tid, 
 const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구' };
 
 /** 가짜 바깥 서비스와 함께 대화 한 턴을 돌린다. */
-async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001' }) {
+async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state }) {
   const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0 };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
@@ -47,7 +47,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     throw new Error('시험이 모르는 주소로 나감: ' + u);
   };
   const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
-  try { await handler({ method: 'POST', body: { messages, sessionId, page: 'test' }, headers: {} }, res); }
+  try { await handler({ method: 'POST', body: Object.assign({ messages, sessionId, page: 'test' }, state ? { state } : {}), headers: {} }, res); }
   finally { global.fetch = realFetch; }
   const logged = calls.chatlog.flat().find((r) => r.role === 'assistant');
   const leads = logged && logged.meta ? (logged.meta.tools || []).filter((t) => t.name === 'submit_lead') : [];
@@ -301,10 +301,22 @@ test('TC-02: 조건을 물은 뒤 손님이 모른다고 하면 다시 붙잡지
   assert.equal(a.meta.powerUnknownGuard, true);
   assert.equal(a.body.card, 'ask');
   assert.match(a.reply, /견적서를 받으실 연락처/);
-  // ② 모델이 계산을 다시 부르지 않고 시작 시각만 또 물은 경우 → 그래도 카드
-  const b = await run({ messages: msgs, script: [text('대략적인 시작 시각을 알려 주시면 바로 계산해 드릴게요.')] });
+  // ② 모델이 계산을 다시 부르지 않은 경우: 서버 상태로 유효한 견적(조건 대기·최소 주문 통과)과 물은 조건이 확인될 때만 카드(리뷰 #107-2)
+  const ASKED2 = ['배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부'];
+  const noCalc = () => [text('대략적인 시작 시각을 알려 주시면 바로 계산해 드릴게요.')];
+  const b = await run({ messages: msgs, state: { type: 'catering', quote: 'wait', asked: ASKED2 }, script: noCalc() });
   assert.equal(b.body.card, 'ask');
   assert.equal(b.meta.cardAfterWait, true);
+  assert.equal((await run({ messages: msgs, script: noCalc() })).body.card, undefined);                                                    // 상태 없음
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'below_minimum', asked: ASKED2 }, script: noCalc() })).body.card, undefined);   // 최소 미달
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'unknown_menu', asked: ASKED2 }, script: noCalc() })).body.card, undefined);    // 메뉴 미확정
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'wait' }, script: noCalc() })).body.card, undefined);                          // 물은 조건 기록 없음
+  const cancel = [...msgs.slice(0, -1), { role: 'user', content: '음 그냥 다음에 다시 생각해 볼게요' }];
+  assert.equal((await run({ messages: cancel, state: { type: 'catering', quote: 'wait', asked: ASKED2 }, script: noCalc() })).body.card, undefined);          // 손님이 보류
+  // 서버가 조건을 물으라고 한 답은 상태에 견적 상태(wait)와 물은 조건을 실어 돌려줌
+  const first = await run({ messages: msgs.slice(0, 3), script: [tool('calculate_quote', CH), text('배식 시작 시각과 전기를 알려 주세요.')] });
+  assert.equal(first.body.state.quote, 'wait');
+  assert.deepEqual(first.body.state.asked, ASKED2);
   // 손님에게 보이는 문장도 "전기는 가능한 것으로 보고"라고 하지 않음
   assert.match(a.reply, /전기는 확인 전이라 연결 가능 기준으로 계산했어요/);
   // 한 답 안의 같은 문장 반복 정리
@@ -315,6 +327,24 @@ test('TC-02: 조건을 물은 뒤 손님이 모른다고 하면 다시 붙잡지
     script: [tool('calculate_quote', CH), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '츄러스 300인분' }), text('**합계 1,000,000원**')] });
   assert.match(c.calls.sms[0], /전기: 확인 필요/);
   assert.match(c.calls.sms[0], /견적서 빈 칸: [^\n]*전기/);
+});
+
+test('전기 상태는 손님의 최근 말 기준: 가능→몰라요는 미정, 몰라요→가능은 가능, 가능→없어요는 불가, "가능 여부는 확인 중"은 미정(리뷰 #107-1)', async () => {
+  const CH = { items: [{ name: '츄러스(30cm)', servings: 300 }], region: '용인', eventDate: '2026-12-20', startTime: '14:00' };
+  const go = async (said, power) => {
+    const msgs = said.flatMap((t, i) => (i < said.length - 1 ? [{ role: 'user', content: t }, { role: 'assistant', content: '네, 확인했어요.' }] : [{ role: 'user', content: t }]));
+    msgs.push({ role: 'assistant', content: '견적서 받을 곳을 알려 주세요.' }, { role: 'user', content: '견적서 받을 곳: 010-5555-0199' });
+    const r = await run({ messages: msgs, script: [tool('calculate_quote', Object.assign({}, CH, power === undefined ? {} : { powerAvailable: power })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('**합계 1,000,000원**')] });
+    return { input: r.meta.tools[0].input.powerAvailable, sms: r.calls.sms[0] };
+  };
+  let x = await go(['츄러스 300인분 용인, 전기 가능합니다', '아 전기는 아직 몰라요'], true);
+  assert.equal(x.input, undefined); assert.match(x.sms, /전기: 확인 필요/);
+  x = await go(['츄러스 300인분 용인, 전기는 아직 몰라요', '확인해 보니 전기 됩니다'], true);
+  assert.equal(x.input, true); assert.match(x.sms, /전기: 있음/);
+  x = await go(['츄러스 300인분 용인, 전기 가능합니다', '전기가 없대요'], true);
+  assert.equal(x.input, false); assert.match(x.sms, /전기: 없음\(자가발전기 포함\)/);
+  x = await go(['츄러스 300인분 용인, 전기 가능 여부는 확인 중이에요'], true);
+  assert.equal(x.input, undefined); assert.match(x.sms, /전기: 확인 필요/);
 });
 
 test('카드 건너뛰기: "번호는 나중에요. 대략 얼마예요?"도 건너뛰기로 인식하고, [견적서 받기] 안내는 한 번만', async () => {

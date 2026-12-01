@@ -516,6 +516,7 @@ module.exports = async function handler(req, res) {
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음
     const calcs = [];   // 이번 요청에서 돌린 calculate_quote 결과(차례대로)
+    const askedNow = [];   // 이번 답에서 서버가 손님에게 물으라고 한 행사 조건(상태로 돌려줌)
     let leadKind = null;   // 이번 요청에서 접수했으면 'new'(새 접수) / 'update'(추가 정보)
     // 글자가 있는 가장 최근 손님 말이 외국어(영어·일본어·중국어 등)면 외국어 손님("300"처럼 숫자만 있는 말은 건너뜀)
     // 장소 안내·접수 표시 줄은 정해 둔 영어 문구를 씀(일본어·중국어 문구는 따로 없어 영어로)
@@ -543,7 +544,21 @@ module.exports = async function handler(req, res) {
     // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
     const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
     // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
-    const powerUnknownSaid = /전기[^.?!\n]{0,24}(몰라|모르|모름|미정|확인\s?(중|해\s?봐|필요|안)|아직)|(몰라|모르)[^.?!\n]{0,10}전기|둘\s?다\s?(몰라|모르)/.test(userAll) && !/전기[^.?!\n]{0,12}(됩니다|돼요|되요|가능해요|가능합니다|있어요|있습니다|쓸\s?수\s?있)/.test(userAll);
+    const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
+    // 전기 상태는 손님이 전기에 대해 마지막으로 분명히 한 말 기준(가능 → 몰라요면 미정, 몰라요 → 가능하면 가능, 가능 → 없어요면 불가 — 리뷰 #107-1)
+    // "전기 가능 여부는 확인 중"처럼 '가능 여부'는 가능으로 보지 않음
+    const powerState = (() => {
+      let st = null;
+      for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
+        if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
+        const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
+        if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
+        else if (/없|안\s?(돼|되|들어|나와)|불가|못\s?(써|쓰)|no power|not available/i.test(s2)) st = 'no';
+        else if (/가능|됩니다|돼요|되요|돼\b|있어요|있습니다|있음|쓸\s?수\s?있|ok|available/i.test(s2)) st = 'yes';
+      }
+      return st;
+    })();
+    const powerUnknownSaid = powerState === 'unknown';
     const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
     const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
     const cardShown = messages.some(isCard);
@@ -592,6 +607,8 @@ module.exports = async function handler(req, res) {
     const textOf = (d) => ((d && d.content) || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     let inqType = 'catering';
     const stateType0 = inquiry.stateType(req.body && req.body.state);
+    // 화면이 돌려준 상담 상태 중 견적 상태(최근 계산 결과)와 이미 물은 행사 조건 — 허용된 값만 받음(리뷰 #107-2·4)
+    const inState = inquiry.cleanState(req.body && req.body.state);
     {
       const pl = inquiry.plan(allUserTexts, req.body && req.body.state);
       inqType = pl.keep || 'catering';
@@ -632,7 +649,10 @@ module.exports = async function handler(req, res) {
       } else {
         // 정보를 모아 담당자 상담 접수로 마무리하는 유형(일반판매·행사 렌탈·밥차): 가격 도구·메뉴판 없이, 모은 정보와 접수 도구만
         const itools = inquiry.inquiryTools(T, tools.find((t) => t.name === 'submit_lead'));
-        const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim()) out[k] = cleanLeadValue(v, 200); }); return out; };
+        // 모델이 묻지도 않은 칸을 "미정"으로 채우면 정보가 모인 것으로 보여 연락처 칸이 일찍 뜸(리뷰 #107 실제 모델 확인) — "미정"류 값은 손님이 모른다·미정이라고 말한 적이 있을 때만 받음
+        const UNDECIDED = /^\s*(미정|모름|모르겠|확인\s?(필요|중|전)|추후|아직|미확인|정해지지\s?않|tbd|unknown)/i;
+        const saidUnknown = /몰라|모르|미정|아직|정해지지|정해진\s?게\s?없|확인\s?중|나중에\s?(정|알려)/.test(userAll);
+        const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim() && (!UNDECIDED.test(v) || saidUnknown)) out[k] = cleanLeadValue(v, 200); }); return out; };
         let slots = {}, noted = false;
         const history = prevBot;
         const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText() }, ...leadNote];
@@ -809,7 +829,11 @@ module.exports = async function handler(req, res) {
               return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) };
             }
             // 전기를 모른다·미정이라고 한 손님인데 모델이 '가능'으로 넣었으면 뺌 — 계산은 가능으로 하되 알림에는 '확인 필요'로 남게(2차 실무 검수 TC-02)
-            if (cin.powerAvailable === true && powerUnknownSaid) { delete cin.powerAvailable; meta.powerUnknownGuard = true; }
+            // 계산 입력의 전기 값을 손님의 최근 말과 맞춤 — 미정이면 비움(알림 '확인 필요'), 불가면 false(자가발전기), 가능이면 true
+            if (powerState === 'unknown' && cin.powerAvailable !== undefined) { delete cin.powerAvailable; meta.powerUnknownGuard = true; }
+            // 불가: 모델이 '가능'으로 넣은 경우만 바로잡음. 비워 둔 경우는 강제하지 않음("발전기는 빼 주세요"처럼 손님이 따로 정한 경우)
+            else if (powerState === 'no' && cin.powerAvailable === true) { cin.powerAvailable = false; meta.powerStateGuard = 'no'; }
+            else if (powerState === 'yes' && cin.powerAvailable === false) { cin.powerAvailable = true; meta.powerStateGuard = 'yes'; }
             out = await calculateQuote(cin);
             if (drinkBasis && out.status === 'ok') {
               const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}`;
@@ -834,8 +858,9 @@ module.exports = async function handler(req, res) {
               // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
               const ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
               const botAll = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join('\n');
-              const askedConditions = need.length > 0 && need.every((n) => ASKED[n].test(botAll));
-              if (gate === 'ask' && need.length && !askedConditions && !cardShown) { c._wait = true; meta.tools[meta.tools.length - 1].waitConditions = need; }
+              // 상태를 받은 화면이면 서버가 실제로 물었던 조건 목록으로 판단, 상태가 없으면(예전 화면·시험 도구) 앞선 답의 글로 판단
+              const askedConditions = need.length > 0 && need.every((n) => (inState.asked ? inState.asked.includes(n) : ASKED[n].test(botAll)));
+              if (gate === 'ask' && need.length && !askedConditions && !cardShown) { c._wait = true; askedNow.push(...need); meta.tools[meta.tools.length - 1].waitConditions = need; }
               const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
               out = c._wait
@@ -1137,7 +1162,10 @@ module.exports = async function handler(req, res) {
         }
         // 조건을 물은 답(카드 전) 다음 턴에 모델이 계산을 다시 부르지 않았어도 카드를 띄움 — 손님이 "몰라요"라고 한 뒤 견적 흐름이 멈추던 일(2차 실무 검수 TC-02)
         const lastBotTxt = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
-        const waitedBefore = /모르시면 비워 두셔도 돼요/.test(lastBotTxt) && !calcs.length && !cardShown && /\d+\s?(인분|잔|개|명)/.test(userAll);
+        // 조건을 물은 다음 턴에 모델이 견적을 다시 계산하지 않아도 카드를 띄우는 것은, 서버 상태로 확인된 유효한 견적(최근 계산 ok·최소 주문 통과)이 있을 때만(리뷰 #107-2)
+        // 상태가 없는 화면, 최소 미달·메뉴 미정·계산 전, 손님이 거절·취소한 말에는 띄우지 않음
+        const waitedBefore = (inState.quote === 'ok' || inState.quote === 'wait') && Array.isArray(inState.asked) && inState.asked.length > 0 && !calcs.length && !cardShown
+          && !/안\s?할|취소|그만|다음에|됐어요|안\s?하겠|보류|다시\s?생각/.test(lastUserText);
         if (gate === 'ask' && waitedBefore) {
           reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
           reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko); card = 'ask'; meta.cardAfterWait = true;
@@ -1295,7 +1323,11 @@ module.exports = async function handler(req, res) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) ? { state: { type: 'catering' } } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      // 상담 상태: 유형 + 최근 견적 상태 + 이미 물은 조건(화면이 다음 요청에 그대로 돌려줌)
+      const lastQ = calcs.filter((c) => c && c.status).pop();
+      const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: [...new Set([...(inState.asked || []), ...askedNow])] };
+      if (!outState.quote) delete outState.quote; if (!outState.asked.length) delete outState.asked;
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
