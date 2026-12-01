@@ -125,7 +125,7 @@ const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료
 
 // 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
 const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
-const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|수량|인분|인원|\d+\s*(명|잔|개)/;
+const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|음료|\d{1,2}\s*종|수량|인분|인원|\d+\s*(명|잔|개)/;
 const CHANGE_EN = /\b(change|reschedul\w*|move|switch|instead|postpone|push back|bring forward)\b/i;
 const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|people|guests?|cups?|\d{1,2}\s?(am|pm)|\d{1,2}:\d{2})\b/i;
 // 묻기만 하는 말("메뉴 바꿀 수 있나요?", "날짜 변경도 가능한가요?", "시간 변경하면 추가 비용 있나요?")은 변경 요청이 아님 — 바꿀 값(숫자·"○○(으)로")이 없는 질문은 뺌
@@ -143,6 +143,26 @@ function alreadyDelivered(messages) {
   const key = sameText(messages[lastIdx].content);
   if (key.length < 10) return false;
   return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithLeadMark(messages[i + 1].content));
+}
+
+// 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
+// 반환: { count, names(음료 26종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
+const STD_DRINK_COUNTS = [2, 4, 7, 15];
+function drinkRequest(userTexts) {
+  const texts = (userTexts || []).map((t) => String(t || ''));
+  let count = 0, said = '';
+  for (const t of texts) {
+    if (!/음료|커피|세트|라떼|에이드|티\b|차\b|종류/.test(t)) continue;
+    for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
+  }
+  if (!count) return null;
+  const flat = texts.join(' ').replace(/\s/g, '');
+  // 긴 이름부터 찾아 겹치는 짧은 이름(헤이즐넛아메리카노 안의 아메리카노)은 따로 나올 때만 셈
+  let rest = flat; const names = [];
+  [...CLASSIC_DRINKS].map((d) => d.replace(/\(.*?\)/g, '')).sort((a, b) => b.length - a.length).forEach((d) => { if (rest.includes(d)) { names.push(d); rest = rest.split(d).join('|'); } });
+  const order = CLASSIC_DRINKS.map((d) => d.replace(/\(.*?\)/g, ''));
+  names.sort((a, b) => flat.indexOf(a) - flat.indexOf(b) || order.indexOf(a) - order.indexOf(b));
+  return { count, names, said };
 }
 
 // 손님이 넣은 값 정리 — 담당자 문자에 줄바꿈으로 가짜 머리글·"대표 승인 완료" 같은 줄이 끼던 일 막기
@@ -247,7 +267,19 @@ async function handleLead(input, ctx = {}) {
   const tags = [auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
   if (p.contactName === '미기재' && !org) tags.push('이름 미확인');
   // 간편세트 음료 변경 요청, 5종·6종 같은 문의 — 챗봇은 "담당자가 확인해서 알려 드린다"고만 답했으므로 담당자가 답해야 함(사용자 결정 11-27)
-  if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
+  if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');
+  // 5종·6종처럼 메뉴판에 없는 가짓수를 원한 손님: 견적은 가까운 세트로 임시 계산한 것 — 손님이 원한 구성(음료 이름 전부·손님 말 그대로)을 음료 구성 칸에 보태고, 알림 맨 위에 확인 표시(이슈 #87)
+  const dr = drinkRequest(ctx.userTexts);
+  let drinkWarn = '';
+  if (dr) {
+    if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
+    const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}`;
+    const missingNames = dr.names.filter((n) => !String(p.drinkChoice || '').replace(/\s/g, '').includes(n));
+    if (!p.drinkChoice || missingNames.length || !new RegExp(dr.count + '\\s?종').test(p.drinkChoice)) {
+      p.drinkChoice = [p.drinkChoice, `${wish} (손님 말: ${cleanLeadValue(dr.said, 120)})`].filter(Boolean).join(' / ');
+    }
+    drinkWarn = `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)`;
+  } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸) · 견적은 기존 세트 기준';   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   if (/최소 금액 미달/.test(quote)) tags.push('최소 금액 미달');
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
   // 사무실 답(11-20 질문 9): "그냥 전화 주세요" 손님은 정보와 함께 담당자에게 → 상태 줄에 표시
@@ -255,6 +287,7 @@ async function handleLead(input, ctx = {}) {
   const callNote = String(p.note || '');
   if (p.callTime || (/전화|통화/.test(callNote) && /원|요청|연락|부탁|주세요|희망/.test(callNote))) tags.push('전화 요청');
   const warn = [];
+  if (drinkWarn) warn.push(drinkWarn);
   if (/개인정보\s*삭제|삭제\s*요청|번호\s*(지워|삭제)/.test(p.note || '')) warn.push('⚠ 개인정보 삭제 요청 — 연락 전 처리 여부 확인');
   if (/본인 번호 아님/.test(p.note || '')) warn.push('⚠ 본인 번호 아님(손님 말) — 이 번호로 연락해도 되는지 확인');
   if (!p.phone && p.email) tags.push('이메일만');
@@ -303,6 +336,7 @@ async function handleLead(input, ctx = {}) {
   if (!p.menu && !lc) missing.push('메뉴·인분');
   if (!lc || power.startsWith('확인')) missing.push('전기');
   if (!lc || banner.startsWith('확인')) missing.push('출력물(현수막)');
+  if (drinkWarn) missing.push('음료 구성');
 
   const lines = [
     p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}]` : '[푸드트럭하우스 챗봇 상담 신청]',
@@ -358,7 +392,7 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(p.menu),
     quote: sheetSafe(quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([drinkWarn && '[음료 구성 확인 필요]', isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
@@ -480,6 +514,7 @@ module.exports = async function handler(req, res) {
     const regionNote = knownRegion ? [{ type: 'text', text: `[봇에게] 이 대화에서 이미 받은 행사 지역: ${knownRegion} — 메뉴·인분을 바꿔도 지역은 다시 묻지 말고 이 지역으로 계산하세요(손님이 지역을 바꾸면 그때만 새 지역).` }] : [];
     // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
     const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
     const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
     const cardShown = messages.some(isCard);
     // 직접 친 거절 말은 카드를 한 번 본 뒤에만 건너뛰기로 봄("금액만 알려 주세요"로 시작한 손님도 카드는 한 번 보게)
@@ -615,7 +650,7 @@ module.exports = async function handler(req, res) {
               meta.tools.push({ name: 'submit_lead', input, status: 'submitted', duplicate: true, resent: true });
               return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify({ status: 'already_sent', message: '[봇에게] 손님이 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요(이미 담당자에게 전달돼 있음). "앞서 말씀하신 내용은 이미 담당자에게 전달돼 있어요"라고 답하세요.' }) };
             }
-            const full = dup ? lastLeadOut : await handleLead(input, { dateNote: fd.note, botTexts, calcs, history, sessionId, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
+            const full = dup ? lastLeadOut : await handleLead(input, { dateNote: fd.note, botTexts, calcs, history, sessionId, userTexts: allUserTexts, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
             if (!dup) { leadDeliveries.push(full.delivery); lastLeadKey = leadKey; lastLeadOut = full; }
             out = { status: full.status, message: dup ? '[봇에게] 방금 같은 내용으로 이미 접수했어요. 다시 접수하지 않았어요.' : full.message };
             const leadMeta = dup ? { duplicate: true } : { delivery: full.delivery, fields: full.fields };
@@ -864,7 +899,7 @@ module.exports = async function handler(req, res) {
           ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
@@ -881,7 +916,7 @@ module.exports = async function handler(req, res) {
           isUpdate: true,
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
@@ -901,7 +936,7 @@ module.exports = async function handler(req, res) {
           note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 성함·세부 내용은 상담 기록에서 확인',
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;

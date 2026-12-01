@@ -670,6 +670,46 @@ test('간편세트 음료 변경 문의: 알림 상태 줄에 "음료 구성 문
   assert.equal(r.leads[0].fields.said.drinkChoice, '변경 문의: 레몬에이드 → 자몽에이드 · 담당자 확인');
 });
 
+// 비표준 음료 구성(이슈 #87): 5종 요청은 간편 4종으로 임시 계산하되, 손님이 원한 구성과 확인 필요 상태가 담당자에게 빠짐없이 감
+const FIVE = '간편세트로 하되 음료는 5종으로 하고 싶어요. 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드요. 200잔 강남구 견적 주세요. 010-5555-0199';
+const SIMPLE200 = { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' };
+test('5종 요청: 4종 기준 임시 견적 + 알림 맨 위에 "음료 구성 확인 필요", 손님이 말한 음료 5개가 모두 남음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: FIVE }],
+    script: [tool('calculate_quote', SIMPLE200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '간편세트 200잔', drinkChoice: '변경 문의: 5종 요청 · 담당자 확인' }), text('5종 구성은 담당자가 확인해서 알려 드릴게요.\n**합계 760,000원**')] });
+  const sms = r.calls.sms[0];
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 신청\]\n상태: [^\n]*음료 구성 문의 — 담당자 확인[^\n]*\n⚠ 음료 구성 확인 필요 — 손님 희망 5종: 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드 · 견적은 기존 세트 기준 임시 계산\(제공 여부·금액 미확정\)/);
+  assert.match(sms, /견적서 빈 칸: [^\n]*음료 구성/);
+  assert.match(sms, /메뉴\/인분: 간편세트 200잔/);
+  assert.match(sms, /견적: 760,000원/);   // 금액은 4종 기준 그대로(5종 금액을 만들지 않음)
+  const dc = r.leads[0].input.drinkChoice;
+  for (const d of ['아메리카노', '카페라떼', '바닐라라떼', '복숭아아이스티', '레몬에이드']) assert.ok(dc.includes(d), d);
+  assert.match(dc, /^변경 문의: 5종 요청 · 담당자 확인 \/ 손님 희망 5종/);
+  assert.ok(r.leads[0].fields.needsCheck.includes('음료 구성'));
+  assert.match(String(r.calls.sheet[0].note), /^\[음료 구성 확인 필요\]/);
+  assert.match(String(r.calls.sheet[0].note), /레몬에이드/);
+});
+
+test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요청·서버 자동 전달에도 같은 표시가 감(중복 알림 없음)', async () => {
+  const blank = await run({ messages: [{ role: 'user', content: FIVE }], script: [tool('calculate_quote', SIMPLE200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('**합계 760,000원**')] });
+  assert.match(blank.calls.sms[0], /⚠ 음료 구성 확인 필요 — 손님 희망 5종/);
+  assert.match(blank.calls.sms[0], /음료 구성: 손님 희망 5종: 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드 \(손님 말: /);
+  const first = [{ role: 'user', content: '간편세트 200잔 강남구 견적 주세요. 010-5555-0199' }, { role: 'assistant', content: '- 간편세트 3,300원 × 200잔 — 660,000원\n**합계 760,000원**\n\n' + MARK }];
+  const later = '음료를 6종으로 변경해 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드로요';
+  const chg = await run({ messages: [...first, { role: 'user', content: later }], script: [text('담당자가 확인해서 알려 드릴게요.')] });   // 모델이 전달을 빠뜨림 → 서버 자동 전달
+  assert.equal(chg.calls.sms.length, 1);
+  assert.match(chg.calls.sms[0], /변경 요청 1차\]/);
+  assert.match(chg.calls.sms[0], /⚠ 음료 구성 확인 필요 — 손님 희망 6종: 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드/);
+  const resend = await run({ messages: [...first, { role: 'user', content: later }, { role: 'assistant', content: '전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: later }], script: [text('이미 전달돼 있어요.')] });
+  assert.equal(resend.calls.sms.length, 0);
+});
+
+test('표준 세트(2·4·7·15종)만 말한 대화에는 음료 구성 확인 표시가 붙지 않음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '베이직세트 7종 200잔 강남구 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', drinkChoice: '기본 구성(임시) · 담당자 확인' }), text('**합계 800,000원**')] });
+  assert.ok(!/음료 구성 확인 필요|음료 구성 문의/.test(r.calls.sms[0]));
+  assert.ok(!r.leads[0].fields.needsCheck.includes('음료 구성'));
+});
+
 test('음료 고르기 버튼: 베이직(7종)에만 뜨고 26종에서 고름, 간편(4종)·실속(2종)에는 안 뜸', async () => {
   const ask = (set, line) => run({
     messages: [{ role: 'user', content: set + ' 200잔 강남구 견적 주세요. 010-5555-0199' }],
