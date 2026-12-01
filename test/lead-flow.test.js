@@ -113,14 +113,57 @@ test('현수막: 차량 1대 — 좌측만·우측만 20,000원, 양쪽 40,000�
   assert.deepEqual(none.banners.map((b) => [b.f, b.free]), [['상단', true], ['중앙', true]]);   // 상단·중앙은 기본 제공
 });
 
-test('현수막: 차량 2대(500인분 이상) — 한쪽 40,000원, 양쪽 80,000원', async () => {
-  const big = { items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' };
-  const one = await calculateQuote(Object.assign({}, big, { sideBanners: ['우'] }));
-  const both = await calculateQuote(Object.assign({}, big, { sideBanners: ['좌', '우'] }));
+// 차량 대수(이슈 #83): 일반 견적은 메뉴·인분과 상관없이 1대 기준. 대수가 정해진 계산(calc에 trucks를 넘김)에서는 현수막·출장비가 대수만큼
+test('차량: 커피 300잔 + 츄러스 300인분도 차량 1대 기준 — 출장비 1대분, 좌·우 현수막 2장', async () => {
+  const one = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구', topUpAgreed: true });
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }, { name: '츄러스(30cm)', servings: 300 }], region: '강남구', sideBanners: ['좌', '우'] });
+  assert.equal(q.status, 'ok');
+  assert.equal(q.trucks, 1);
+  assert.equal(q.costs.출장비, one.costs.출장비);   // 인분이 600이어도 1대분
+  assert.equal(q.costs.좌우현수막, 40000);
+  assert.ok(!q.notes.some((n) => /차량 2대/.test(n)));
+  const big = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 1000 }], region: '강남구' });
+  assert.equal(big.trucks, 1);
+  assert.equal(big.costs.출장비, one.costs.출장비);
+});
+
+test('차량: 대수가 정해진 계산은 현수막·출장비가 대수만큼(#78 연동 유지) — 2대 한쪽 40,000원, 양쪽 80,000원', () => {
+  const { calc } = require('../lib/quote-calc.js');
+  const base = { items: [{ name: 'A', price: 3500, qty: 500 }], region: '강남구', travel: { 강남구: 100000 } };
+  const one = calc(Object.assign({}, base, { trucks: 2, sides: { 우: true } }), { print: 20000 });
+  const both = calc(Object.assign({}, base, { trucks: 2, sides: { 좌: true, 우: true } }), { print: 20000 });
   assert.equal(both.trucks, 2);
-  assert.equal(one.costs.좌우현수막, 40000);
-  assert.equal(both.costs.좌우현수막, 80000);
-  assert.ok(both.notes.some((n) => /4장/.test(n) && /80,000원/.test(n)));
+  assert.equal(both.travel, 200000);
+  assert.equal(one.bannerCost, 40000);
+  assert.equal(both.bannerCost, 80000);
+  assert.equal(calc(Object.assign({}, base, { sides: { 좌: true, 우: true } }), { print: 20000 }).trucks, 1);   // 넘기지 않으면 1대
+});
+
+test('할인: 차량 1대 매출 기준으로만 안내하고 기준 금액은 말하지 않음, 여러 대 총액은 운영 확인으로', async () => {
+  const { calc, DISCOUNT_NOTICE, RULES } = require('../lib/quote-calc.js');
+  assert.equal(RULES.TWO_TRUCK_SERVINGS, undefined);
+  assert.ok(!/200만|2,000,000|\d+\s?%/.test(DISCOUNT_NOTICE));
+  const hi = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 600 }], region: '강남구' });   // 210만 + 출장비, 1대
+  assert.equal(hi.discountable, true);
+  assert.ok(hi.benefits.some((b) => b.includes(DISCOUNT_NOTICE)));
+  assert.ok(!JSON.stringify(hi.benefits).includes('200만'));
+  const lo = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' });    // 175만 + 출장비 — 전에는 2대 출장비가 붙던 수량
+  assert.equal(lo.discountable, false);
+  assert.equal(lo.benefits.length, 0);
+  const item = { name: 'A', price: 3500, qty: 600 };
+  const two = calc({ items: [item], region: '강남구', travel: { 강남구: 100000 }, trucks: 2 }, {});   // 2대 총액 230만 — 총액만으로 대상이라고 하지 않음
+  assert.equal(two.discountable, false);
+  assert.equal(two.discountCheck, true);
+});
+
+test('할인·차량: 담당자 알림에 할인 검토 대상·증차 확인이 표시됨', async () => {
+  const r = await run({
+    messages: [{ role: 'user', content: '베이직세트 600잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 600 }], region: '강남구' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 600잔' }), text('접수했어요.')],
+  });
+  assert.match(r.calls.sms[0], /차량: 1대 기준 계산 — 증차 필요 여부 운영 확인/);
+  assert.match(r.calls.sms[0], /할인: 검토 대상\(차량 1대 매출 기준\)/);
+  assert.equal(r.leads[0].fields.computed.trucks, 1);
 });
 
 test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아님', async () => {
