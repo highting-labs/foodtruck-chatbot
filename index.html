@@ -877,7 +877,8 @@ document.getElementById('calc').onclick=()=>{
   try { saved = JSON.parse(localStorage.getItem(KEEP_KEY) || 'null'); } catch (e) {}
   if (!saved || !saved.sid || !Array.isArray(saved.msgs) || Date.now() - (saved.at || 0) > KEEP_MS) saved = { sid: newSid(), msgs: [] };
   let sessionId = saved.sid;
-  function keep(){ try { localStorage.setItem(KEEP_KEY, JSON.stringify({ sid: sessionId, at: Date.now(), msgs: history })); } catch (e) {} }
+  let chatState = saved.state || null;   // 서버가 정한 문의 유형(케이터링·일반판매·렌탈 등) — 다음 요청에 그대로 돌려줌
+  function keep(){ try { localStorage.setItem(KEEP_KEY, JSON.stringify({ sid: sessionId, at: Date.now(), msgs: history, state: chatState })); } catch (e) {} }
 
   const GREETING = '안녕하세요! 푸드트럭하우스 견적 도우미예요 🚚\n행사에 필요하신 메뉴나 인원, 지역을 알려주시면 정확한 견적을 안내해 드릴게요.\n\n※ 상담 내용은 담당자 확인을 위해 1년간 보관돼요.';
   const QUICK = [
@@ -1116,7 +1117,7 @@ document.getElementById('calc').onclick=()=>{
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history, sessionId, page: 'index' })
+        body: JSON.stringify(Object.assign({ messages: history, sessionId, page: 'index' }, chatState ? { state: chatState } : {}))
       });
       const data = await res.json();
       hideTyping();
@@ -1127,6 +1128,7 @@ document.getElementById('calc').onclick=()=>{
         const reply = data.reply || '죄송해요, 다시 한 번 말씀해 주시겠어요?';
         addBubble('assistant', reply);
         history.push({ role: 'assistant', content: reply });
+        if (data.state) chatState = data.state;
         keep();
         if (data.picker && data.picker.kind === 'drinks') renderDrinkPicker(data.picker);
         else if (data.card === 'ask' || data.card === 'reopen' || data.card === 'mini') renderContactCard(data.card);
@@ -1154,7 +1156,7 @@ document.getElementById('calc').onclick=()=>{
   });
 
   function restart(){
-    history.length = 0; sessionId = newSid();
+    history.length = 0; sessionId = newSid(); chatState = null;
     try { localStorage.removeItem(KEEP_KEY); } catch (e) {}
     streamEl.innerHTML = '';
     addBubble('assistant', GREETING);
