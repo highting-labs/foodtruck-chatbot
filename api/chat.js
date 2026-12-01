@@ -102,7 +102,8 @@ const RANGE_LINE = { ko: '항목별 금액과 견적서는 아래 [견적서 받
 const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
 const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
-const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');   // 연락처 판정(남의 번호·자릿수·이메일 모양)
+const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');
+const inquiry = require('../lib/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];
@@ -242,6 +243,8 @@ function quoteLine(modelQuote, botTexts, calcs = []) {
 async function handleLead(input, ctx = {}) {
   const p = input || {};
   const calcs = ctx.calcs || [], history = ctx.history || [];
+  // 케이터링이 아닌 문의(일반판매·렌탈·밥차): 견적·메뉴 칸 대신 유형과 모은 정보를 알림·기록에 남김(이슈 #80~82)
+  const inqT = p.inquiryType && p.inquiryType !== 'catering' ? p.inquiryType : null;
   const won = (n) => Math.round(n).toLocaleString('ko-KR');
   // 손님에게 마지막으로 보여 준 합계(이번 요청 전) — 추가 접수의 견적 줄·변경 줄에 씀
   // 합계가 나온 가장 최근 답의 합계 줄 전부(손님이 두 안을 비교한 답이면 둘 다) — 마지막 줄 하나만 보면 고르지 않은 안을 이전 견적으로 잡던 일
@@ -253,7 +256,7 @@ async function handleLead(input, ctx = {}) {
   const lastSum = lastSums.length ? lastSums[lastSums.length - 1] : null;
   // 다시 계산하지 않은 추가 접수(이메일만 보탬·삭제 요청 등): 챗봇이 적은 금액과 맞는 합계가 있으면 그대로, 없을 때만 마지막 합계 — "견적 확인 필요"가 잘못 붙던 일
   const baseQuote = quoteLine(p.quote, ctx.botTexts || [], calcs);
-  const quote = p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
+  const quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
   // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
   { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
   const when = [p.eventDate, p.serveTime].filter(Boolean).join(' ');
@@ -269,7 +272,7 @@ async function handleLead(input, ctx = {}) {
   // 간편세트 음료 변경 요청, 5종·6종 같은 문의 — 챗봇은 "담당자가 확인해서 알려 드린다"고만 답했으므로 담당자가 답해야 함(사용자 결정 11-27)
   if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');
   // 5종·6종처럼 메뉴판에 없는 가짓수를 원한 손님: 견적은 가까운 세트로 임시 계산한 것 — 손님이 원한 구성(음료 이름 전부·손님 말 그대로)을 음료 구성 칸에 보태고, 알림 맨 위에 확인 표시(이슈 #87)
-  const dr = drinkRequest(ctx.userTexts);
+  const dr = inqT ? null : drinkRequest(ctx.userTexts);
   let drinkWarn = '';
   if (dr) {
     if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
@@ -337,18 +340,21 @@ async function handleLead(input, ctx = {}) {
   if (!lc || power.startsWith('확인')) missing.push('전기');
   if (!lc || banner.startsWith('확인')) missing.push('출력물(현수막)');
   if (drinkWarn) missing.push('음료 구성');
+  if (inqT) { missing.length = 0; missing.push(...inquiry.missingSlots(inqT, p.inquirySlots)); }
 
   const lines = [
-    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}]` : '[푸드트럭하우스 챗봇 상담 신청]',
+    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
+    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(챗봇은 가격을 안내하지 않음)`] : []),
     ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
     ...warn,
     ...(change ? [change] : []),
-    ...(!auto && missing.length ? [`견적서 빈 칸: ${missing.join(', ')}`] : []),
+    ...(!auto && missing.length ? [`${inqT ? '확인 안 된 정보' : '견적서 빈 칸'}: ${missing.join(', ')}`] : []),
     `담당자/회사: ${who || '-'}`,
     `연락처: ${p.phone || '-'}`,
   ];
   if (p.email) lines.push(`이메일: ${p.email}`);
+  if (inqT) lines.push(...inquiry.slotLines(inqT, p.inquirySlots));
   if (when) lines.push(`날짜·시간: ${when}${ctx.dateNote || ''}`);
   if (p.address) lines.push(`주소: ${p.address}`);
   if (p.callTime) lines.push(`손님이 말한 통화 시간: ${p.callTime}`);
@@ -369,7 +375,8 @@ async function handleLead(input, ctx = {}) {
   // 연락처 카드로 들어온 접수: 손님이 무엇을 봤고 무엇을 안내받았는지(첫 통화에서 "어디까지 보셨어요?"를 묻지 않게 — 페르소나 시험 11-24)
   // 숫자로: 건너뛴 손님이 처음 본 대략 금액 → 이번에 본 항목별 금액(부가세 별도). 카드 없이 번호를 준 접수에도 같은 줄(경로마다 문자 모양이 다르지 않게)
   const cf = ctx.card || {};
-  if (!p.isUpdate && !auto) {
+  if (inqT && !p.isUpdate) lines.push('안내한 것: 담당자가 검토 후 연락(가격·차량 배정은 약속 안 함)');
+  if (!inqT && !p.isUpdate && !auto) {
     const roughs = [...(ctx.botTexts || []).join('\n').matchAll(/대략\s*\**\s*(\d[\d,]*)만/g)];
     const rough = roughs.length ? `연락처 전 대략 ${roughs[roughs.length - 1][1]}만 원 → ` : '';
     const seen = nowNums ? `항목별 ${fmt(nowNums)}` : lastSum ? `항목별 ${fmt(lastSum)}` : '아직 금액 안 봄';
@@ -392,7 +399,7 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(p.menu),
     quote: sheetSafe(quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([drinkWarn && '[음료 구성 확인 필요]', isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
@@ -529,6 +536,141 @@ module.exports = async function handler(req, res) {
     const quoteBefore = messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(m.content));
     const cardNote = hasContact && (cardShown || cardSkipped) && !quoteBefore && !leadSent
       ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
+    // ── 문의 유형(이슈 #80): 화면이 돌려준 상태가 있으면 유지, 목적이 바뀌는 말이 있거나 처음이면 분류 호출 1회. 케이터링이 아닐 단서가 전혀 없으면 호출 없이 케이터링 ──
+    const callModel = async (body) => {
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (d && d.usage) { const u = d.usage; usage.calls++; usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0; usage.cacheWrite += u.cache_creation_input_tokens || 0; usage.cacheRead += u.cache_read_input_tokens || 0; }
+      return d;
+    };
+    const textOf = (d) => ((d && d.content) || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+    let inqType = 'catering';
+    {
+      const pl = inquiry.plan(allUserTexts, req.body && req.body.state);
+      inqType = pl.keep || 'catering';
+      if (pl.need) {
+        const d = await callModel(inquiry.classifyRequest(MODEL, messages)).catch(() => null);
+        const t = d && !d.error ? inquiry.parseType(textOf(d)) : null;
+        meta.inquiry = { classified: t || 'fail', before: pl.keep || null };
+        // 분류에 실패하면 지금 유형을 유지(없으면 케이터링 — 기존 흐름). 이미 정해진 유형을 '모호'로 되돌리지는 않음
+        if (t && !(t === 'unclear' && pl.keep && pl.keep !== 'unclear')) inqType = t;
+      }
+      if (inqType !== 'catering') meta.inquiryType = inqType;
+    }
+    if (inqType !== 'catering') {
+      const T = inqType, lang = english ? 'en' : 'ko';
+      const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+      let reply = '', card = null;
+      const INQ_CARD = { ko: '담당자가 검토 후 연락드릴 수 있게 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주세요.', en: 'Please leave a phone number or email below so our staff can review and contact you.' };
+      const sysOpts = IS_S55 ? { thinking: { type: S55_THINKING }, output_config: { effort: S55_EFFORT } } : {};
+      const fail = async (d) => { await alertFailure('error', { where: 'AI 호출(문의 유형)', reason: (d && d.error && d.error.message) || 'API 오류', sessionId }); return res.status(500).json({ error: (d && d.error && d.error.message) || 'API 오류' }); };
+      if (inquiry.CLOSED.includes(T)) {
+        // 진행하지 않는 범위: 처음에는 정해진 글로 분명히 안내(모델 호출 없음), 그 뒤 말에는 도구·메뉴판 없이 짧게 답함
+        const fixed = inquiry.CLOSE_TEXT[T][lang];
+        if (!prevBot.some((t) => t.includes(fixed.split('\n')[0]))) reply = fixed;
+        else {
+          const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.CLOSED_SYSTEM(T), messages: convo });
+          if (!d || d.error) return fail(d);
+          reply = inquiry.stripCatering(textOf(d), T).reply || fixed.split('\n')[0];
+        }
+      } else if (T === 'unclear') {
+        const q = inquiry.ASK_PURPOSE[lang];
+        if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) reply = q;
+        else {
+          const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.UNCLEAR_SYSTEM, messages: convo });
+          if (!d || d.error) return fail(d);
+          reply = inquiry.stripCatering(textOf(d), T).reply || q;
+        }
+      } else {
+        // 정보를 모아 담당자 상담 접수로 마무리하는 유형(일반판매·행사 렌탈·밥차): 가격 도구·메뉴판 없이, 모은 정보와 접수 도구만
+        const itools = inquiry.inquiryTools(T, tools.find((t) => t.name === 'submit_lead'));
+        const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim()) out[k] = cleanLeadValue(v, 200); }); return out; };
+        let slots = {}, noted = false;
+        const history = prevBot;
+        const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText() }, ...leadNote];
+        const ROUNDS = 3;
+        for (let i = 0; i <= ROUNDS; i++) {
+          const d = await callModel({ model: MODEL, max_tokens: 4096, ...sysOpts, system: sys, tools: itools, ...(i === ROUNDS ? { tool_choice: { type: 'none' } } : {}), messages: convo });
+          if (!d || d.error) return fail(d);
+          if (d.stop_reason !== 'tool_use') { reply = textOf(d); break; }
+          convo.push({ role: 'assistant', content: d.content });
+          const results = [];
+          for (const tu of d.content.filter((b) => b.type === 'tool_use')) {
+            let out;
+            if (tu.name === 'note_inquiry') {
+              slots = Object.assign({}, slots, clean(tu.input)); noted = true;
+              const miss = inquiry.missingSlots(T, slots);
+              meta.tools.push({ name: 'note_inquiry', input: slots, missing: miss });
+              out = { missing: miss, next: miss.length
+                ? `[봇에게] 아직 없는 정보만 물어보세요(이미 들은 것은 다시 묻지 말 것, 한 번에 세 가지까지): ${miss.join(' / ')}. 연락처는 아직 묻지 마세요.`
+                : hasContact ? (leadSent ? '[봇에게] 필요한 정보가 모두 모였고 이미 접수돼 있어요. 손님이 바꾼 내용이 있으면 submit_lead(isUpdate:true)로 다시 전달하세요.' : '[봇에게] 필요한 정보가 모두 모였어요. submit_lead로 접수하세요.')
+                : '[봇에게] 필요한 정보가 모두 모였어요. 받은 내용을 두세 줄로 확인만 하고 끝내세요. 연락처를 묻는 문장은 쓰지 마세요(화면이 연락처 칸을 띄움). 아직 접수 전이라 "접수"라는 말도 쓰지 마세요.' };
+            } else if (tu.name === 'submit_lead') {
+              const vet = vetContact(tu.input, messages);
+              if (vet.status) {
+                out = { status: vet.status, message: '[봇에게] 연락처가 없거나 맞지 않아 접수하지 않았어요. 연락처를 다시 확인해 달라고 하고, 접수했다고 말하지 마세요.' };
+                meta.tools.push({ name: 'submit_lead', input: cleanLead(Object.assign({}, tu.input, { phone: undefined, email: undefined })), status: vet.status });
+              } else if (resent && leadSent) {
+                out = { status: 'already_sent', message: '[봇에게] 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요. "이미 담당자에게 전달돼 있어요"라고 답하세요.' };
+                meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'submitted', duplicate: true, resent: true });
+              } else {
+                const input = cleanLead(tu.input);
+                if (vet.dropPhone) input.phone = ''; if (vet.dropEmail) input.email = '';
+                input.isUpdate = leadSent; leadSent = true;
+                const fd = fixPastDate(input.eventDate); input.eventDate = fd.date;
+                input.inquiryType = T; input.inquirySlots = slots;
+                delete input.quote; delete input.drinkChoice; delete input.menu;   // 케이터링 견적 칸은 쓰지 않음(메뉴 유형은 모은 정보 줄에 있음)
+                const full = await handleLead(input, { dateNote: fd.note, botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts });
+                leadDeliveries.push(full.delivery);
+                meta.tools.push({ name: 'submit_lead', input, status: full.status, delivery: full.delivery, fields: full.fields });
+                meta.lead = true; leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : input.changes ? 'change' : 'update';
+                out = { status: full.status, message: full.message };
+              }
+            } else out = { error: 'unknown tool' };
+            results.push({ type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) });
+          }
+          convo.push({ role: 'user', content: results });
+        }
+        const lastText = String((lastUser && lastUser.content) || '');
+        // 연락처를 줬는데 모델이 접수를 빠뜨리면 서버가 대신 접수(접수 손실 막기) — 케이터링과 같은 안전장치
+        if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length)) {
+          const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: false, inquiryType: T, inquirySlots: slots };
+          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts });
+          leadDeliveries.push(out.delivery); meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+          meta.lead = true; leadKind = 'new';
+        }
+        // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
+        if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
+          const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달)', changes: cleanLeadValue(`손님 말 그대로: ${lastText}`, 200), isUpdate: true, inquiryType: T, inquirySlots: slots };
+          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts });
+          leadDeliveries.push(out.delivery); meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+          meta.lead = true; leadKind = 'change';
+        }
+        const st = inquiry.stripCatering(reply, T); reply = st.reply; if (st.hit) meta.cateringLeakGuard = true;
+        // 연락처 칸은 필요한 정보가 다 모였을 때만(서버가 정함). 그 전에는 모델이 쓴 연락처 요청 문장도 뺌
+        const complete = noted && inquiry.missingSlots(T, slots).length === 0;
+        const ASK_CONTACT = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|성함[^.?!\n]{0,12}연락처|(phone|contact|email)[^.?!\n]{0,30}(leave|share|provide)/i;
+        if (!hasContact && !meta.lead) {
+          reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
+        }
+        if (noted) meta.inquirySlots = slots;
+      }
+      reply = reply.replace(LEAD_MARK_ANY, '').replace(/^([ \t]*)✅\s*/gm, '$1').replace(/\n{3,}/g, '\n\n').trim();
+      if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
+      const lstate = leadKind ? leadState(leadDeliveries) : null;
+      if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
+      if (lstate) meta.leadState = lstate;
+      const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
+      if (pr) usage.usd = Math.round(((usage.input * pr.in + usage.output * pr.out + usage.cacheWrite * pr.cw + usage.cacheRead * pr.cr) / 1e6) * 1e5) / 1e5;
+      meta.usage = usage;
+      const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
+      if (lstate === 'pending' && (!lg || !lg.ok)) {
+        await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
+        return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, state: { type: T } });
+      }
+      return res.status(200).json(Object.assign({ reply, usage, state: { type: T } }, card ? { card } : {}));
+    }
     // 도구 호출이 나오면 실행하고 다시 물어보는 루프 (최대 4회 — Haiku는 계산 2번 + 접수를 한 답에서 해 3회를 다 쓰는 일이 있었음)
     // 도구는 4번까지, 그래도 끝나지 않으면 마지막 한 번은 도구 없이 지금까지 결과로 답하게 함
     // (운영 시험 11-23: 50명 음식 조합을 계속 계산하다 한도를 다 써서 "잠시 후 다시 시도해 주세요"로 끝남)
@@ -982,7 +1124,7 @@ module.exports = async function handler(req, res) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}));
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) ? { state: { type: 'catering' } } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
