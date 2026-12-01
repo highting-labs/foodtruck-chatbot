@@ -491,7 +491,15 @@ module.exports = async function handler(req, res) {
     const lastUser = [...messages].reverse().find(m => m && m.role === 'user' && typeof m.content === 'string');
     const meta = { tools: [] };   // 이번 답에서 쓴 도구 요약 → 대화 기록에 같이 남김
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
-    const menuText = menuPromptText(await getMenuData());   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
+    const menuData = await getMenuData();
+    const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
+    // 커피 세트 4종 중 지금 메뉴판(보드 견적 메뉴판의 '사용' 항목)에 없는 것이 있으면 모델에게 알림 — 없는 세트를 소개하거나 "가격이 없다"고 말하던 일(12-01: 실속세트가 보드에서 꺼져 있었음)
+    // 가격·구성은 메뉴판에서만 읽는다(코드에 가격을 적지 않음). 메뉴판에 다시 켜지면 이 안내는 저절로 사라짐
+    const SET_KEYS = [['실속', '실속세트(2종)'], ['간편', '간편세트(4종)'], ['베이직', '베이직세트(7종)'], ['클래식', '클래식세트(15종)']];
+    const setsOff = SET_KEYS.filter(([k]) => !(menuData.menus || []).some((m) => new RegExp('^' + k + '세트').test(m.name))).map(([, l]) => l);
+    const setsOn = SET_KEYS.filter(([k]) => (menuData.menus || []).some((m) => new RegExp('^' + k + '세트').test(m.name))).map(([, l]) => l);
+    const setNote = setsOff.length ? [{ type: 'text', text: `[봇에게] 지금 메뉴판에 있는 커피 세트는 ${setsOn.join(' · ') || '없음'}뿐이에요. ${setsOff.join(' · ')}는 지금 메뉴판에 없으니 세트를 소개할 때 넣지 말고, 손님이 그 세트를 원하면 "${setsOff[0].replace(/\(.*$/, '')}는 지금 진행 여부를 담당자가 확인해서 안내드려요"라고 답한 뒤 메뉴판에 있는 세트로 견적을 이어 가세요. "가격이 없다"·"메뉴판에 없다"는 말은 손님에게 쓰지 않습니다.` }] : [];
+    if (setsOff.length) meta.setsOff = setsOff;
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음
     const calcs = [];   // 이번 요청에서 돌린 calculate_quote 결과(차례대로)
@@ -696,6 +704,7 @@ module.exports = async function handler(req, res) {
             // 이메일만 받은 손님에게 "몇 분 안에 연락"은 지킬 수 없는 약속 → 메일로 보낸다고만(페르소나 재시험 11-24)
             { type: 'text', text: emailOnly ? '[봇에게] 이 손님은 전화번호 없이 이메일만 남겼어요. 접수 뒤 안내는 "담당자가 확인해서 견적서를 메일로 보내 드릴게요."로 하고, 몇 분 안에 연락드린다는 시간 약속이나 전화 이야기는 하지 마세요.' : `[봇에게] 접수 뒤 담당자 연락 안내는 "곧 연락드릴게요" 대신 이 문장을 그대로 쓰세요: "${contactWhen()}"` },
             ...leadNote,
+            ...setNote,
             ...regionNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
@@ -980,6 +989,11 @@ module.exports = async function handler(req, res) {
         if (!snackShown) {
           reply += (/간식/.test(reply) ? '' : '\n\n커피와 함께 간식도 같이 주문하실 수 있어요. 커피에는 츄러스를 곁들이는 조합을 추천드려요(다른 간식으로 고르셔도 돼요).') + '\n\n![간식·분식·디저트 메뉴판](/menu-snack-chat.jpg)';
           meta.snackSuggest = true;
+        }
+        // 클래식 15종 메뉴판도 함께(12-01 실무 검수) — 한 대화에 한 번
+        if (!/menu-coffee-classic-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-classic-chat\.jpg/.test(m.content))) {
+          const img = '![커피·음료 15종 메뉴판](/menu-coffee-classic-chat.jpg)';
+          reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\(\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
         }
       }
       // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
