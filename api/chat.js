@@ -135,6 +135,8 @@ const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok')
 // (예전의 "접수됐어요" 같은 문장 판단은 모델이 접수 없이 말해도 걸려서 쓰지 않음)
 const LEAD_MARKS = [...Object.values(LEAD_MARK), ...Object.values(LEAD_MARK_STORED)];
 const endsWithLeadMark = (s) => { const ls = String(s || '').trim().split('\n'); return LEAD_MARKS.includes(ls[ls.length - 1].trim()); };
+// 담당자 알림까지 간 접수 표시만(알림은 실패하고 기록에만 남은 'stored' 표시는 아님) — 실패 뒤 재전송을 막지 않으려고(테스터 G18)
+const endsWithSentMark = (s) => { const ls = String(s || '').trim().split('\n'); return Object.values(LEAD_MARK).includes(ls[ls.length - 1].trim()); };
 const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|변경 요청 전달 완료|변경 요청 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
 
 // 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
@@ -149,14 +151,15 @@ const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''))
 const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
 // 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
 const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
-// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 접수 표시로 끝났으면 이미 전달된 내용
+// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
+// (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
 function alreadyDelivered(messages) {
   const lastIdx = messages.map((m) => m.role).lastIndexOf('user');
   if (lastIdx < 0) return false;
   const key = sameText(messages[lastIdx].content);
   if (key.length < 10) return false;
-  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithLeadMark(messages[i + 1].content));
+  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
 }
 
 // 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
@@ -760,8 +763,13 @@ module.exports = async function handler(req, res) {
     const askedBanner = messages.some((m) => m.role === 'assistant' && /좌·우 옆면|X배너에도/.test(m.content));
     let leadSent = messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content));   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
     const leadBefore = leadSent;   // 이번 요청 전에 이미 접수된 대화인지(견적 변경 자동 전달 판단용)
+    // 가장 최근 접수가 기록에만 남고 담당자 알림은 실패했으면 이번 턴에 다시 전달(테스터 G18: 실패 뒤 같은 말을 다시 보내도 알림 0)
+    const lastMarked = [...messages].reverse().find((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
+    const alertPending = !!lastMarked && !endsWithSentMark(lastMarked.content);
+    // 알림이 한 번도 안 갔으면 다시 보낼 때도 '신규 상담 신청'으로(담당자는 아직 이 손님을 모름)
+    const retryAsNew = alertPending && !messages.some((m) => m.role === 'assistant' && endsWithSentMark(m.content));
     // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
-    const leadNote = leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
+    const leadNote = alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
     const resent = leadSent && alreadyDelivered(messages);   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음
     // 앞서 견적에 쓴 지역(출장비 줄)을 알려 줌 — 메뉴를 바꾸면 이미 받은 지역을 다시 묻던 일(운영 시험 11-23: 커피 → 핫도그로 바꾸자 "수원"을 다시 물음)
     const regionHits = [...messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n')
@@ -1007,7 +1015,7 @@ module.exports = async function handler(req, res) {
               } else {
                 const input = cleanLead(tu.input);
                 if (vet.dropPhone) input.phone = ''; if (vet.dropEmail) input.email = '';
-                input.isUpdate = leadSent; leadSent = true;
+                input.isUpdate = leadSent && !retryAsNew; leadSent = true;
                 const fd = fixPastDate(input.eventDate); input.eventDate = fd.date;
                 input.inquiryType = T; input.inquirySlots = slots;
                 delete input.quote; delete input.drinkChoice; delete input.menu;   // 케이터링 견적 칸은 쓰지 않음(메뉴 유형은 모은 정보 줄에 있음)
@@ -1024,11 +1032,12 @@ module.exports = async function handler(req, res) {
         await flushLead();   // 모아 둔 접수를 최종 내용으로 한 번 전달
         const lastText = String((lastUser && lastUser.content) || '');
         // 연락처를 줬는데 모델이 접수를 빠뜨리면 서버가 대신 접수(접수 손실 막기) — 케이터링과 같은 안전장치
-        if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length)) {
-          const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: false, inquiryType: T, inquirySlots: slots };
+        // 앞 접수의 담당자 알림이 실패했는데 모델이 다시 접수하지 않았으면 서버가 다시 보냄(테스터 G18)
+        if ((!leadBefore || alertPending) && !meta.lead && (own.phones.length || own.emails.length)) {
+          const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: alertPending ? '앞 접수 때 담당자 알림 전달이 실패해 서버가 다시 보냄 — 세부 내용은 상담 기록에서 확인' : '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: alertPending && !retryAsNew, inquiryType: T, inquirySlots: slots };
           const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
           leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-          meta.lead = true; leadKind = 'new';
+          meta.lead = true; leadKind = input.isUpdate ? 'update' : 'new'; if (alertPending) meta.alertRetry = true;
         }
         // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
         if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
@@ -1265,7 +1274,7 @@ module.exports = async function handler(req, res) {
             const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수
             if (vet.dropPhone) { input.note = [input.note, `챗봇이 적은 번호(${input.phone})는 손님 글과 맞지 않아 뺌`].filter(Boolean).join(' / '); input.phone = ''; }
             if (vet.dropEmail) { input.note = [input.note, '챗봇이 적은 이메일은 손님 글과 맞지 않아 뺌'].filter(Boolean).join(' / '); input.email = ''; }
-            if (leadSent) input.isUpdate = true;   // 모델이 isUpdate를 빠뜨려 같은 손님이 '상담 신청'으로 여러 번 들어가던 일 막기
+            if (leadSent && !retryAsNew) input.isUpdate = true;   // (알림이 한 번도 안 간 재전송은 신규로) 모델이 isUpdate를 빠뜨려 같은 손님이 '상담 신청'으로 여러 번 들어가던 일 막기
             else input.isUpdate = false;           // 반대로 첫 접수인데 모델이 isUpdate를 붙이면 '추가 정보'로 들어가 신규가 묻히던 일(11-25 dev 합본 시험)
             leadSent = true;
             const origDate = input.eventDate;
@@ -1686,7 +1695,8 @@ module.exports = async function handler(req, res) {
       // 손님이 번호·이메일을 줬는데 모델이 접수(submit_lead)를 빠뜨렸으면 서버가 대신 접수 — 접수 손실 막기
       // (회귀 재생 11-26: 번호를 받고 견적만 보여 준 뒤, 다음 답에서 도구 없이 "접수해 두었어요"라고 함)
       // 남의 번호로 말한 것만 있으면 대신 접수하지 않음(손님 연락처가 아님 — 11-27)
-      if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length) && !(minBlock && !/전화|통화|연락\s?(주|부탁|해\s?주|바랍)|콜\s?(백|주)/.test(lastUserText))) {   // 최소 미달이 풀리기 전에는 서버가 대신 접수하지 않음(이슈 #85), 손님이 연락을 분명히 요청하면 예외
+      // 앞 접수의 담당자 알림이 실패했는데 이번에도 아무 접수가 없으면 서버가 다시 보냄(테스터 G18)
+      if ((!leadBefore || alertPending) && !meta.lead && (own.phones.length || own.emails.length) && !(minBlock && !/전화|통화|연락\s?(주|부탁|해\s?주|바랍)|콜\s?(백|주)/.test(lastUserText))) {   // 최소 미달이 풀리기 전에는 서버가 대신 접수하지 않음(이슈 #85), 손님이 연락을 분명히 요청하면 예외
         const phones = own.phones;
         const input = {
           contactName: '미기재',
@@ -1694,14 +1704,16 @@ module.exports = async function handler(req, res) {
           email: own.emails[0] || '',
           menu: lastCalc ? (lastCalc.items || []).map((i) => `${i.name} ${i.servings}`).join(', ') : '',
           region: lastCalc ? lastCalc.region || '' : '',
-          note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 성함·세부 내용은 상담 기록에서 확인',
+          note: alertPending ? '앞 접수 때 담당자 알림 전달이 실패해 서버가 다시 보냄 — 성함·세부 내용은 상담 기록에서 확인' : '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 성함·세부 내용은 상담 기록에서 확인',
+          isUpdate: alertPending && !retryAsNew,
         };
+        if (alertPending) meta.alertRetry = true;
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
         const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
         leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
-        leadKind = leadKind || 'new';
+        leadKind = leadKind || (input.isUpdate ? 'update' : 'new');
       }
       // 접수 뒤 시작 시각만 바꾼 변경: 손님 답에도 바뀐 배식 시간 범위(기본 3시간 기준)를 한 줄로 알림 — 끝 시각이 이미 보이면 덧붙이지 않음
       {

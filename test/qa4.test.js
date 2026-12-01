@@ -14,7 +14,7 @@ const { calculateQuote } = require('../lib/quote-engine.js');
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 let tid = 0;
 const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 'r' + ++tid, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
-async function run({ messages, script, state, fail = false }) {   // fail: 알림(문자)·시트가 모두 실패하는 상황
+async function run({ messages, script, state, fail = false }) {   // fail: true면 알림(문자)·시트가 모두 실패, 'alert'면 알림만 실패(시트에는 남음)
   const calls = { sms: [], sheet: [] };
   const queue = [...script];
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -24,7 +24,7 @@ async function run({ messages, script, state, fail = false }) {   // fail: 알�
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
     if (u.startsWith('https://api.solapi.com/')) { if (fail) return json(400, { errorMessage: 'NotEnoughBalance' }); calls.sms.push(body.message.text); return json(200, { statusCode: '2000' }); }
-    if (u === 'https://sheet.test/hook') { if (fail) return json(500, {}); calls.sheet.push(body); return json(200, {}); }
+    if (u === 'https://sheet.test/hook') { if (fail === true) return json(500, {}); calls.sheet.push(body); return json(200, {}); }
     if (u.includes('/rpc/chat_log_add')) { logged = (body.p_rows || []).find((r) => r.role === 'assistant'); return json(200, {}); }
     if (u.startsWith('https://slack.test/')) return json(200, {});
     if (u.startsWith('https://sb.test/')) return json(500, {});
@@ -107,6 +107,48 @@ test('알림·시트 전달 실패 뒤 같은 내용을 다시 보내면 막지 
     script: [tool('submit_lead', Object.assign({}, LEAD, { isUpdate: true })), text('다시 접수했어요.')] });
   assert.equal(retry.calls.sms.length, 1);
   assert.ok(retry.body.state.snap);
+});
+
+// 테스터 G18: 알림만 실패하고 기록에는 남은 접수("확인 후 연락" 표시) 뒤 같은 말을 다시 보내면 알림이 다시 가야 함
+const G18 = '베이직 커피세트 200잔, 서울 강남구, 12월 12일 14시 시작, 전기 돼요. 연락처 010-5555-0199';
+const G18_CALC = tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true });
+const G18_LEAD = { contactName: '미기재', phone: '010-5555-0199', menu: '베이직 200', eventDate: '2026-12-12', region: '강남구' };
+async function g18First() {
+  const r = await run({ messages: [U(G18)], fail: 'alert', script: [G18_CALC, tool('submit_lead', G18_LEAD), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.calls.sms.length, 0); assert.equal(r.calls.sheet.length, 1);
+  assert.match(r.reply, /✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요$/);   // 기록에만 남은 표시
+  assert.equal(r.body.state.snap, undefined);
+  return r;
+}
+
+test('테스터 G18: 알림만 실패한 뒤 같은 말을 다시 보내고 모델이 다시 접수하면 신규 상담 신청 1건 전달', async () => {
+  const first = await g18First();
+  const r = await run({ messages: [U(G18), A(first.reply), U(G18)], state: first.body.state,
+    script: [G18_CALC, tool('submit_lead', Object.assign({}, G18_LEAD, { isUpdate: true })), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);   // 담당자는 아직 이 손님을 모르므로 '추가 정보'가 아니라 신규
+  assert.ok(!r.meta.tools.some((t) => t.resent || t.duplicate));
+  assert.match(r.reply, /담당자에게 전달됐어요$/);
+  assert.ok(r.body.state.snap);
+});
+
+test('테스터 G18: 알림만 실패한 뒤 모델이 다시 접수하지 않아도 서버가 다시 전달, 그다음 같은 말은 다시 보내지 않음', async () => {
+  const first = await g18First();
+  const second = await run({ messages: [U(G18), A(first.reply), U(G18)], state: first.body.state,
+    script: [G18_CALC, text('**합계 800,000원** (확정 전 예상 금액)\n\n이미 접수돼 있어요.')] });
+  assert.equal(second.calls.sms.length, 1);
+  assert.equal(second.meta.alertRetry, true);
+  assert.match(second.reply, /담당자에게 전달됐어요$/);
+  const third = await run({ messages: [U(G18), A(first.reply), U(G18), A(second.reply), U(G18)], state: second.body.state,
+    script: [G18_CALC, tool('submit_lead', Object.assign({}, G18_LEAD, { isUpdate: true })), text('이미 전달돼 있어요.')] });
+  assert.equal(third.calls.sms.length, 0);   // 전달에 성공한 뒤의 같은 말은 중복 알림 없음
+});
+
+test('테스터 G18: 알림만 실패한 뒤 다른 말("접수됐나요?")에도 다시 접수하면 신규로 전달', async () => {
+  const first = await g18First();
+  const r = await run({ messages: [U(G18), A(first.reply), U('혹시 접수됐나요?')], state: first.body.state, script: [tool('submit_lead', G18_LEAD), text('네, 접수돼 있어요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);
 });
 
 test('정규화 상태 비교: 금액이 같아도 전기가 바뀌면 보내고, 성함만 새로 생겨도 보냄', async () => {
