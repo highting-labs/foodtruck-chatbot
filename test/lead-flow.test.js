@@ -670,7 +670,9 @@ test('중복 접수: 같은 답에서 같은 내용을 두 번 접수해도 알�
   });
   assert.equal(r.calls.sms.length, 1);
   assert.equal(r.calls.sheet.length, 1);
-  assert.equal(r.leads.filter((l) => l.duplicate).length, 1);
+  // 같은 요청의 접수는 모아 합쳐 한 번만 보내고 기록도 한 건(PR #126 코드 검수 — 전에는 두 번째를 '중복'으로 따로 기록)
+  assert.equal(r.leads.length, 1);
+  assert.equal(r.leads[0].merged, 2);
 });
 
 test('중복 접수: 이미 접수한 대화의 다음 접수는 새 접수가 아니라 "추가 정보"', async () => {
