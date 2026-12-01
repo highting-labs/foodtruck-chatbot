@@ -188,3 +188,56 @@ test('현수막 사진: 기본 디자인으로 바꾸거나 맞춤 현수막을 
   const show = await run({ messages: msgs('현수막 예시 사진 다시 보여 주세요'), script: [text('네, 예시예요.')] });
   assert.match(show.reply, /banner-ex-t09-sides-chat\.jpg/);
 });
+
+// ── 테스터 G13·G14 반영 ──
+const BASE_LEAD = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK)];
+
+test('발전기 직접 준비(사용자 결정 12-01): 전기 없음이어도 대여료 없이 계산, 알림 "손님이 발전기 직접 준비 — 대여료 없음"', async () => {
+  const r = await run({ messages: [...BASE_LEAD, U('전기가 안 된대요. 발전기는 저희 회사에 있어서 저희가 준비할게요. 그럼 얼마예요?')], state: STATE_OK,
+    script: [tool('calculate_quote', Object.assign({}, CALC400, { powerAvailable: false })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '전기: 있음 → 없음(발전기 손님 준비)' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(calc.input.ownGenerator, true);
+  assert.equal(calc.costs.자가발전기, 0);
+  assert.equal(calc.subtotal, 1420000);
+  assert.match(r.calls.sms[0], /전기: 없음\(손님이 발전기 직접 준비 — 대여료 없음\)/);
+  assert.match(r.calls.sms[0], /견적: 1,420,000원/);
+  // 발전기를 빌리겠다고 하면 다시 대여료
+  const rent = await run({ messages: [...BASE_LEAD, U('전기가 안 돼요. 발전기는 빌려 주세요')], state: STATE_OK,
+    script: [text('TYPE: catering'), tool('calculate_quote', Object.assign({}, CALC400, { powerAvailable: false, ownGenerator: true })), text('**합계 1,470,000원** (확정 전 예상 금액)')] });   // "빌려"는 렌탈 단서라 분류 호출이 먼저 감
+  const c2 = rent.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(c2.input.ownGenerator, undefined);
+  assert.equal(c2.costs.자가발전기, 50000);
+});
+
+test('테스터 G14-113 #7: 전기를 모른다는 손님에게 모델이 발전기 옵션을 넣어도 빼고 1,420,000원 그대로, 알림 "확인 필요"', async () => {
+  const r = await run({ messages: [...BASE_LEAD, U('전기 사용 가능 여부는 아직 모르겠어요.')], state: STATE_OK,
+    script: [tool('calculate_quote', Object.assign({}, CALC400, { extras: [{ name: '발전기', qty: 1 }] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '전기: 있음 → 미정' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(calc.subtotal, 1420000);
+  assert.equal(r.meta.genExtraGuard, true);
+  assert.match(r.calls.sms[0], /전기: 확인 필요/);
+  assert.doesNotMatch(r.calls.sms[0], /1,470,000/);
+});
+
+test('테스터 G14-TC03: 판매 → 케이터링으로 넘어온 대화(상태에 횟수 없음)는 앞선 판매 질문을 세지 않고 조건을 묻고, "둘 다 몰라"는 전기도 미정', async () => {
+  const msgs = [U('행사장에서 방문객에게 판매할 트럭 입점 문의요'), A('운영 시간과 전기 지원 가능 여부를 알려 주세요.'), U('운영 시간은 10시부터요. 전기 지원 가능 여부는 확인해 볼게요'),
+    A('운영 시간, 전기 지원 가능 여부, 예상 방문객을 알려 주세요.'), U('판매 말고 회사가 음식을 제공하는 케이터링으로 바꿀게요. 츄러스 300인분으로 견적 받고 싶어요. 12월 20일 용인이에요')];
+  const CH = { items: [{ name: '츄러스(30cm)', servings: 300 }], region: '용인', eventDate: '2026-12-20' };
+  const a = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { date: '2026-12-20' } }, script: [tool('calculate_quote', CH), text('츄러스 300인분, 12월 20일 용인으로 확인했어요. 배식 시작 시각과 전기를 알려 주세요.')] });
+  assert.equal(a.body.card, undefined);
+  assert.deepEqual(a.meta.tools[0].waitConditions, ['배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부']);
+  const b = await run({ messages: [...msgs, A(a.reply), U('둘 다 몰라')], state: a.body.state,
+    script: [tool('calculate_quote', Object.assign({}, CH, { powerAvailable: true })), text('배식 시간과 전기는 기본값(배식 3시간, 전기 가능한 것으로 보고)으로 맞춰서 계산했어요.')] });
+  assert.equal(b.meta.tools[0].input.powerAvailable, undefined);
+  assert.equal(b.body.card, 'ask');
+  assert.equal(b.body.state.cond.power, 'unknown');
+  assert.doesNotMatch(b.reply, /가능한 것으로 보고/);
+});
+
+test('테스터 G13-B1: 계산 없는 턴에 "좌우는 기본으로 할게요" — 알림 현수막 줄 "좌·우 기본 디자인", 빈 칸에 출력물 없음, 상태에 남김', async () => {
+  const r = await run({ messages: [...BASE_LEAD, U('좌우는 기본으로 할게요')], state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24' } },
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, note: '좌우 현수막 기본 디자인으로' }), text('네, 좌우는 기본 디자인으로 준비할게요.')] });
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
+  assert.doesNotMatch(r.calls.sms[0], /견적서 빈 칸:[^\n]*출력물/);
+  assert.deepEqual(r.body.state.cond.sides, []);
+});

@@ -53,6 +53,7 @@ const tools = [
         endTime: { type: 'string', description: '배식 끝 시각 HH:MM (손님이 끝나는 시각을 말했을 때만, 예: 19:00. 자정을 넘기면 02:00처럼 그대로). 넣으면 배식 시간은 시작~끝으로 계산됨' },
         eventDate: { type: 'string', description: '행사 날짜 YYYY-MM-DD (손님이 날짜를 말했으면 오늘 날짜 기준으로 바꿔서 꼭 넣기. 모르면 비움)' },
         powerAvailable: { type: 'boolean', description: '220V 전기 연결 가능 여부. 고객이 "전기 없다/모른다"면 false, 말 안 했으면 넣지 않음' },
+        ownGenerator: { type: 'boolean', description: '손님이 발전기를 직접 준비한다고 했으면 true(전기가 없어도 자가발전기 대여료를 붙이지 않음). 그 밖에는 넣지 않음' },
         venueStatus: { type: 'string', enum: ['확정', '미정', '허가필요'], description: '트럭 배치 장소: 정해짐 / 아직 미정(또는 섭외 없이 도로·공터에 세우려 함) / 손님이 허가·승인을 아직 못 받았다고 한 곳. 학교·회사 이름만 들었으면 넣지 않음. 말 안 했으면 넣지 않음' },
         sideBanners: { type: 'array', items: { type: 'string', enum: ['좌', '우'] }, description: '좌·우 옆면 현수막을 행사 문구로 따로 제작(유료): 따로 제작하면 ["좌","우"](한쪽만이면 그쪽), 기본 디자인으로 두거나 필요 없다고 했으면 [] 빈 배열, 아직 안 물어봤으면 넣지 않음 (상단·중앙은 항상 서비스라 넣지 않음, 좌·우는 요청이 없으면 기본 디자인)' },
         extras: {
@@ -504,12 +505,17 @@ async function handleLead(input, ctx = {}) {
   const ci = (lc && lc._input) || {};
   // 이번 턴에 계산이 없으면(시간만 바꾼 변경 등): 전기는 손님의 최근 말, 현수막은 직전 유효 견적의 조건으로 이어 씀 — 빈 칸으로 되돌아가던 일(이슈 #113)
   const pw = inqT ? null : ctx.powerState || pc.power;   // 케이터링이 아닌 문의는 전기를 상담 칸(slots)으로만
-  const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? '없음(자가발전기 포함)' : pw === 'unknown' ? '확인 필요(손님 미정)' : '') : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
+  // 손님이 발전기를 직접 준비하면 '없음(손님 발전기 — 대여료 없음)'(사용자 결정 12-01)
+  const OWN_GEN = '없음(손님이 발전기 직접 준비 — 대여료 없음)';
+  const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : '')
+    : lc.ownGenerator ? OWN_GEN : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
   const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
   // 현수막 표시(12-01 정책): 상단·중앙은 서비스, 좌·우는 요청이 없으면 기본 디자인, 행사 문구로 따로 제작하면 1장당 과금 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
   const sideLabel = (arr) => (arr.length === 1 ? `${arr[0]}측 따로 제작 · ${arr[0] === '좌' ? '우' : '좌'}측 기본 디자인` : '좌·우 따로 제작');
   const BASIC_SIDES = '상단·중앙 서비스 · 좌·우 기본 디자인';
-  const banner = !lc ? (Array.isArray(pc.sides) ? (pc.sides.length ? `상단·중앙 서비스 · ${sideLabel(pc.sides)}` : BASIC_SIDES) : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 서비스 · ${sideLabel(ci.sideBanners)}${sideCost ? `(${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : BASIC_SIDES) : '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)';
+  // 계산 없는 턴에 손님이 "좌우는 기본으로" 같이 정했으면 그 값(테스터 G13-B1·G14-BNPH: 알림 빈 칸에 '출력물(현수막)'이 남음)
+  const sidesNow = !lc && ctx.sidesSaid !== undefined ? ctx.sidesSaid : pc.sides;
+  const banner = !lc ? (Array.isArray(sidesNow) ? (sidesNow.length ? `상단·중앙 서비스 · ${sideLabel(sidesNow)}` : BASIC_SIDES) : '') : Array.isArray(ci.sideBanners) ? (ci.sideBanners.length ? `상단·중앙 서비스 · ${sideLabel(ci.sideBanners)}${sideCost ? `(${ci.sideBanners.length * (lc.trucks || 1)}장 ${sideCost.toLocaleString('ko-KR')}원)` : ''}` : BASIC_SIDES) : '확인 필요(상단·중앙 서비스 · 좌·우 기본 디자인 예정)';
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
@@ -719,7 +725,7 @@ module.exports = async function handler(req, res) {
     const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
     // 전기 상태는 손님이 전기에 대해 마지막으로 분명히 한 말 기준(가능 → 몰라요면 미정, 몰라요 → 가능하면 가능, 가능 → 없어요면 불가 — 리뷰 #107-1)
     // "전기 가능 여부는 확인 중"처럼 '가능 여부'는 가능으로 보지 않음
-    const powerState = (() => {
+    let powerState = (() => {
       let st = null;
       for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
         if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
@@ -730,7 +736,24 @@ module.exports = async function handler(req, res) {
       }
       return st;
     })();
-    const powerUnknownSaid = powerState === 'unknown';
+    // 손님이 발전기를 직접 준비한다고 했는지(가장 최근에 발전기를 말한 문장 기준 — 나중에 "발전기 빌려 주세요"면 취소)
+    const ownGenSaid = (() => {
+      let st = false;
+      for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n/)) {
+        if (!/발전기/.test(sn)) continue;
+        if (/(저희|우리|자체|직접|회사|따로|가져|챙겨|준비할|준비해\s?(갈|올)|있어서|있어요|있습니다|보유)/.test(sn) && !/(빌려|대여|필요해요|넣어\s?주|추가해)/.test(sn)) st = true;
+        else if (/(빌려|대여|넣어\s?주|추가해|필요해요)/.test(sn)) st = false;
+      }
+      return st;
+    })();
+    // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
+    const sidesSaid = (() => {
+      const t = String((messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop() || {}).content || '');
+      if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
+      if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
+      if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌/.test(t) ? ['좌'] : /우/.test(t) ? ['우'] : undefined;
+      return undefined;
+    })();
     // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
     // 물어본 사실만으로는 답한 것으로 보지 않음 — 메뉴만 말한 손님에게 첫 안내의 질문 목록 때문에 카드가 뜨던 일
     const condUnknown = (() => {
@@ -749,6 +772,9 @@ module.exports = async function handler(req, res) {
       if (powerState === 'unknown') out.add('전기(220V) 연결 가능 여부');
       return out;
     })();
+    // 전기를 따로 말한 적은 없지만 전기를 묻는 질문에 "둘 다 몰라"처럼 답했으면 전기도 미정(테스터 G14-TC03: '전기'라는 말이 없어 전기 '있음'으로 접수)
+    if (!powerState && condUnknown.has('전기(220V) 연결 가능 여부')) powerState = 'unknown';
+    const powerUnknownSaid = powerState === 'unknown';
     const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
     const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
     const cardShown = messages.some(isCard);
@@ -794,7 +820,7 @@ module.exports = async function handler(req, res) {
         if (leadBefore && !resent) {
           const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 최소 주문 기준을 맞추지 않겠다고 함 — 챗봇이 진행이 어렵다고 안내하고 마무리', isUpdate: true };
           const hist = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-          const out = await handleLead(input, { botTexts: hist, calcs: [], history: hist, sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, lastUserText: lastUser && lastUser.content });
+          const out = await handleLead(input, { botTexts: hist, calcs: [], history: hist, sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
           meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         }
         await logChat({ sessionId, page, userText: lastText, reply, meta }).catch(() => {});
@@ -899,7 +925,7 @@ module.exports = async function handler(req, res) {
                 const fd = fixPastDate(input.eventDate); input.eventDate = fd.date;
                 input.inquiryType = T; input.inquirySlots = slots;
                 delete input.quote; delete input.drinkChoice; delete input.menu;   // 케이터링 견적 칸은 쓰지 않음(메뉴 유형은 모은 정보 줄에 있음)
-                const full = await handleLead(input, { dateNote: fd.note, botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+                const full = await handleLead(input, { dateNote: fd.note, botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
                 leadDeliveries.push(full.delivery);
                 meta.tools.push({ name: 'submit_lead', input, status: full.status, delivery: full.delivery, fields: full.fields });
                 meta.lead = true; leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : input.changes ? 'change' : 'update';
@@ -914,14 +940,14 @@ module.exports = async function handler(req, res) {
         // 연락처를 줬는데 모델이 접수를 빠뜨리면 서버가 대신 접수(접수 손실 막기) — 케이터링과 같은 안전장치
         if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length)) {
           const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: false, inquiryType: T, inquirySlots: slots };
-          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
           leadDeliveries.push(out.delivery); meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
           meta.lead = true; leadKind = 'new';
         }
         // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
         if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
           const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달)', changes: cleanLeadValue(`손님 말 그대로: ${lastText}`, 200), isUpdate: true, inquiryType: T, inquirySlots: slots };
-          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
           leadDeliveries.push(out.delivery); meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
           meta.lead = true; leadKind = 'change';
         }
@@ -1060,6 +1086,13 @@ module.exports = async function handler(req, res) {
               const keepSides = inState.cond && inState.cond.sides;
               if (Array.isArray(keepSides) && !Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|옆면/i.test(ut)) { cin.sideBanners = [...keepSides]; meta.sidesKeepGuard = true; }
             }
+            // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
+            if (ownGenSaid) { cin.ownGenerator = true; if (cin.powerAvailable !== true) cin.powerAvailable = false; cin.extras = (cin.extras || []).filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.ownGenGuard = true; }
+            else if (cin.ownGenerator) { delete cin.ownGenerator; }   // 손님이 말하지 않았는데 모델이 넣은 값은 뺌
+            // 전기가 '없음'이 아닌데 손님이 이번 말에서 발전기를 말하지 않았으면 모델이 넣은 발전기 옵션은 뺌(테스터 G14-113 #7: "전기 아직 모르겠어요"에 발전기 50,000원을 붙여 1,470,000원)
+            if (powerState !== 'no' && Array.isArray(cin.extras) && cin.extras.some((e) => /발전기/.test(String((e && e.name) || e))) && !/발전기/.test(String((lastUser && lastUser.content) || ''))) {
+              cin.extras = cin.extras.filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.genExtraGuard = true;
+            }
             if (powerState === 'unknown' && cin.powerAvailable !== undefined) { delete cin.powerAvailable; meta.powerUnknownGuard = true; }
             // 불가: 모델이 '가능'으로 넣은 경우만 바로잡음. 비워 둔 경우는 강제하지 않음("발전기는 빼 주세요"처럼 손님이 따로 정한 경우)
             else if (powerState === 'no' && cin.powerAvailable === true) { cin.powerAvailable = false; meta.powerStateGuard = 'no'; }
@@ -1092,7 +1125,8 @@ module.exports = async function handler(req, res) {
               // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
               // 물어본 것만으로는 답한 것이 아님(이슈 #121): 값이 없는 조건 중 손님이 "모른다·미정"이라고 답한 것만 넘어가고, 아직 답하지 않은 조건은 그것만 다시 물음
               // 2번 물어도 답이 없으면 미정으로 넘김(사용자 결정 12-01) — 횟수는 상태 askN, 상태가 없는 화면은 앞선 챗봇 글에서 그 조건을 물은 횟수
-              const askN = (k) => (inState.askN ? inState.askN[k] || 0 : messages.filter((m) => m.role === 'assistant' && COND_ASKED[k].test(String(m.content || ''))).length);
+              // 화면이 상태를 보냈으면 상태의 횟수만(없으면 0) — 앞선 다른 유형 상담 글("운영 시간"·"전기 지원")을 세어 2번 물은 것으로 보던 일(테스터 G14-TC03)
+              const askN = (k) => ((req.body && req.body.state) ? ((inState.askN || {})[k] || 0) : messages.filter((m) => m.role === 'assistant' && COND_ASKED[k].test(String(m.content || ''))).length);
               const gaveUp = need.filter((n) => !condUnknown.has(n) && askN(n) >= 2);
               const pending = need.filter((n) => !condUnknown.has(n) && askN(n) < 2);
               meta.condUnknown = need.filter((n) => condUnknown.has(n));
@@ -1150,7 +1184,7 @@ module.exports = async function handler(req, res) {
               meta.tools.push({ name: 'submit_lead', input, status: 'submitted', duplicate: true, resent: true });
               return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify({ status: 'already_sent', message: '[봇에게] 손님이 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요(이미 담당자에게 전달돼 있음). "앞서 말씀하신 내용은 이미 담당자에게 전달돼 있어요"라고 답하세요.' }) };
             }
-            const full = dup ? lastLeadOut : await handleLead(input, { dateNote: fd.note, botTexts, calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
+            const full = dup ? lastLeadOut : await handleLead(input, { dateNote: fd.note, botTexts, calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
             if (!dup) { leadDeliveries.push(full.delivery); lastLeadKey = leadKey; lastLeadOut = full; }
             out = { status: full.status, message: dup ? '[봇에게] 방금 같은 내용으로 이미 접수했어요. 다시 접수하지 않았어요.' : full.message };
             const leadMeta = dup ? { duplicate: true } : { delivery: full.delivery, fields: full.fields };
@@ -1506,7 +1540,7 @@ module.exports = async function handler(req, res) {
           ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
@@ -1523,7 +1557,7 @@ module.exports = async function handler(req, res) {
           isUpdate: true,
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
@@ -1542,7 +1576,7 @@ module.exports = async function handler(req, res) {
           isUpdate: true,
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true; meta.powerChangeLead = true;
@@ -1562,7 +1596,7 @@ module.exports = async function handler(req, res) {
           note: '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 성함·세부 내용은 상담 기록에서 확인',
         };
         const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
+        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
         leadDeliveries.push(out.delivery);
         meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
         meta.lead = true;
@@ -1682,6 +1716,7 @@ module.exports = async function handler(req, res) {
         if (ci.powerAvailable === true) cond.power = 'yes'; else if (ci.powerAvailable === false) cond.power = 'no';
         if (powerState) cond.power = powerState;
         if (Array.isArray(ci.sideBanners)) cond.sides = ci.sideBanners.filter((s) => s === '좌' || s === '우');
+        else if (!okQ && Array.isArray(sidesSaid)) cond.sides = sidesSaid;   // 계산 없이 좌·우를 정한 말도 상태에 남김
         if (/^\d{2}:\d{2}$/.test(ci.startTime || '')) cond.start = ci.startTime;
         if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
         if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
