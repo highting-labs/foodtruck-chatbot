@@ -101,7 +101,7 @@ const CARD_LINE = { ko: '견적서를 받으실 연락처(휴대폰·회사번�
 const RANGE_LINE = { ko: '항목별 금액과 견적서는 아래 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드릴게요.', en: 'For the itemized quote, tap [Get quote] below and leave a phone number or email.' };
 const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
-const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
+const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|나중에|다음에|이따|있다가|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
 const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');
 const inquiry = require('../lib/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
@@ -542,6 +542,8 @@ module.exports = async function handler(req, res) {
     const regionNote = knownRegion ? [{ type: 'text', text: `[봇에게] 이 대화에서 이미 받은 행사 지역: ${knownRegion} — 메뉴·인분을 바꿔도 지역은 다시 묻지 말고 이 지역으로 계산하세요(손님이 지역을 바꾸면 그때만 새 지역).` }] : [];
     // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
     const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
+    const powerUnknownSaid = /전기[^.?!\n]{0,24}(몰라|모르|모름|미정|확인\s?(중|해\s?봐|필요|안)|아직)|(몰라|모르)[^.?!\n]{0,10}전기|둘\s?다\s?(몰라|모르)/.test(userAll) && !/전기[^.?!\n]{0,12}(됩니다|돼요|되요|가능해요|가능합니다|있어요|있습니다|쓸\s?수\s?있)/.test(userAll);
     const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
     const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
     const cardShown = messages.some(isCard);
@@ -693,6 +695,7 @@ module.exports = async function handler(req, res) {
           meta.lead = true; leadKind = 'change';
         }
         const st = inquiry.stripCatering(reply, T); reply = st.reply; if (st.hit) meta.cateringLeakGuard = true;
+        { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { reply = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply; meta.sysWordingGuard = true; } }
         // 연락처 칸은 필요한 정보가 다 모였을 때만(서버가 정함). 그 전에는 모델이 쓴 연락처 요청 문장도 뺌
         const complete = noted && inquiry.missingSlots(T, slots).length === 0;
         const ASK_CONTACT = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|성함[^.?!\n]{0,12}연락처|(phone|contact|email)[^.?!\n]{0,30}(leave|share|provide)/i;
@@ -805,6 +808,8 @@ module.exports = async function handler(req, res) {
               meta.tools.push({ name: 'calculate_quote', input: cin, status: out.status });
               return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) };
             }
+            // 전기를 모른다·미정이라고 한 손님인데 모델이 '가능'으로 넣었으면 뺌 — 계산은 가능으로 하되 알림에는 '확인 필요'로 남게(2차 실무 검수 TC-02)
+            if (cin.powerAvailable === true && powerUnknownSaid) { delete cin.powerAvailable; meta.powerUnknownGuard = true; }
             out = await calculateQuote(cin);
             if (drinkBasis && out.status === 'ok') {
               const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}`;
@@ -826,7 +831,10 @@ module.exports = async function handler(req, res) {
               if (!String(cin.region || '').trim()) need.push('행사 장소 정확한 주소');
               if (!cin.startTime) need.push('배식 시작 시각(기본 제공 3시간)');
               if (cin.powerAvailable === undefined) need.push('전기(220V) 연결 가능 여부');
-              const askedConditions = messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /날짜/.test(m.content) && /시간|시각/.test(m.content));
+              // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
+              const ASKED = { '행사 날짜': /날짜|일자|며칠/, '행사 장소 정확한 주소': /주소|장소/, '배식 시작 시각(기본 제공 3시간)': /시작\s?시각|배식\s?시간|몇\s?시|시간/, '전기(220V) 연결 가능 여부': /전기|220V|콘센트/ };
+              const botAll = messages.filter((m) => m.role === 'assistant' && typeof m.content === 'string').map((m) => m.content).join('\n');
+              const askedConditions = need.length > 0 && need.every((n) => ASKED[n].test(botAll));
               if (gate === 'ask' && need.length && !askedConditions && !cardShown) { c._wait = true; meta.tools[meta.tools.length - 1].waitConditions = need; }
               const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
@@ -1039,6 +1047,12 @@ module.exports = async function handler(req, res) {
         const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut) reply = cut;
       }
+      // 전기를 모른다고 한 손님에게 "전기는 가능한 것으로 보고"라고 하지 않음 — 계산은 가능 기준이지만 확정이 아님을 말함
+      if (powerUnknownSaid) { const fixedP = reply.replace(/전기(는|도)?\s?(연결\s?|사용\s?)?가능한?\s?것으로\s?(보고|잡고|가정하고|두고)/g, '전기는 확인 전이라 연결 가능 기준으로'); if (fixedP !== reply) { reply = fixedP; meta.powerWordingGuard = true; } }
+      // 한 답 안에서 같은 문장이 두 번 나오면 뒤의 것을 뺌(2차 실무 검수: "아래 4가지만 알려 주세요."가 한 줄에 두 번)
+      { const seen = new Set(); let dup = false; reply = reply.split('\n').map((l) => { if (/^\s*([-·•*└]|\d+\.)/.test(l) || /\*\*/.test(l)) return l; const out = l.split(/(?<=[.?!])\s+/).filter((sn) => { const k = sn.replace(/[\s.!?~,]/g, ''); if (k.length < 8) return true; if (seen.has(k) || [...seen].some((p) => p.length > k.length && p.endsWith(k))) { dup = true; return false; } seen.add(k); return true; }).join(' '); return out; }).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (dup) meta.dupSentenceGuard = true; }
+      // "제가 임의로 말씀드릴 수 없어요"처럼 챗봇 사정을 말한 문장은 뺌(2차 실무 검수) — 서비스 조건 설명은 안내문에 맡김
+      { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { const cut = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (cut) { reply = cut; meta.sysWordingGuard = true; } } }
       // 합계 줄에 모델이 습관으로 붙인 "부가세 별도"를 뺌(사용자 결정 12-01 — 합계를 다시 안내할 때 되살아나던 일)
       reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)|대략\s*\**\s*\d|about [\d,]+ KRW/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');
       // 할인·가격 문의에 메뉴·인원을 줄이자고 먼저 권한 문장은 뺌(이슈 #83 실무 검수) — 손님이 줄이는 방법을 물었을 때는 그대로
@@ -1121,7 +1135,13 @@ module.exports = async function handler(req, res) {
         if (gate === 'ask' && !askNow && !cardShown && calcs.some((c) => c._wait)) {
           reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
         }
-        if (gate === 'ask' && (askNow || cardShown)) {
+        // 조건을 물은 답(카드 전) 다음 턴에 모델이 계산을 다시 부르지 않았어도 카드를 띄움 — 손님이 "몰라요"라고 한 뒤 견적 흐름이 멈추던 일(2차 실무 검수 TC-02)
+        const lastBotTxt = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
+        const waitedBefore = /모르시면 비워 두셔도 돼요/.test(lastBotTxt) && !calcs.length && !cardShown && /\d+\s?(인분|잔|개|명)/.test(userAll);
+        if (gate === 'ask' && waitedBefore) {
+          reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko); card = 'ask'; meta.cardAfterWait = true;
+        } else if (gate === 'ask' && (askNow || cardShown)) {
           // 카드를 이미 본 손님이 답하지 않고 질문을 이어 가면 큰 카드를 다시 띄우지 않고 작은 버튼 두 개만(시험 세션: 카드 반복 31/35)
           // 단, 손님이 진행하겠다고 하면 큰 카드를 다시 띄우고 모델의 연락처 요청 글은 그대로 둠
           // (그 글에서 연락처 줄만 빼면 "아래 두 가지만" 뒤에 한 줄만 남음 — 11-23과 같은 모양, CC3-01)
@@ -1137,7 +1157,12 @@ module.exports = async function handler(req, res) {
         } else if (gate === 'range') {
           card = 'reopen';
           const rangeLineBefore = messages.some((m) => m.role === 'assistant' && (m.content.includes(RANGE_LINE.ko) || m.content.includes(RANGE_LINE.en)));
-          if (rangeNow && !rangeLineBefore && !/\[견적서 받기\]|\[Get quote\]/.test(reply)) reply = (reply ? reply + '\n\n' : '') + (english ? RANGE_LINE.en : RANGE_LINE.ko);
+          if (rangeNow && !rangeLineBefore && !/\[견적서 받기\]|\[Get quote\]/.test(reply)) {
+            // 모델이 같은 뜻("항목별 금액은 번호나 이메일을 남겨 주시면…")을 먼저 썼으면 그 문장은 빼고 서버 문장 하나만(테스터 G06·G07-102SKIP)
+            const SAME = /(항목별|자세한|정확한)\s?(금액|견적)[^.?!\n]{0,40}(번호|이메일|연락처|견적서\s?받기)|(번호|이메일|연락처)[^.?!\n]{0,30}(남겨|알려)[^.?!\n]{0,20}(항목별|바로\s?보여)/;
+            reply = reply.split('\n').map((l) => (!SAME.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SAME.test(sn) && !/나중에\s?남기셔도/.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+            reply = (reply ? reply + '\n\n' : '') + (english ? RANGE_LINE.en : RANGE_LINE.ko);
+          }
         }
       }
       // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄

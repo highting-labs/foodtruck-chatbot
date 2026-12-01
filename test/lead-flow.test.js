@@ -289,6 +289,50 @@ test('접수 뒤 시작 시각 변경: 14시 → 17시는 기본 3시간 기준 
   assert.match(explicit.calls.sms[0], /날짜·시간: 17:00~21:00\n/);
 });
 
+// 2차 실무 검수 TC-02: 판매 → 케이터링으로 바꾼 뒤 "배식 시간과 전기 둘 다 몰라요" — 견적·연락처 흐름이 이어져야 함
+test('TC-02: 조건을 물은 뒤 손님이 모른다고 하면 다시 붙잡지 않고 연락처 카드, 전기는 "가능"으로 기록하지 않음', async () => {
+  const asked = '츄러스(30cm) 300인분, 12월 20일 용인 행사로 정리했어요. 견적을 내기 전에 아래 2가지만 알려 주세요.\n1. 배식 시작 시각 (기본 제공 3시간, 모르시면 비워 두셔도 돼요)\n2. 행사장에서 220V 전기 연결이 가능한지 (모르시면 비워 두셔도 돼요)';
+  const msgs = [{ role: 'user', content: '판매 방식 말고 회사에서 음식을 제공하는 케이터링으로 바꾸고 싶어요.' }, { role: 'assistant', content: '케이터링으로 정리할게요. 메뉴와 인분을 알려 주세요.' },
+    { role: 'user', content: '츄러스 300인분으로 견적 받고 싶어요. 12월 20일 용인이에요' }, { role: 'assistant', content: asked }, { role: 'user', content: '배식 시간과 전기 여부는 둘 다 몰라요.' }];
+  const CH = { items: [{ name: '츄러스(30cm)', servings: 300 }], region: '용인', eventDate: '2026-12-20' };
+  // ① 모델이 전기를 '가능'으로 넣어 다시 계산한 경우 → 전기는 비우고, 조건은 이미 물었으므로 카드
+  const a = await run({ messages: msgs, script: [tool('calculate_quote', Object.assign({}, CH, { powerAvailable: true })), text('알겠습니다. 전기는 가능한 것으로 보고 계산했어요.')] });
+  assert.equal(a.meta.tools[0].input.powerAvailable, undefined);
+  assert.equal(a.meta.powerUnknownGuard, true);
+  assert.equal(a.body.card, 'ask');
+  assert.match(a.reply, /견적서를 받으실 연락처/);
+  // ② 모델이 계산을 다시 부르지 않고 시작 시각만 또 물은 경우 → 그래도 카드
+  const b = await run({ messages: msgs, script: [text('대략적인 시작 시각을 알려 주시면 바로 계산해 드릴게요.')] });
+  assert.equal(b.body.card, 'ask');
+  assert.equal(b.meta.cardAfterWait, true);
+  // 손님에게 보이는 문장도 "전기는 가능한 것으로 보고"라고 하지 않음
+  assert.match(a.reply, /전기는 확인 전이라 연결 가능 기준으로 계산했어요/);
+  // 한 답 안의 같은 문장 반복 정리
+  const d = await run({ messages: [{ role: 'user', content: '츄러스 견적 주세요' }], script: [text('견적을 바로 계산하려면 아래 4가지만 알려 주세요. 아래 4가지만 알려 주세요.\n1. 행사 날짜')] });
+  assert.equal((d.reply.match(/아래 4가지만 알려 주세요/g) || []).length, 1);
+  // ③ 연락처를 받으면 접수 알림의 전기는 '확인 필요'
+  const c = await run({ messages: [...msgs, { role: 'assistant', content: a.reply }, { role: 'user', content: '견적서 받을 곳: 010-5555-0199' }],
+    script: [tool('calculate_quote', CH), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '츄러스 300인분' }), text('**합계 1,000,000원**')] });
+  assert.match(c.calls.sms[0], /전기: 확인 필요/);
+  assert.match(c.calls.sms[0], /견적서 빈 칸: [^\n]*전기/);
+});
+
+test('카드 건너뛰기: "번호는 나중에요. 대략 얼마예요?"도 건너뛰기로 인식하고, [견적서 받기] 안내는 한 번만', async () => {
+  const card = '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.';
+  const r = await run({ messages: [{ role: 'user', content: '12월 20일 14시 베이직세트 200잔 강남구요, 전기 됩니다' }, { role: 'assistant', content: card }, { role: 'user', content: '번호는 나중에요. 대략 얼마예요? 부가세 포함이에요?' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('대략 80만 원(확정 전)이에요. 안내 금액은 모두 부가세 별도예요.\n항목별 금액은 번호나 이메일을 남겨 주시면 바로 보여 드릴게요. 나중에 남기셔도 괜찮아요.')] });
+  assert.equal(r.body.card, 'reopen');
+  assert.match(r.reply, /대략 80만 원/);
+  assert.equal((r.reply.match(/번호나 이메일/g) || []).length, 1);
+  assert.match(r.reply, /\[견적서 받기\]/);
+});
+
+test('챗봇 사정을 말하는 문장("제가 임의로 말씀드릴 수 없어요")은 빠짐', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '트럭 2대로 해 주실 수 있어요?' }], script: [text('차량 대수는 제가 임의로 말씀드릴 수 없어요. 담당자가 메뉴·규모를 보고 정해서 안내드려요.')] });
+  assert.ok(!/임의로/.test(r.reply));
+  assert.match(r.reply, /담당자가 메뉴·규모를 보고 정해서 안내드려요/);
+});
+
 // 배식 시간 범위·트럭 배치 장소(이슈 #86)
 test('배식 시간: 시작만 말하면 기본 3시간 범위(14:00~17:00, 12:00~15:00), 끝 시각·길이를 말하면 그 값 우선', async () => {
   const at = async (extra) => calculateQuote(Object.assign({}, BASIC200, extra));
