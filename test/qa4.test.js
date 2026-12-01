@@ -1,0 +1,158 @@
+// test/qa4.test.js — 4차 운영 검수(이슈 #121·#113·#87·#88): 배식 시간 근거·같은 요청 중복 접수, 장소 출장비·완료 표시, 알림 정확성, 음료 기준, 고객 안내 문구
+// 바깥 서비스는 전부 가짜. 실제 알림·시트·보드에는 아무것도 가지 않는다.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000', LEAD_SMS_ENABLED: 'true',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.SLACK_WEBHOOK_LEAD;
+const handler = require('../api/chat.js');
+const { calculateQuote } = require('../lib/quote-engine.js');
+
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+let tid = 0;
+const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 'r' + ++tid, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
+async function run({ messages, script, state }) {
+  const calls = { sms: [], sheet: [] };
+  const queue = [...script];
+  const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const realFetch = global.fetch;
+  let logged = null;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
+    if (u.startsWith('https://api.anthropic.com/')) { if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return json(200, { statusCode: '2000' }); }
+    if (u === 'https://sheet.test/hook') { calls.sheet.push(body); return json(200, {}); }
+    if (u.includes('/rpc/chat_log_add')) { logged = (body.p_rows || []).find((r) => r.role === 'assistant'); return json(200, {}); }
+    if (u.startsWith('https://slack.test/')) return json(200, {});
+    if (u.startsWith('https://sb.test/')) return json(500, {});
+    throw new Error('시험이 모르는 주소로 나감: ' + u);
+  };
+  const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
+  try { await handler({ method: 'POST', body: Object.assign({ messages, sessionId: 'qa4-test-0001', page: 'test' }, state ? { state } : {}), headers: {} }, res); }
+  finally { global.fetch = realFetch; }
+  return { reply: (res.body && res.body.reply) || '', body: res.body || {}, calls, meta: logged && logged.meta };
+}
+const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
+const MARK = '✅ 상담 접수 완료 — 담당자에게 전달됐어요';
+const ITEMS = [{ name: '간편세트(커피음료 4종)', servings: 300 }, { name: '츄러스(30cm)', servings: 300 }];
+
+// ── P0 배식 시간·중복 접수 ──
+test('TC-02·06: 손님이 시간을 말하지 않았는데 모델이 접수에 14:00~17:00을 넣고 같은 답에서 미정으로 정정 접수 → 시각 빼고 알림 1건', async () => {
+  const r = await run({ messages: [U('간편세트 300잔이랑 츄러스 300인분 견적이요. 연락처 010-5555-0199')], state: { type: 'catering' },
+    script: [tool('calculate_quote', { items: ITEMS, startTime: '14:00' }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '14:00~17:00', datetime: '2026-12-24 14:00', menu: '간편 300, 츄러스 300' }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, serveTime: '', changes: '배식 시간: 14:00~17:00 → 미정' }),
+      text('**합계 1,890,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.doesNotMatch(r.calls.sms[0], /14:00/);
+  assert.equal(r.meta.leadTimeGuard, true);
+  assert.equal(r.meta.sameRequestLeadHeld, true);
+  assert.equal((r.reply.match(/✅/g) || []).length, 1);
+});
+
+test('같은 요청이라도 새 연락 정보(이메일)가 더해진 두 번째 접수는 보냄', async () => {
+  const r = await run({ messages: [U('베이직 200잔 12월 24일 강남구 14시 전기 돼요. 010-5555-0199 이메일은 test@example.com')],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', email: 'test@example.com', isUpdate: true }), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.calls.sms.length, 2);
+});
+
+test('앞서 전달한 상담 상태와 같으면(상태 지문) 다시 보내지 않고, 메모가 새로 생긴 추가 정보(할인 문의)는 보냄', async () => {
+  const first = await run({ messages: [U('베이직 200잔 12월 24일 강남구 14시 전기 돼요. 010-5555-0199')],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직 200', eventDate: '2026-12-24' }), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.match(first.body.state.sig, /^[0-9a-f]{16}$/);
+  const hist = [U('베이직 200잔 12월 24일 강남구 14시 전기 돼요. 010-5555-0199'), A(first.reply)];
+  const same = await run({ messages: [...hist, U('접수 잘 됐죠?')], state: first.body.state,
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직 200', eventDate: '2026-12-24', isUpdate: true }), text('네, 접수돼 있어요.')] });
+  assert.equal(same.calls.sms.length, 0);
+  const disc = await run({ messages: [...hist, U('할인도 되나요?')], state: first.body.state,
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직 200', eventDate: '2026-12-24', isUpdate: true, note: '할인 문의' }), text('할인은 담당자가 확인해 드려요.')] });
+  assert.equal(disc.calls.sms.length, 1);
+  assert.match(disc.calls.sms[0], /문의: 할인 문의/);
+});
+
+// ── P0 장소 출장비·완료 표시 ──
+test('TC-03: 강남대학교는 근거 있는 매핑(용인)으로 서울·경기남부 출장비 100,000원, 이름으로 알 수 없는 장소는 권역 미정', async () => {
+  const a = await calculateQuote({ items: ITEMS, region: '강남대학교' });
+  assert.equal(a.regionGroup, '서울·경기남부'); assert.equal(a.costs.출장비, 100000); assert.equal(a.subtotal, 1990000);
+  const b = await calculateQuote({ items: ITEMS, region: '무슨대학교' });
+  assert.equal(b.travelPending, true); assert.equal(b.subtotal, 1890000);
+});
+
+test('TC-03: 모델이 흉내 낸 완료 줄("견적 변경 접수 완료 — …")은 빼고 서버 완료 표시 1개만', async () => {
+  const r = await run({ messages: [U('베이직 200잔 12월 24일 강남구 14시 전기 돼요. 010-5555-0199')],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('**합계 800,000원** (확정 전 예상 금액)\n\n✅ 견적 변경 접수 완료 — 담당자에게 전달됐어요')] });
+  assert.equal((r.reply.match(/접수 완료/g) || []).length, 1);
+});
+
+// ── P1 알림 정확성 ──
+test('TC-05: 행사 장소(서울대학교)를 회사명 칸에 넣으면 뺌(손님이 소속이라고 하지 않음)', async () => {
+  const r = await run({ messages: [U('베이직 200잔 12월 24일 서울대학교에서 14시, 전기 돼요. 010-5555-0199')],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '서울대학교', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', company: '서울대학교', address: '서울대학교' }), text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.calls.sms[0], /담당자\/회사: 서울대학교/);
+  assert.match(r.calls.sms[0], /견적서 빈 칸: 행사명·회사/);
+});
+
+test('TC-04: 자동 수량 변경 접수에도 직전 음료 구성과 견적서 빈 칸이 남음', async () => {
+  const STATE = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24', sides: [], drink: '기본 구성(확정): 아메리카노·애플캐모마일·유자차·핫초코' } };
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('300잔으로 줄여 주세요')];
+  const r = await run({ messages: msgs, state: STATE, script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true, sideBanners: [] }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  assert.match(r.calls.sms[0], /음료 구성: 기본 구성\(확정\): 아메리카노/);
+  assert.match(r.calls.sms[0], /견적서 빈 칸: /);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
+});
+
+test('TC-05: 지난 음료 변경 메모(초코라떼 삭제)는 이번 말과 무관하면 문의 칸에서 빠짐', async () => {
+  const STATE = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '14:00', date: '2026-12-24', sides: [] } };
+  const msgs = [U('베이직 200잔 12월 24일 관악구 14시 전기 돼요. 010-5555-0199'), A('**합계 800,000원** (확정 전 예상 금액)\n\n' + MARK), U('날짜를 12월 26일로 바꿔 주세요')];
+  const r = await run({ messages: msgs, state: STATE, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '날짜: 12월 24일 → 12월 26일', note: '초코라떼 삭제 요청 반영. 날짜 변경 요청.' }), text('변경 요청을 전달했어요.')] });
+  assert.doesNotMatch(r.calls.sms[0], /초코라떼/);
+  assert.match(r.calls.sms[0], /문의: 날짜 변경 요청\./);
+});
+
+// ── P1 비표준 음료 ──
+test('TC-05: 손님이 베이직세트 기준을 고른 뒤 음료를 빼면(6→5종) "아직 견적 전" 대신 고른 세트 기준 임시 견적 그대로', async () => {
+  const msgs = [U('베이직 200잔 12월 24일 서울대 14시 전기 가능 010-5555-0199'), A('**합계 800,000원**\n\n' + MARK),
+    U('아메리카노, 카페라떼, 딸기라떼, 애플시나몬티, 초코라떼, 유자차 6종으로 해 주세요'), A('6종은 담당자가 확인해요.\n\n✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요'),
+    U('일단 베이직세트 가격 기준으로 계산해 주세요'), A('**합계 1,200,000원** (확정 전 예상 금액)\n\n✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요'), U('초코라떼는 빼 주세요')];
+  const r = await run({ messages: msgs, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '초코라떼 삭제' }), text('초코라떼를 뺀 5종으로 전달했어요. 견적은 베이직 기준 임시 그대로예요.')] });
+  assert.match(r.calls.sms[0], /손님이 고른 베이직세트 기준 임시 견적 그대로/);
+  assert.doesNotMatch(r.calls.sms[0], /아직 견적 전/);
+});
+
+test('전기 모름과 수량 변경을 한 번에 말하면 바뀐 내용에 전기 변경도 들어감(모델이 빠뜨려도)', async () => {
+  const STATE = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24', sides: [] } };
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('전기 사용 가능 여부는 아직 모르겠어요. 커피를 300잔으로 줄여 주세요')];
+  const r = await run({ messages: msgs, state: STATE, script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', sideBanners: [] }),
+    tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '인분: 400잔 → 300잔' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  assert.match(r.calls.sms[0], /바뀐 내용: 인분: 400잔 → 300잔 \/ 전기: 있음 → 미정\(손님 확인 중\)/);
+});
+
+// ── P2 고객 안내 문구 ──
+test('TC-04: 좌우 맞춤 취소로 금액이 줄었는데 "견적은 그대로"라고 하면 실제 바뀐 금액으로', async () => {
+  const STATE = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24', sides: ['좌', '우'] } };
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,460,000원** (확정 전 예상 금액)\n\n' + MARK), U('좌우 맞춤 현수막은 취소할게요')];
+  const r = await run({ messages: msgs, state: STATE, script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true, sideBanners: [] }),
+    text('좌우는 기본 디자인으로 바꿨어요. 견적은 그대로예요.\n**합계 1,420,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.reply, /견적은 그대로/);
+  assert.match(r.reply, /합계가 1,460,000원에서 1,420,000원으로 바뀌었어요\./);
+});
+
+test('전기 미정이면 계산 기준을 한 번 밝히고, 짧은 장소 고지는 한 대화에 한 번', async () => {
+  const VN = '📍 트럭 배치 장소는 고객사에서 섭외해 주셔야 해요. 섭외되지 않은 장소에서 진행해 민원·과태료·주차비 등이 생기면 고객님 부담이에요.';
+  const msgs = [U('베이직 200잔 12월 24일 강남구 14시. 010-5555-0199'), A('**합계 800,000원** (확정 전 예상 금액)\n' + VN + '\n\n' + MARK), U('전기는 아직 몰라요. 300잔으로 늘려 주세요')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00' }),
+    text('**합계 1,150,000원** (확정 전 예상 금액)\n' + VN)] });
+  assert.match(r.reply, /※ 전기는 확인 전이라 220V 연결 가능 기준으로 계산했어요\. 연결이 안 되면 자가발전기 50,000원이 더해져요\./);
+  assert.doesNotMatch(r.reply, /트럭 배치 장소는 고객사에서/);
+  // 모델이 고지를 첫 문장만 잘라 써도 같은 고지로 봄
+  const cut = await run({ messages: msgs, script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00' }),
+    text('**합계 1,150,000원** (확정 전 예상 금액)\n📍 트럭 배치 장소는 고객사에서 섭외해 주셔야 해요.')] });
+  assert.doesNotMatch(cut.reply, /트럭 배치 장소는 고객사에서/);
+});
