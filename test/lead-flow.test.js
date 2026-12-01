@@ -12,6 +12,20 @@ Object.assign(process.env, {
 });
 delete process.env.SLACK_WEBHOOK_LEAD;
 
+// run() 밖에서 엔진을 직접 호출하는 시험도 네트워크를 사용하지 않는다.
+const unexpectedFetch = [];
+test.beforeEach((t) => {
+  unexpectedFetch.length = 0;
+  t.mock.method(global, 'fetch', async (url) => {
+    if (String(url).startsWith('https://sb.test/rest/v1/site_menus')) {
+      return { ok: false, status: 503 };
+    }
+    unexpectedFetch.push(String(url));
+    throw new Error('예상하지 않은 fetch 호출');
+  });
+});
+test.afterEach(() => assert.deepEqual(unexpectedFetch, []));
+
 const handler = require('../api/chat.js');
 const { calculateQuote } = require('../lib/quote-engine.js');
 const { ownContacts, vetContact } = require('../lib/contact.js');
@@ -43,6 +57,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     if (u.startsWith('https://sb.test/rest/v1/rpc/chat_log_add')) { calls.chatlog.push(body.p_rows); return json(chatlog === 'ok' ? 200 : 500, {}); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/capacity_check')) return json(500, {});   // 여유 조회는 실패로(없어도 접수는 됨)
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(500, {});            // 메뉴는 저장소의 스냅숏으로
+    unexpectedFetch.push(u);
     throw new Error('시험이 모르는 주소로 나감: ' + u);
   };
   const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
@@ -337,6 +352,23 @@ test('접수 뒤 인원 변경: 모델이 다시 접수하지 않아도 바뀐 �
   assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
   assert.equal(lastLine(r.reply), MARK_UPDATE);
 });
+
+test('접수 뒤 인원 변경: 문자·시트·기록 실패 시 변경 전달 완료로 표시하지 않음', async () => {
+  const r = await run({
+    solapi: 'fail', sheet: 'fail', chatlog: 'fail',
+    messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' },
+      { role: 'assistant', content: '- 베이직세트 3,500원 × 200잔 — 700,000원\n- 출장비(강남구) — 100,000원\n**합계 800,000원** (부가세 별도)\n\n' + MARK },
+      { role: 'user', content: '250잔으로 바꿔 주세요' }],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 250 }], region: '강남구' }), text('**합계 975,000원** (부가세 별도)')],
+  });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /견적 변경\(자동 전달\)/);
+  assert.match(r.calls.sms[0], /800,000원 → 975,000원/);
+  assert.equal(r.calls.sheet.length, 1);
+  assert.ok(r.reply.trim());
+  assert.ok(!r.reply.includes(MARK_UPDATE));
+});
+
 
 test('최소 주문 금액 미달인데 고르기 전에 접수: 알림에 "손님 선택 전" 표시, 금액을 더하지 않음', async () => {
   const r = await run({
