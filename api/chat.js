@@ -49,9 +49,10 @@ const tools = [
         region: { type: 'string', description: '행사 지역·도시 (예: 수원, 판교, 부산)' },
         serviceHours: { type: 'number', description: '배식 시간(시간). 모르면 3' },
         startTime: { type: 'string', description: '배식 시작 시각 HH:MM (손님이 말했을 때만, 예: 10:00)' },
+        endTime: { type: 'string', description: '배식 끝 시각 HH:MM (손님이 끝나는 시각을 말했을 때만, 예: 19:00. 자정을 넘기면 02:00처럼 그대로). 넣으면 배식 시간은 시작~끝으로 계산됨' },
         eventDate: { type: 'string', description: '행사 날짜 YYYY-MM-DD (손님이 날짜를 말했으면 오늘 날짜 기준으로 바꿔서 꼭 넣기. 모르면 비움)' },
         powerAvailable: { type: 'boolean', description: '220V 전기 연결 가능 여부. 고객이 "전기 없다/모른다"면 false, 말 안 했으면 넣지 않음' },
-        venueStatus: { type: 'string', enum: ['확정', '미정', '허가필요'], description: '트럭 진행 장소: 정해짐 / 아직 미정 / 학교·공원 등 허가 필요. 말 안 했으면 넣지 않음' },
+        venueStatus: { type: 'string', enum: ['확정', '미정', '허가필요'], description: '트럭 배치 장소: 정해짐 / 아직 미정(또는 섭외 없이 도로·공터에 세우려 함) / 손님이 허가·승인을 아직 못 받았다고 한 곳. 학교·회사 이름만 들었으면 넣지 않음. 말 안 했으면 넣지 않음' },
         sideBanners: { type: 'array', items: { type: 'string', enum: ['좌', '우'] }, description: '좌·우 옆면 현수막: 원하면 ["좌","우"](한쪽만이면 그쪽), 필요 없다고 했으면 [] 빈 배열, 아직 안 물어봤으면 넣지 않음 (상단·중앙은 항상 기본이라 넣지 않음)' },
         extras: {
           type: 'array',
@@ -233,6 +234,8 @@ async function handleLead(input, ctx = {}) {
   // 다시 계산하지 않은 추가 접수(이메일만 보탬·삭제 요청 등): 챗봇이 적은 금액과 맞는 합계가 있으면 그대로, 없을 때만 마지막 합계 — "견적 확인 필요"가 잘못 붙던 일
   const baseQuote = quoteLine(p.quote, ctx.botTexts || [], calcs);
   const quote = p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
+  // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
+  { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
   const when = [p.eventDate, p.serveTime].filter(Boolean).join(' ');
   const org = [p.company, p.contactPerson].filter(Boolean).join(' ');
   const who = [org, p.contactName && !org.includes(p.contactName) ? p.contactName : ''].filter(Boolean).join(' / ');   // 회사명이 있어도 손님 이름이 빠지지 않게
@@ -322,7 +325,10 @@ async function handleLead(input, ctx = {}) {
   // 이번 요청에 계산이 없으면(견적 다음 턴에 접수) 앞서 보여 준 답의 "차량 N대"로
   const prevTrucks = Number(((ctx.botTexts || []).join('\n').match(/차량\s?(\d)대/g) || []).map((s) => s.replace(/\D/g, '')).pop() || 1);
   const trucks = lc ? lc.trucks || 1 : prevTrucks;
-  if (trucks > 1) lines.push(`차량: ${trucks}대(인분 합계 500 이상, 출장비 ${trucks}대분)`);
+  if (trucks > 1) lines.push(`차량: ${trucks}대 기준 계산(출장비 ${trucks}대분)`);
+  // 일반 견적은 차량 1대 기준(이슈 #83). 규모가 큰 견적은 증차 여부를, 차량 1대 매출 기준에 든 견적은 할인 여부를 담당자가 확인하게 표시
+  if (lc && trucks === 1 && lc.large) lines.push('차량: 1대 기준 계산 — 증차 필요 여부 운영 확인');
+  if (lc && lc.discountable) lines.push('할인: 검토 대상(차량 1대 매출 기준) — 손님에게는 "담당자가 확인해 안내"라고만 함, 약속 안 함');
   if (power) lines.push(`전기: ${power}`);
   if (banner) lines.push(`현수막: ${banner}`);
   if (quote) lines.push(`견적: ${quote}`);
@@ -367,7 +373,7 @@ async function handleLead(input, ctx = {}) {
   if (power.startsWith('확인')) assumed.push('전기 220V 연결 가능');
   if (banner.startsWith('확인')) assumed.push('현수막 상단·중앙만');
   if (/^기본 구성\(임시\)/.test(p.drinkChoice || '')) assumed.push('음료 기본 구성');
-  if (lc && !ci.serviceHours) assumed.push('배식 3시간');
+  if (lc && (lc.serveHoursDefault !== undefined ? lc.serveHoursDefault : !ci.serviceHours)) assumed.push('배식 3시간');
   const lastAnyCalc = calcs[calcs.length - 1];
   const computed = lc ? { subtotal: lc.subtotal, foodValue: lc.foodValue, travel: (lc.costs || {}).출장비, topUp: (lc.costs || {}).최소주문맞춤, trucks: lc.trucks || 1 }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
@@ -545,6 +551,8 @@ module.exports = async function handler(req, res) {
             const cin = Object.assign({}, tu.input, tu.input && tu.input.eventDate ? { eventDate: fixPastDate(tu.input.eventDate).date } : {});   // 지난 날짜면 다음 해로(날짜 여유 조회용)
             // 최소 주문 금액 맞춤은 손님 동의가 있어야 함: 앞선 답에서 맞춤을 물어본 적이 없으면 동의로 보지 않음(모델이 혼자 true를 넣는 것 막기)
             // 현수막을 물은 적도, 손님이 말한 적도 없는데 모델이 넣은 좌·우 현수막 값은 뺌 → 담당자 알림에 "확인 필요"로 남고 챗봇이 한 번 묻게(11-27: 묻지 않고 "상단·중앙만"으로 접수됨)
+            // 손님이 허가·승인·미정 이야기를 한 적이 없는데(예: 학교 이름만 말함) 모델이 넣은 '허가필요'는 뺌 — 학교라는 이유만으로 허가 안내가 반복되던 일(이슈 #86)
+            if (cin.venueStatus === '허가필요' && !/허가|승인|신고|협의\s?(중|전|안)|아직|미정|안\s?정해|못\s?정|공원|도로|길가|공터|노상|permit|permission|approval/i.test(userAll)) { delete cin.venueStatus; meta.venueGuard = true; }
             if (Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|인쇄물|옆면/i.test(userAll) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /좌·우 옆면|X배너에도|banner/i.test(m.content))) delete cin.sideBanners;
             if (cin.topUpAgreed && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /최소 주문 금액 맞춤|minimum order/i.test(m.content))) cin.topUpAgreed = false;
             out = await calculateQuote(cin);
@@ -561,7 +569,7 @@ module.exports = async function handler(req, res) {
                 notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
               out = gate === 'ask'
                 ? Object.assign(base, { status: 'contact_first', message: '[봇에게] 계산은 끝났어요. 연락처를 받기 전이라 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분·지역·날짜)만 한두 줄로 확인하고 끝내세요. 연락처·contact를 묻거나 필요하다고 말하는 문장은 쓰지 말고(화면이 연락처 카드를 띄움), 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.' })
-                : Object.assign(base, { status: 'range_only', approx: english ? `about ${rough[0].toLocaleString('en-US')} KRW (VAT excluded, estimate)` : `대략 ${rough[0] / 10000}만 원(부가세 별도, 확정 전)`,
+                : Object.assign(base, { status: 'range_only', approx: english ? `about ${rough[0].toLocaleString('en-US')} KRW (estimate)` : `대략 ${rough[0] / 10000}만 원(확정 전)`,
                   message: '[봇에게] 손님이 연락처 카드를 건너뛰었어요. approx 대략 금액만 그대로 보여 주세요(범위로 바꾸지 말 것). 항목별 금액·단가 곱셈·**합계** 줄은 쓰지 말고, 연락처를 다시 권하지 마세요(화면에 견적서 받기 버튼이 남아 있음). 손님이 연락처를 남기기 싫다고 했어도 대표번호를 붙이지 말고 이 금액으로 답하세요. 손님이 항목별 금액·출장비를 물으면 계산이 안 된 것처럼 말하지 말고 "항목별 금액은 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드려요"라고 이유를 말하세요. 할인 이야기는 손님이 묻기 전에는 하지 마세요. 손님 언어로 답하세요(영어 손님이면 영어).' });
             } else if (gate && out.status === 'below_minimum' && (out.items || []).length) {
               // 연락처 전 최소 미달: 항목 금액·음식값은 숨기고 모자란 금액과 두 가지 방법만(사용자 결정 11-26). 연락처를 받은 뒤에는 그대로 다 보여 줌
@@ -737,6 +745,29 @@ module.exports = async function handler(req, res) {
         // 연락처를 다시 묻지 않는 대신, 견적만 보여 주고 끝나 손님이 다음에 뭘 할지 모르는 일이 없게 진행 질문으로 마무리
         // 모델이 같은 진행 질문을 이미 썼으면(마침표로 끝나 '?' 판정에 안 걸림) 다시 붙이지 않음
         if (/합계/.test(reply) && !/[?？]\s*$/.test(reply) && !/진행하실(까요|지|래요)|진행할까요|진행하시겠어요/.test(reply) && !/(알려|말씀해)\s?주세요[.!]?\s*$/.test(reply)) reply += '\n\n' + NEXT_STEP;   // "어느 쪽으로 할지 알려 주세요."로 끝난 답에도 또 붙던 일(11-23)   // "진행하실지 알려 주세요"로 이미 물었는데 또 붙던 일(HKM-FS-09)
+      }
+      // 견적을 보여 준 답에 배식 시간 범위(시작~끝)가 없으면 합계 줄 아래에 한 줄 붙임 — 시작 시각만 안내하고 끝 시각이 빠지던 일(이슈 #86)
+      {
+        const sc = calcs.filter((c) => c && c.status === 'ok' && c.serveTime && !c._gate).pop();
+        if (sc && /\*\*(합계|Total)/i.test(reply)) {
+          const end = sc.serveTime.split('~')[1], eh = Number(end.slice(0, 2)), em = end.slice(3);
+          const endShown = reply.includes(end) || (em === '00' && new RegExp('(^|\\D)' + eh + '\\s?시|[~\\-–]\\s?' + eh + '(\\D|$)').test(reply));
+          if (!endShown) {
+            const line = english ? `Serving time: ${sc.serveTime} (${sc.serveHoursDefault ? 'standard 3 hours' : sc.serveHours + ' hours'})` : `배식 ${sc.serveTime} (${sc.serveHoursDefault ? '기본 제공 3시간' : sc.serveHours + '시간'})`;
+            const ls = reply.split('\n'); let at = -1; ls.forEach((l, k) => { if (/\*\*(합계|Total)/i.test(l)) at = k; });
+            ls.splice(at + 1, 0, line); reply = ls.join('\n'); meta.serveTimeGuard = true;
+          }
+        }
+      }
+      // 메뉴별 최소 수량("각 50인분부터 주문 가능")을 먼저 꺼낸 문장은 뺌 — 여러 메뉴를 조금씩 시켜도 되는 것으로 오해(이슈 #85).
+      // 손님이 최소를 물었거나, 이번 계산이 메뉴별 최소 미달(below_min_servings)이면 그대로 둠(내부 검증·실제 주문 기준은 그대로)
+      if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings')) {
+        const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+        const cut = reply.split('\n').map((l) => {
+          if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
+          return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
+        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
       }
       // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)
       if (/출력물|인쇄물|현수막|배너/.test(lastUserText) && !english && !/상단·?\s?중앙/.test(reply.split('\n').filter((l) => l.trim()).slice(0, 3).join('\n'))) reply = '상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n' + reply;   // 첫 세 줄 안에 없으면(아래쪽에만 있어도) 맨 앞에
