@@ -784,11 +784,16 @@ module.exports = async function handler(req, res) {
       const lastCalc = calcs.filter((c) => c && c.status === 'ok').pop();
       // 부가세만 묻는 등 같은 금액으로 다시 계산한 경우는 보내지 않음(앞서 안내한 합계 줄 중 숫자가 같은 게 있으면)
       const digits = (s) => String(s || '').replace(/[^\d~]/g, '');
-      // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 마지막 접수 표시가 붙은 답(그 답에 합계가 없으면 그 앞의 가장 가까운 합계)
+      // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 합계가 있는 접수 표시 답 중 마지막 것. 첫 접수 답에 합계가 없으면 그 전에 보여 준 합계
+      // (합계 없이 전달된 추가 정보(이름 등) 답은 건너뜀 — 그 사이에 보여 주기만 한 비교 금액을 전달된 견적으로 잡지 않게)
       // (전에는 대화 앞부분 아무 합계와 비교해, 옵션을 뺐다가·수량을 되돌려 예전 금액으로 돌아가면 전달되지 않았음 — 12-01 테스터)
       const botMsgs = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
-      let prevSums = [];
-      for (let k = botMsgs.map(endsWithLeadMark).lastIndexOf(true); k >= 0 && !prevSums.length; k--) prevSums = botMsgs[k].match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
+      let prevSums = [], shownSums = [], anyLead = false;
+      for (const t of botMsgs) {
+        const sums = t.match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
+        if (endsWithLeadMark(t)) { if (sums.length) prevSums = sums; else if (!anyLead) prevSums = shownSums; anyLead = true; }
+        if (sums.length) shownSums = sums;
+      }
       const sameQuote = lastCalc && prevSums.some((l) => digits(l) === digits(lastCalc.summaryLine));
       // 같은 답에서 서로 다른 견적을 여럿 계산했으면 손님이 고르기 전의 비교(예: 발전기·현수막을 넣으면 얼마) → 자동 전달 안 함(HKM-FS-14)
       const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => c.summaryLine)).size;
@@ -862,7 +867,7 @@ module.exports = async function handler(req, res) {
       // 모델이 접수 표시 문장을 그대로 썼으면(✅만 빠진 같은 문장) 줄째 뺌 — 서버 줄과 같은 문장이 두 번 보이던 일(FC-FS-05)
       const markTexts = LEAD_MARKS.map((t) => t.replace(/^✅\s*/, ''));
       // 모델이 표시 줄을 흉내 낸 줄("변경 요청 접수 완료 — 담당자에게 전달됐어요")도 뺌 — 서버 줄과 같은 뜻이 두 줄로 보이던 일(12-01 테스터)
-      reply = reply.split('\n').filter((l) => !markTexts.includes(l.trim()) && !/^\s*(상담|추가 정보|변경 요청)\s?(접수|전달)\s?완료\s*[—–-]/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      reply = reply.split('\n').filter((l) => { const b = l.replace(/^[\s*_\-•·>✅]+/, '').replace(/[\s*_]+$/, ''); return !markTexts.includes(b) && !/^(상담|추가 정보|변경 요청)\s?(접수|전달)\s?완료\s*[—–-]/.test(b); }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       // 접수 표시는 실제 상태대로: 알림이 갔으면 "전달됐어요", 알림은 실패했지만 시트에 남았으면 "확인 후 연락", 시트도 안 됐으면 아래에서 상담 기록 저장 결과로 정함
       const lstate = leadKind ? leadState(leadDeliveries) : null;
       // 위 장치들이 문장을 빼다 답이 통째로 비는 일 막기(예: 모델 답이 연락처 요청 한 문장뿐 — 11-27 시험에서 빈 답이 나감)

@@ -474,12 +474,20 @@ test('접수 뒤 되돌리기: 옵션을 빼거나 수량을 되돌려 예전 �
   const shown = { role: 'assistant', content: '발전기를 넣으면\n**합계 850,000원** (부가세 별도)' };
   const keep = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }, shown, { role: 'user', content: '그냥 원래대로 할게요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
   assert.equal(keep.calls.sms.length, 0);
+  // 비교 금액을 본 뒤 이름만 보탠(합계 없는 전달) 다음에 원래대로 — 여전히 다시 보내지 않음
+  const named = { role: 'assistant', content: '성함 전달했어요.\n\n' + MARK_UPDATE };
+  const keep2 = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }, shown, { role: 'user', content: '이름은 홍길동이에요' }, named, { role: 'user', content: '발전기는 그냥 원래대로 할게요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(keep2.calls.sms.length, 0);
 });
 
 test('표시 줄 흉내: 모델이 쓴 "변경 요청 접수 완료 — …" 줄은 빼고 서버 표시 한 줄만', async () => {
   const r = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }), text('가능한지는 담당자가 확인해 드려요.\n✅ 변경 요청 접수 완료 — 담당자에게 전달됐어요')] });
   assert.equal((r.reply.match(/완료 —/g) || []).length, 1);
   assert.equal(lastLine(r.reply), MARK_CHANGE);
+  for (const fake of ['**✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요**', '- 추가 정보 전달 완료 — 담당자에게 전달됐어요']) {   // 굵게·글머리표로 쓴 흉내 줄
+    const x = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }), text('담당자가 확인해 드려요.\n' + fake)] });
+    assert.equal((x.reply.match(/완료 —/g) || []).length, 1, fake);
+  }
 });
 
 test('최소 주문 금액 미달인데 고르기 전에 접수: 알림에 "손님 선택 전" 표시, 금액을 더하지 않음', async () => {
