@@ -184,6 +184,64 @@ test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
   assert.equal(sideBannerCost(0, 3, 20000), 0);
 });
 
+// 배식 시간 범위·트럭 배치 장소(이슈 #86)
+test('배식 시간: 시작만 말하면 기본 3시간 범위(14:00~17:00, 12:00~15:00), 끝 시각·길이를 말하면 그 값 우선', async () => {
+  const at = async (extra) => calculateQuote(Object.assign({}, BASIC200, extra));
+  const a = await at({ startTime: '14:00' });
+  assert.equal(a.serveTime, '14:00~17:00');
+  assert.equal(a.serveHoursDefault, true);
+  assert.ok(a.notes.some((n) => n.includes('배식 14:00~17:00 (기본 제공 3시간)')));
+  assert.equal((await at({ startTime: '12:00' })).serveTime, '12:00~15:00');
+  const long = await at({ startTime: '10:00', endTime: '19:00' });
+  assert.equal(long.serveTime, '10:00~19:00');
+  assert.equal(long.serveHours, 9);
+  assert.equal(long.serveHoursDefault, false);
+  assert.equal(long.subtotal - a.subtotal, long.costs.추가시간);
+  assert.ok(long.costs.추가시간 > 0);
+  const night = await at({ startTime: '22:00', endTime: '02:00' });   // 자정 넘김
+  assert.equal(night.serveTime, '22:00~02:00');
+  assert.equal(night.serveHours, 4);
+  assert.equal((await at({ startTime: '23:00' })).serveTime, '23:00~02:00');
+  assert.equal((await at({ startTime: '10:00', serviceHours: 5 })).serveTime, '10:00~15:00');
+  const none = await at({});
+  assert.equal(none.serveTime, '');
+  assert.equal(none.subtotal, a.subtotal);
+});
+
+test('배식 시간: 답에 끝 시각이 없으면 범위 줄을 붙이고, 접수 데이터의 배식 시간도 견적과 같음', async () => {
+  const r = await run({
+    messages: [{ role: 'user', content: '12월 20일 14시부터 베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { startTime: '14:00' })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', serveTime: '14:00' }),
+      text('14시 시작으로 견적 드려요.\n- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)')],
+  });
+  assert.match(r.reply, /\*\*합계 800,000원\*\*[^\n]*\n배식 14:00~17:00 \(기본 제공 3시간\)/);
+  assert.match(r.calls.sms[0], /날짜·시간: 14:00~17:00/);
+  assert.equal(r.leads[0].input.serveTime, '14:00~17:00');
+  const ok = await run({
+    messages: [{ role: 'user', content: '10시부터 19시까지 베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { startTime: '10:00', endTime: '19:00' })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '10:00~19:00' }),
+      text('배식 10시~19시(9시간)로 계산했어요.\n**합계 980,000원** (확정 전 예상 금액)')],
+  });
+  assert.ok(!ok.meta.serveTimeGuard);   // 이미 끝 시각이 있으면 덧붙이지 않음
+  assert.match(ok.calls.sms[0], /날짜·시간: 10:00~19:00/);
+});
+
+test('장소: 문구는 "트럭 배치 장소", 학교 이름만으로는 허가 안내를 붙이지 않고 실제 미정·허가 이야기는 유지', async () => {
+  const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../lib/quote-calc.js');
+  assert.match(VENUE_NOTICE_SHORT, /^트럭 배치 장소는 고객사에서 섭외/);
+  assert.match(VENUE_NOTICE_FULL, /^트럭 배치 장소는 따로 섭외드리고 있지 않습니다/);
+  assert.ok(!/행사장소|행사 장소/.test(VENUE_NOTICE_SHORT + VENUE_NOTICE_FULL));
+  const calcIn = Object.assign({}, BASIC200, { venueStatus: '허가필요' });
+  const school = await run({ messages: [{ role: 'user', content: '아주대학교에서 베이직세트 200잔 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', calcIn), text('**합계 800,000원**')] });
+  assert.equal(school.meta.venueGuard, true);
+  assert.equal(school.meta.tools[0].input.venueStatus, undefined);
+  const real = await run({ messages: [{ role: 'user', content: '학교인데 아직 허가를 못 받았어요. 베이직세트 200잔 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', calcIn), text('**합계 800,000원**')] });
+  assert.equal(real.meta.tools[0].input.venueStatus, '허가필요');
+  const undecided = await calculateQuote(Object.assign({}, BASIC200, { venueStatus: '미정' }));
+  assert.equal(undecided.venueNotice, VENUE_NOTICE_FULL);
+  assert.ok(undecided.consultReasons.some((x) => /협의된 장소/.test(x)));
+});
+
 // 메뉴별 최소 수량(이슈 #85): 손님에게 먼저 말하지 않음. 내부 검증(below_min_servings)·최소 주문 금액은 그대로
 test('최소 수량 안내: 혼합 가능 문의에 "각 50인분부터" 문장은 빠지고, 메뉴판 글에도 손님용 최소 표시가 없음', async () => {
   const r = await run({ messages: [{ role: 'user', content: '커피랑 분식 같이 주문할 수 있나요?' }],
