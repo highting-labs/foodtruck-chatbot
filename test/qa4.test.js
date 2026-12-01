@@ -134,6 +134,21 @@ test('전기 모름과 수량 변경을 한 번에 말하면 바뀐 내용에 �
   assert.match(r.calls.sms[0], /바뀐 내용: 인분: 400잔 → 300잔 \/ 전기: 있음 → 미정\(손님 확인 중\)/);
 });
 
+test('테스터 G15-CHK12: 발전기 직접 준비 턴에 모델이 X배너를 빠뜨려도 직전 옵션 유지, "X배너 빼 주세요"면 뺌', async () => {
+  const BASE = { items: [{ name: '베이직세트(커피음료 7종)', servings: 400 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00' };
+  const first = await run({ messages: [U('베이직 400잔 12월 24일 강남구 14시요. X배너 2개 넣으면 얼마예요? 전기 안 돼요')],
+    script: [tool('calculate_quote', Object.assign({}, BASE, { powerAvailable: false, extras: [{ name: 'X배너', qty: 2 }] })), text('확인했어요.')] });
+  assert.deepEqual(first.body.state.cond.extras, [{ name: 'X배너', qty: 2 }]);
+  const msgs = [U('베이직 400잔 12월 24일 강남구 14시요. X배너 2개 넣으면 얼마예요? 전기 안 돼요'), A(first.reply), U('발전기는 저희 회사에 있어서 저희가 준비할게요. 그럼 얼마로 줄어요? 010-5555-0199')];
+  const r = await run({ messages: msgs, state: first.body.state, script: [tool('calculate_quote', Object.assign({}, BASE, { powerAvailable: false, extras: [] })), text('**합계 1,540,000원** (확정 전 예상 금액)')] });
+  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.deepEqual(r.meta.extrasKeepGuard, ['X배너']);
+  assert.equal(calc.costs.X배너, 40000);
+  assert.equal(calc.costs.자가발전기, 0);
+  const off = await run({ messages: [...msgs.slice(0, 2), U('X배너는 빼 주세요')], state: first.body.state, script: [tool('calculate_quote', Object.assign({}, BASE, { powerAvailable: false, extras: [] })), text('뺐어요.')] });
+  assert.equal(off.meta.tools.find((t) => t.name === 'calculate_quote').costs.X배너, 0);
+});
+
 // ── P2 고객 안내 문구 ──
 test('TC-04: 좌우 맞춤 취소로 금액이 줄었는데 "견적은 그대로"라고 하면 실제 바뀐 금액으로', async () => {
   const STATE = { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', date: '2026-12-24', sides: ['좌', '우'] } };

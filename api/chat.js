@@ -1115,6 +1115,13 @@ module.exports = async function handler(req, res) {
               // 좌·우 현수막도 손님이 이번 말에서 현수막 이야기를 하지 않았으면 직전 유효 견적 값 유지(모델이 sideBanners를 빠뜨리면 '확인 필요'로 되돌아가던 일 — 테스터 G12-113 6차)
               const keepSides = inState.cond && inState.cond.sides;
               if (Array.isArray(keepSides) && !Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|옆면/i.test(ut)) { cin.sideBanners = [...keepSides]; meta.sidesKeepGuard = true; }
+              // 옵션(X배너·스티커 등)도 손님이 이번 말에서 옵션 이야기를 하지 않았으면 직전 유효 견적 값 유지(테스터 G15-CHK12: 발전기 직접 준비 턴에 모델이 X배너 2개를 빠뜨려 1,510,000원)
+              const keepEx = inState.cond && inState.cond.extras;
+              if (Array.isArray(keepEx) && keepEx.length && !/배너|banner|스티커|섹터|모니터|부스|팝업|pop\s?up|출력물|옵션/i.test(ut)) {
+                const has = (n) => (cin.extras || []).some((e) => String((e && e.name) || e).replace(/\s/g, '').toLowerCase().includes(n.replace(/\s/g, '').toLowerCase()));
+                const add = keepEx.filter((e) => !has(e.name));
+                if (add.length) { cin.extras = [...(cin.extras || []), ...add.map((e) => ({ name: e.name, qty: e.qty }))]; meta.extrasKeepGuard = add.map((e) => e.name); }
+              }
             }
             // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
             if (ownGenSaid) { cin.ownGenerator = true; if (cin.powerAvailable !== true) cin.powerAvailable = false; cin.extras = (cin.extras || []).filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.ownGenGuard = true; }
@@ -1786,6 +1793,8 @@ module.exports = async function handler(req, res) {
         if (ci.powerAvailable === true) cond.power = 'yes'; else if (ci.powerAvailable === false) cond.power = 'no';
         if (powerState) cond.power = powerState;
         if (Array.isArray(ci.sideBanners)) cond.sides = ci.sideBanners.filter((s) => s === '좌' || s === '우');
+        // 직전 유효 견적의 옵션(발전기 제외 — 전기 상태로 따로 다룸)
+        if (okQ) { const ex = (Array.isArray(ci.extras) ? ci.extras : []).filter((e) => e && !/발전기/.test(String(e.name || e))).map((e) => ({ name: String(e.name || e), qty: Number(e.qty) || 1 })); if (ex.length) cond.extras = ex; else delete cond.extras; }
         else if (!okQ && Array.isArray(sidesSaid)) cond.sides = sidesSaid;   // 계산 없이 좌·우를 정한 말도 상태에 남김
         if (/^\d{2}:\d{2}$/.test(ci.startTime || '')) cond.start = ci.startTime;
         { const lt = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && t.input.drinkChoice && !t.duplicate).pop(); if (lt) cond.drink = String(lt.input.drinkChoice); }   // 직전에 전달한 음료 구성
