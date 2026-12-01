@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  LEAD_SMS_ENABLED: 'true', // 기존 문자 경로의 회귀 시험은 명시적으로 활성화
   SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000',
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });
@@ -54,7 +55,8 @@ test('판정 계획: 단서가 없으면 호출 없이 케이터링, 단서가 �
   assert.equal(inquiry.plan(['축제에 푸드트럭 입점해서 방문객 대상으로 판매하고 싶어요'], null).need, true);
   for (const t of ['12월 20일이에요', '장소는 수원시청 광장입니다', '10시부터 19시까지요', '전기는 없어요', '네 맞아요', '방문객은 1,000명 정도예요'])
     assert.deepEqual(inquiry.plan(['일반판매 문의', t], { type: 'sales' }), { need: false, keep: 'sales' }, t);
-  assert.equal(inquiry.plan(['일반판매 문의', '판매 말고 케이터링으로 할게요'], { type: 'sales' }).need, true);   // 목적을 바꾸는 말
+  assert.deepEqual(inquiry.plan(['일반판매 문의', '판매 말고 케이터링으로 할게요'], { type: 'sales' }), { need: false, keep: 'catering', rule: 'catering_ask' });   // 케이터링을 분명히 고른 말은 규칙으로
+  assert.equal(inquiry.plan(['일반판매 문의', '사실은 행사장 렌탈이 필요해요'], { type: 'sales' }).need, true);   // 그 밖에 목적을 바꾸는 말은 분류
   assert.equal(inquiry.plan(['커피차 견적', '아 그런데 푸드트럭 대여도 되나요?'], { type: 'catering' }).need, true);
   assert.equal(inquiry.plan(['견적'], { type: '엉뚱한값' }).keep, 'catering');   // 허용 목록 밖 상태는 버림
 });
@@ -80,12 +82,13 @@ test('일반판매: 케이터링 메뉴판·가격 도구 없이 정보만 모�
   assert.ok(!/연락처도 남겨/.test(r.reply));                // 정보가 모이기 전의 연락처 요청은 빠짐
   assert.equal(r.body.card, undefined);
   assert.equal(r.calls.sms.length, 0);
-  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부']);
+  // 개요 칸에 방문객 수만 있으면 행사 성격은 아직 없는 것으로 봄(2차 실무 검수)
+  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부', '예상 방문객 규모', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃']);
 });
 
 test('일반판매: 유형이 여러 턴 유지되고(분류 호출 없음), 정보가 다 모이면 연락처 칸, 연락처를 받으면 "일반판매"로 접수', async () => {
-  const full = { date: '12월 20일', place: '수원시청 광장', hours: '10:00~19:00', trucks: '3대 희망(커피·간식·분식)', power: '없음', overview: '축제, 예상 방문객 1,000명' };
-  const turn2 = [U(SALES), A('운영 시간과 전기 지원 가능 여부를 알려 주시겠어요?'), U('10시부터 19시까지고 전기는 없어요')];
+  const full = { date: '12월 20일', place: '수원시청 광장', hours: '10:00~19:00', trucks: '3대 희망(커피·간식·분식)', power: '없음', visitors: '1,000명', overview: '시 주최 겨울 축제', layout: '미정' };   // 손님이 모른다고 한 칸은 '미정'
+  const turn2 = [U(SALES), A('운영 시간과 전기 지원 가능 여부를 알려 주시겠어요?'), U('10시부터 19시까지고 전기는 없어요. 시 주최 겨울 축제고 배치 공간은 아직 몰라요')];
   const r2 = await run({ messages: turn2, state: { type: 'sales' }, script: [tool('note_inquiry', full), text('말씀해 주신 내용 확인했어요. 12월 20일 수원시청 광장, 10~19시, 트럭 3대 희망이에요.')] });
   assert.equal(r2.calls.model.length, 2);   // 날짜·시간·전기만 더한 말 — 다시 분류하지 않음
   noCatering(r2.calls.model[0]);
@@ -125,9 +128,66 @@ test('일반판매: 연락처를 줬는데 모델이 접수를 빠뜨리면 서�
 
 test('유형 바꾸기: 일반판매에서 "케이터링으로 할게요"라고 하면 케이터링 흐름(메뉴판·가격 도구)으로 돌아감', async () => {
   const r = await run({ messages: [U(SALES), A('운영 시간을 알려 주세요.'), U('아니요, 판매 말고 저희가 비용을 내는 케이터링으로 할게요. 커피 200잔이요')], state: { type: 'sales' },
-    script: [text('TYPE: catering'), text('커피 세트를 안내해 드릴게요.')] });
+    script: [text('커피 세트를 안내해 드릴게요.')] });
   assert.equal(r.body.state.type, 'catering');
-  assert.ok(r.calls.model[1].tools.some((t) => t.name === 'calculate_quote'));
+  assert.equal(r.calls.model.length, 1);   // 분류 호출 없이 바로 케이터링
+  assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+});
+
+test('유형 바꾸기: 일반판매 도중 "케이터링 견적도 주세요. 베이직 커피세트 300잔"은 분류 호출 없이 케이터링으로(상태 있든 없든)', async () => {
+  const msgs = [U(SALES), A('운영 시간을 알려 주세요.'), U('그럼 케이터링 견적도 주세요. 베이직 커피세트 300잔으로요')];
+  const withState = await run({ messages: msgs, state: { type: 'sales' }, script: [text('베이직세트 300잔으로 견적을 낼게요.')] });
+  assert.equal(withState.body.state.type, 'catering');
+  assert.equal(withState.calls.model.length, 1);   // 분류 호출 없음
+  assert.ok(withState.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+  assert.equal(withState.meta.inquiry.rule, 'catering_ask');
+  const noState = await run({ messages: msgs, script: [text('베이직세트 300잔으로 견적을 낼게요.')] });   // 상태를 안 보내는 경로(시험장 도구·예전 화면)
+  assert.equal(noState.body.state.type, 'catering');
+  assert.equal(noState.calls.model.length, 1);
+  // "케이터링 말고"는 규칙으로 바꾸지 않음
+  assert.equal(inquiry.CATERING_ASK('케이터링 말고 판매로 할게요'), false);
+  assert.equal(inquiry.CATERING_ASK('그럼 케이터링 견적도 주세요'), true);
+  assert.equal(inquiry.CATERING_ASK('간편세트 200잔 견적 부탁해요'), true);
+  assert.equal(inquiry.CATERING_ASK('10시부터 19시까지요'), false);
+});
+
+test('케이터링이 아닌 답의 안내문에 요일을 쓰지 말라는 규칙이 있음', () => {
+  assert.match(inquiry.systemFor('sales'), /요일은 쓰지 않습니다/);
+});
+
+// ───────── 2차 실무 검수(12-01) 재현 ─────────
+test('TC-01: "푸드트럭 대여해서 학생들에게 간식을 제공" — 단어(대여)보다 목적(참석자에게 음식 제공)으로 케이터링, 분류 호출 없음', async () => {
+  const r = await run({ messages: [U('푸드트럭 대여해서 학생들에게 간식을 제공하려고요.')], script: [text('학생 간식 행사로 도와드릴게요. 어떤 간식을 몇 인분 생각하세요?')] });
+  assert.equal(r.calls.model.length, 1);
+  assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+  assert.equal(r.body.state.type, 'catering');
+  assert.equal(r.meta.inquiry.rule, 'catering_purpose');
+  // 목적 규칙이 다른 문의를 잘못 건드리지 않음
+  for (const t of ['브랜드 팝업에 푸드트럭 차량만 대여해서 저희 제품을 나눠 드리고 싶어요', '축제에 트럭 섭외해서 방문객에게 간식을 판매하려고요', '푸드트럭 빌려서 직원들 상대로 장사 좀 해보려고요'])
+    assert.notEqual(inquiry.plan([t], null).rule, 'catering_purpose', t);
+  for (const t of ['밥차 대여해서 스태프에게 식사 제공하려고요', '차량만 대여해서 직원들에게 간식을 제공하려고요', '트럭만 빌려서 학생들한테 간식 나눠 주려고요'])   // 리뷰 #107-3: 분류(또는 목적 확인)로
+    assert.notEqual(inquiry.plan([t], null).rule, 'catering_purpose', t);
+  for (const t of ['커피차 섭외해서 임직원들에게 커피 대접하려고요', '렌탈해서 행사 참석자에게 무료로 음식 나눠 주려고요'])
+    assert.equal(inquiry.plan([t], null).keep, 'catering', t);
+});
+
+test('일반판매: 모델이 묻지도 않은 칸을 "미정"으로 채워도 손님이 모른다고 한 적이 없으면 연락처 칸을 띄우지 않음', async () => {
+  const filled = { date: '12월 20일', place: '용인', trucks: '2대 희망', visitors: '500명', hours: '미정', power: '미정', overview: '미정', layout: '미정' };
+  const r = await run({ messages: [U('축제에서 손님들이 직접 구매하는 방식으로 트럭 2대'), A('일자와 장소를 알려 주세요.'), U('12월 20일 용인이고 방문객은 500명이에요')], state: { type: 'sales' },
+    script: [tool('note_inquiry', filled), text('정리했어요.')] });
+  assert.equal(r.body.card, undefined);
+  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부', '행사 성격·개요(어떤 행사인지)', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃']);
+  // 손님이 모른다고 했으면 "미정"으로 받아 연락처 칸
+  const ok = await run({ messages: [U('축제에서 손님들이 직접 구매하는 방식으로 트럭 2대'), A('운영 시간 등을 알려 주세요.'), U('12월 20일 용인, 500명이고 나머지는 아직 몰라요')], state: { type: 'sales' },
+    script: [tool('note_inquiry', filled), text('정리했어요.')] });
+  assert.equal(ok.body.card, 'ask');
+});
+
+test('일반판매: 개요 칸에 방문객 수만 있으면 행사 성격을 더 확인하고, 손님이 모른다고 한 칸은 "미정"으로 채워짐', () => {
+  const miss = (o) => inquiry.missingSlots('sales', Object.assign({ date: '12월 20일', place: '수원', hours: '10~19시', trucks: '3대 희망', power: '없음', visitors: '1,000명', layout: '미정' }, o));
+  assert.deepEqual(miss({ overview: '예상 방문객 1,000명' }), ['행사 성격·개요(어떤 행사인지)']);
+  assert.deepEqual(miss({ overview: '시 주최 겨울 축제' }), []);
+  assert.deepEqual(miss({ overview: '미정' }), []);
 });
 
 // ───────── #82 렌탈·비지원 ─────────

@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 // 환경변수는 모듈을 읽기 전에(주소 상수가 읽는 시점에 정해짐). 전부 가짜 값.
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  LEAD_SMS_ENABLED: 'true', // 기존 문자 경로의 회귀 시험은 명시적으로 활성화
   SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000',
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });
@@ -28,7 +29,7 @@ const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + ++tid, 
 const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구' };
 
 /** 가짜 바깥 서비스와 함께 대화 한 턴을 돌린다. */
-async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001' }) {
+async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state }) {
   const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0 };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
@@ -47,7 +48,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     throw new Error('시험이 모르는 주소로 나감: ' + u);
   };
   const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
-  try { await handler({ method: 'POST', body: { messages, sessionId, page: 'test' }, headers: {} }, res); }
+  try { await handler({ method: 'POST', body: Object.assign({ messages, sessionId, page: 'test' }, state ? { state } : {}), headers: {} }, res); }
   finally { global.fetch = realFetch; }
   const logged = calls.chatlog.flat().find((r) => r.role === 'assistant');
   const leads = logged && logged.meta ? (logged.meta.tools || []).filter((t) => t.name === 'submit_lead') : [];
@@ -287,6 +288,80 @@ test('접수 뒤 시작 시각 변경: 14시 → 17시는 기본 3시간 기준 
   const explicit = await run({ messages: [...FIRST, { role: 'user', content: '시간을 17시부터 21시까지로 변경해 주세요' }],
     script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '17:00~21:00', changes: '배식 시간: 14:00~17:00 → 17:00~21:00' }), text('전달했어요.')] });
   assert.match(explicit.calls.sms[0], /날짜·시간: 17:00~21:00\n/);
+});
+
+// 2차 실무 검수 TC-02: 판매 → 케이터링으로 바꾼 뒤 "배식 시간과 전기 둘 다 몰라요" — 견적·연락처 흐름이 이어져야 함
+test('TC-02: 조건을 물은 뒤 손님이 모른다고 하면 다시 붙잡지 않고 연락처 카드, 전기는 "가능"으로 기록하지 않음', async () => {
+  const asked = '츄러스(30cm) 300인분, 12월 20일 용인 행사로 정리했어요. 견적을 내기 전에 아래 2가지만 알려 주세요.\n1. 배식 시작 시각 (기본 제공 3시간, 모르시면 비워 두셔도 돼요)\n2. 행사장에서 220V 전기 연결이 가능한지 (모르시면 비워 두셔도 돼요)';
+  const msgs = [{ role: 'user', content: '판매 방식 말고 회사에서 음식을 제공하는 케이터링으로 바꾸고 싶어요.' }, { role: 'assistant', content: '케이터링으로 정리할게요. 메뉴와 인분을 알려 주세요.' },
+    { role: 'user', content: '츄러스 300인분으로 견적 받고 싶어요. 12월 20일 용인이에요' }, { role: 'assistant', content: asked }, { role: 'user', content: '배식 시간과 전기 여부는 둘 다 몰라요.' }];
+  const CH = { items: [{ name: '츄러스(30cm)', servings: 300 }], region: '용인', eventDate: '2026-12-20' };
+  // ① 모델이 전기를 '가능'으로 넣어 다시 계산한 경우 → 전기는 비우고, 조건은 이미 물었으므로 카드
+  const a = await run({ messages: msgs, script: [tool('calculate_quote', Object.assign({}, CH, { powerAvailable: true })), text('알겠습니다. 전기는 가능한 것으로 보고 계산했어요.')] });
+  assert.equal(a.meta.tools[0].input.powerAvailable, undefined);
+  assert.equal(a.meta.powerUnknownGuard, true);
+  assert.equal(a.body.card, 'ask');
+  assert.match(a.reply, /견적서를 받으실 연락처/);
+  // ② 모델이 계산을 다시 부르지 않은 경우: 서버 상태로 유효한 견적(조건 대기·최소 주문 통과)과 물은 조건이 확인될 때만 카드(리뷰 #107-2)
+  const ASKED2 = ['배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부'];
+  const noCalc = () => [text('대략적인 시작 시각을 알려 주시면 바로 계산해 드릴게요.')];
+  const b = await run({ messages: msgs, state: { type: 'catering', quote: 'wait', asked: ASKED2 }, script: noCalc() });
+  assert.equal(b.body.card, 'ask');
+  assert.equal(b.meta.cardAfterWait, true);
+  assert.equal((await run({ messages: msgs, script: noCalc() })).body.card, undefined);                                                    // 상태 없음
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'below_minimum', asked: ASKED2 }, script: noCalc() })).body.card, undefined);   // 최소 미달
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'unknown_menu', asked: ASKED2 }, script: noCalc() })).body.card, undefined);    // 메뉴 미확정
+  assert.equal((await run({ messages: msgs, state: { type: 'catering', quote: 'wait' }, script: noCalc() })).body.card, undefined);                          // 물은 조건 기록 없음
+  const cancel = [...msgs.slice(0, -1), { role: 'user', content: '음 그냥 다음에 다시 생각해 볼게요' }];
+  assert.equal((await run({ messages: cancel, state: { type: 'catering', quote: 'wait', asked: ASKED2 }, script: noCalc() })).body.card, undefined);          // 손님이 보류
+  // 서버가 조건을 물으라고 한 답은 상태에 견적 상태(wait)와 물은 조건을 실어 돌려줌
+  const first = await run({ messages: msgs.slice(0, 3), script: [tool('calculate_quote', CH), text('배식 시작 시각과 전기를 알려 주세요.')] });
+  assert.equal(first.body.state.quote, 'wait');
+  assert.deepEqual(first.body.state.asked, ASKED2);
+  // 손님에게 보이는 문장도 "전기는 가능한 것으로 보고"라고 하지 않음
+  assert.match(a.reply, /전기는 확인 전이라 연결 가능 기준으로 계산했어요/);
+  // 한 답 안의 같은 문장 반복 정리
+  const d = await run({ messages: [{ role: 'user', content: '츄러스 견적 주세요' }], script: [text('견적을 바로 계산하려면 아래 4가지만 알려 주세요. 아래 4가지만 알려 주세요.\n1. 행사 날짜')] });
+  assert.equal((d.reply.match(/아래 4가지만 알려 주세요/g) || []).length, 1);
+  // ③ 연락처를 받으면 접수 알림의 전기는 '확인 필요'
+  const c = await run({ messages: [...msgs, { role: 'assistant', content: a.reply }, { role: 'user', content: '견적서 받을 곳: 010-5555-0199' }],
+    script: [tool('calculate_quote', CH), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '츄러스 300인분' }), text('**합계 1,000,000원**')] });
+  assert.match(c.calls.sms[0], /전기: 확인 필요/);
+  assert.match(c.calls.sms[0], /견적서 빈 칸: [^\n]*전기/);
+});
+
+test('전기 상태는 손님의 최근 말 기준: 가능→몰라요는 미정, 몰라요→가능은 가능, 가능→없어요는 불가, "가능 여부는 확인 중"은 미정(리뷰 #107-1)', async () => {
+  const CH = { items: [{ name: '츄러스(30cm)', servings: 300 }], region: '용인', eventDate: '2026-12-20', startTime: '14:00' };
+  const go = async (said, power) => {
+    const msgs = said.flatMap((t, i) => (i < said.length - 1 ? [{ role: 'user', content: t }, { role: 'assistant', content: '네, 확인했어요.' }] : [{ role: 'user', content: t }]));
+    msgs.push({ role: 'assistant', content: '견적서 받을 곳을 알려 주세요.' }, { role: 'user', content: '견적서 받을 곳: 010-5555-0199' });
+    const r = await run({ messages: msgs, script: [tool('calculate_quote', Object.assign({}, CH, power === undefined ? {} : { powerAvailable: power })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('**합계 1,000,000원**')] });
+    return { input: r.meta.tools[0].input.powerAvailable, sms: r.calls.sms[0] };
+  };
+  let x = await go(['츄러스 300인분 용인, 전기 가능합니다', '아 전기는 아직 몰라요'], true);
+  assert.equal(x.input, undefined); assert.match(x.sms, /전기: 확인 필요/);
+  x = await go(['츄러스 300인분 용인, 전기는 아직 몰라요', '확인해 보니 전기 됩니다'], true);
+  assert.equal(x.input, true); assert.match(x.sms, /전기: 있음/);
+  x = await go(['츄러스 300인분 용인, 전기 가능합니다', '전기가 없대요'], true);
+  assert.equal(x.input, false); assert.match(x.sms, /전기: 없음\(자가발전기 포함\)/);
+  x = await go(['츄러스 300인분 용인, 전기 가능 여부는 확인 중이에요'], true);
+  assert.equal(x.input, undefined); assert.match(x.sms, /전기: 확인 필요/);
+});
+
+test('카드 건너뛰기: "번호는 나중에요. 대략 얼마예요?"도 건너뛰기로 인식하고, [견적서 받기] 안내는 한 번만', async () => {
+  const card = '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.';
+  const r = await run({ messages: [{ role: 'user', content: '12월 20일 14시 베이직세트 200잔 강남구요, 전기 됩니다' }, { role: 'assistant', content: card }, { role: 'user', content: '번호는 나중에요. 대략 얼마예요? 부가세 포함이에요?' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true })), text('대략 80만 원(확정 전)이에요. 안내 금액은 모두 부가세 별도예요.\n항목별 금액은 번호나 이메일을 남겨 주시면 바로 보여 드릴게요. 나중에 남기셔도 괜찮아요.')] });
+  assert.equal(r.body.card, 'reopen');
+  assert.match(r.reply, /대략 80만 원/);
+  assert.equal((r.reply.match(/번호나 이메일/g) || []).length, 1);
+  assert.match(r.reply, /\[견적서 받기\]/);
+});
+
+test('챗봇 사정을 말하는 문장("제가 임의로 말씀드릴 수 없어요")은 빠짐', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '트럭 2대로 해 주실 수 있어요?' }], script: [text('차량 대수는 제가 임의로 말씀드릴 수 없어요. 담당자가 메뉴·규모를 보고 정해서 안내드려요.')] });
+  assert.ok(!/임의로/.test(r.reply));
+  assert.match(r.reply, /담당자가 메뉴·규모를 보고 정해서 안내드려요/);
 });
 
 // 배식 시간 범위·트럭 배치 장소(이슈 #86)
@@ -779,6 +854,25 @@ test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요�
   assert.equal(resend.calls.sms.length, 0);
 });
 
+test('5종 요청: 세트 줄 아래 구성 줄에 희망 음료를 쓰면 기준 세트의 기본 구성으로 바로잡고, 대략 금액 줄의 "부가세 별도"도 뺌(테스터 G03-103A)', async () => {
+  const msg = '음료 5종으로 200잔 강남구 견적 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드요. 010-5555-0199';
+  const r = await run({ messages: [{ role: 'user', content: msg }],
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }),
+      text('간편세트(커피음료 4종) 3,300원 × 200잔 — 660,000원\n└ 아메리카노·카페라떼·유자차·핫초코·레몬에이드\n출장비(강남구) — 100,000원\n**합계 760,000원** (확정 전 예상 금액)')] });
+  const lines = r.reply.split('\n');
+  const at = lines.findIndex((l) => /간편세트/.test(l) && /×/.test(l));
+  assert.match(lines[at + 1], /^└ 기본 구성: /);
+  assert.ok(!/레몬에이드|카페라떼/.test(lines[at + 1]));   // 간편 겨울 기본 구성에는 없는 음료
+  assert.match(r.reply, /희망 구성: 5종 — 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드/);
+  assert.equal(r.meta.drinkContentsGuard, true);
+  // 연락처 카드를 건너뛴 손님의 대략 금액 줄
+  const rough = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }, { role: 'assistant', content: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.' }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('대략 80만 원(부가세 별도, 확정 전)이에요.\n금액은 부가세 별도예요. 날짜가 정해지면 알려 주세요.')] });
+  assert.match(rough.reply, /대략 80만 원/);
+  assert.ok(!/부가세 별도/.test(rough.reply));
+  assert.match(rough.reply, /날짜가 정해지면 알려 주세요/);   // 같은 줄의 다른 문장은 남김
+});
+
 test('5종 요청: 모델이 베이직 7종으로 올려 계산해도 간편 4종 기준으로 고정되고, 답에 희망 구성과 임시 기준이 구분돼 나옴(12-01 실무 검수)', async () => {
   const msg = '음료 5종으로 200잔 강남구 견적 주세요. 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드요. 010-5555-0199';
   const r = await run({ messages: [{ role: 'user', content: msg }],
@@ -793,6 +887,18 @@ test('5종 요청: 모델이 베이직 7종으로 올려 계산해도 간편 4�
   // 손님이 직접 베이직을 골랐으면 그대로
   const own = await run({ messages: [{ role: 'user', content: '베이직세트로 하되 5종만 해 주세요. 200잔 강남구. 010-5555-0199' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원**')] });
   assert.equal(own.meta.tools.find((t) => t.name === 'calculate_quote').input.items[0].name, '베이직세트(커피음료 7종)');
+  // 손님이 베이직을 골랐는데 모델이 5종 규칙에 끌려 간편으로 요청한 경우(테스터 G03-103C·G06-103C) → 베이직으로 맞춤
+  const SIMPLE = { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' };
+  const pulled = await run({ messages: [{ role: 'user', content: '베이직으로 5종만 할게요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드. 200잔 강남구 12월 12일. 010-5555-0199' }],
+    script: [tool('calculate_quote', SIMPLE), text('**합계 800,000원**')] });
+  const pc = pulled.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(pc.input.items[0].name, '베이직세트(커피음료 7종)');
+  assert.equal(pc.subtotal, 800000);
+  assert.match(pulled.reply, /희망 구성: 5종 — 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드 \(베이직세트\(7종\) 기준 임시 견적/);
+  // 앞에서 간편을 말했다가 베이직으로 바꾼 경우 — 나중에 말한 세트
+  const changed = await run({ messages: [{ role: 'user', content: '간편세트 보고 있는데요' }, { role: 'assistant', content: '네, 간편세트 안내해 드릴게요.' }, { role: 'user', content: '아니다, 베이직으로 5종만 할게요. 200잔 강남구. 010-5555-0199' }],
+    script: [tool('calculate_quote', SIMPLE), text('**합계 800,000원**')] });
+  assert.equal(changed.meta.tools.find((t) => t.name === 'calculate_quote').input.items[0].name, '베이직세트(커피음료 7종)');
 });
 
 test('6종 요청: 임시 가격 기준이 정해지지 않아 임의 세트로 계산하지 않고, 손님이 세트를 고르면 그 세트로 계산', async () => {
@@ -855,6 +961,30 @@ const LEAD_TURN = {
   messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
   script: () => [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔' }), text('접수했어요.')],
 };
+
+test('기본 Slack 전용: 문자 API 호출 없이 접수 전달, 실패·미설정 시 기록만 남김', async () => {
+  const old = process.env.LEAD_SMS_ENABLED;
+  delete process.env.LEAD_SMS_ENABLED;
+  try {
+    for (const slackLead of ['ok', 'fail', null]) {
+      const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), slackLead });
+      assert.equal(r.calls.sms.length, 0);
+      assert.equal(r.calls.sheet.length, 1);
+      assert.equal(r.calls.slackLead.length, slackLead ? 1 : 0);
+      if (slackLead === 'ok') {
+        assert.equal(lastLine(r.reply), MARK);
+        assert.equal(r.leads[0].delivery.channel, 'slack');
+        assert.match(r.calls.slackLead[0], /견적: 800,000원/);
+        assert.equal(r.calls.slackQuote.length, 0);
+      } else {
+        assert.equal(lastLine(r.reply), MARK_STORED);
+        assert.equal(r.leads[0].delivery.alert, 'fail');
+        assert.match(r.calls.slackQuote[0], /Slack 접수 알림 실패/);
+        assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+      }
+    }
+  } finally { if (old === undefined) delete process.env.LEAD_SMS_ENABLED; else process.env.LEAD_SMS_ENABLED = old; }
+});
 
 test('문자 실패 + 슬랙 접수 채널 성공: 전달된 것으로 봄', async () => {
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail', slackLead: 'ok' });

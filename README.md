@@ -6,7 +6,7 @@
 
 - **간편 견적**: 메뉴 · 인분 · 지역을 고르면 바로 견적 계산
 - **대화 상담**: AI 챗봇(Claude)에게 말로 물어보면 메뉴 안내와 견적 계산
-- **상담 접수 알림**: 손님이 연락처를 남기면 담당자 문자(알림톡) 발송, 구글시트 · 행사 보드에 기록
+- **상담 접수 알림**: 손님이 연락처를 남기면 담당자 Slack 발송(기본), 구글시트 · 행사 보드에 기록
 - **메뉴판 연동**: 메뉴 · 단가는 행사 보드(foodtruck-board)의 공개 메뉴판에서 읽어 옴
 
 ## 기술 스택
@@ -58,7 +58,10 @@ vercel dev             # http://localhost:3000
 | `CHAT_MODEL` · `CHAT_THINKING` · `CHAT_EFFORT` | 모델 설정 (비워 두면 기본값) |
 | `SUPABASE_URL` · `SUPABASE_ANON_KEY` | 행사 보드 DB |
 | `CHAT_LOG_KEY` | 대화 기록 · 호출 횟수 저장용 키 |
-| `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER` · `ALERT_TO` | 담당자 문자 |
+| `SLACK_WEBHOOK_LEAD` | 담당자 전용 접수 채널(연락처 포함) |
+| `SLACK_WEBHOOK_QUOTE` | 운영 장애 알림 채널(접수 채널과 분리) |
+| `LEAD_SMS_ENABLED` | 기본 미설정 또는 `false`: Slack만 발송. `true`일 때만 기존 SOLAPI 경로 사용 |
+| `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER` · `ALERT_TO` | 문자 재활성화 시에만 필요 |
 | `KAKAO_PFID` · `KAKAO_TEMPLATE_ID` | 카카오 알림톡 |
 | `SHEET_WEBHOOK_URL` | 구글시트 기록 (`리드저장_구글시트_설정.md` 참고) |
 | `RL_*` · `CHAT_MAX_TURNS` | 호출 제한 기준 변경 (선택) |
