@@ -62,6 +62,7 @@ test('견적: 베이직세트 200잔 강남구 = 음식 70만 + 출장비 10만'
   assert.equal(q.foodValue, 700000);
   assert.equal(q.costs.출장비, 100000);
   assert.equal(q.subtotal, 800000);
+  assert.equal(q.summaryLine, '**합계 800,000원** (확정 전 예상 금액)');   // 합계 줄에 "부가세 별도"를 붙이지 않음(12-01)
   assert.equal(q.costs.최소주문맞춤, 0);
 });
 
@@ -113,14 +114,57 @@ test('현수막: 차량 1대 — 좌측만·우측만 20,000원, 양쪽 40,000�
   assert.deepEqual(none.banners.map((b) => [b.f, b.free]), [['상단', true], ['중앙', true]]);   // 상단·중앙은 기본 제공
 });
 
-test('현수막: 차량 2대(500인분 이상) — 한쪽 40,000원, 양쪽 80,000원', async () => {
-  const big = { items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' };
-  const one = await calculateQuote(Object.assign({}, big, { sideBanners: ['우'] }));
-  const both = await calculateQuote(Object.assign({}, big, { sideBanners: ['좌', '우'] }));
+// 차량 대수(이슈 #83): 일반 견적은 메뉴·인분과 상관없이 1대 기준. 대수가 정해진 계산(calc에 trucks를 넘김)에서는 현수막·출장비가 대수만큼
+test('차량: 커피 300잔 + 츄러스 300인분도 차량 1대 기준 — 출장비 1대분, 좌·우 현수막 2장', async () => {
+  const one = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구', topUpAgreed: true });
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }, { name: '츄러스(30cm)', servings: 300 }], region: '강남구', sideBanners: ['좌', '우'] });
+  assert.equal(q.status, 'ok');
+  assert.equal(q.trucks, 1);
+  assert.equal(q.costs.출장비, one.costs.출장비);   // 인분이 600이어도 1대분
+  assert.equal(q.costs.좌우현수막, 40000);
+  assert.ok(!q.notes.some((n) => /차량 2대/.test(n)));
+  const big = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 1000 }], region: '강남구' });
+  assert.equal(big.trucks, 1);
+  assert.equal(big.costs.출장비, one.costs.출장비);
+});
+
+test('차량: 대수가 정해진 계산은 현수막·출장비가 대수만큼(#78 연동 유지) — 2대 한쪽 40,000원, 양쪽 80,000원', () => {
+  const { calc } = require('../lib/quote-calc.js');
+  const base = { items: [{ name: 'A', price: 3500, qty: 500 }], region: '강남구', travel: { 강남구: 100000 } };
+  const one = calc(Object.assign({}, base, { trucks: 2, sides: { 우: true } }), { print: 20000 });
+  const both = calc(Object.assign({}, base, { trucks: 2, sides: { 좌: true, 우: true } }), { print: 20000 });
   assert.equal(both.trucks, 2);
-  assert.equal(one.costs.좌우현수막, 40000);
-  assert.equal(both.costs.좌우현수막, 80000);
-  assert.ok(both.notes.some((n) => /4장/.test(n) && /80,000원/.test(n)));
+  assert.equal(both.travel, 200000);
+  assert.equal(one.bannerCost, 40000);
+  assert.equal(both.bannerCost, 80000);
+  assert.equal(calc(Object.assign({}, base, { sides: { 좌: true, 우: true } }), { print: 20000 }).trucks, 1);   // 넘기지 않으면 1대
+});
+
+test('할인: 차량 1대 매출 기준으로만 안내하고 기준 금액은 말하지 않음, 여러 대 총액은 운영 확인으로', async () => {
+  const { calc, DISCOUNT_NOTICE, RULES } = require('../lib/quote-calc.js');
+  assert.equal(RULES.TWO_TRUCK_SERVINGS, undefined);
+  assert.ok(!/200만|2,000,000|\d+\s?%/.test(DISCOUNT_NOTICE));
+  const hi = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 600 }], region: '강남구' });   // 210만 + 출장비, 1대
+  assert.equal(hi.discountable, true);
+  assert.ok(hi.benefits.some((b) => b.includes(DISCOUNT_NOTICE)));
+  assert.ok(!JSON.stringify(hi.benefits).includes('200만'));
+  const lo = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' });    // 175만 + 출장비 — 전에는 2대 출장비가 붙던 수량
+  assert.equal(lo.discountable, false);
+  assert.equal(lo.benefits.length, 0);
+  const item = { name: 'A', price: 3500, qty: 600 };
+  const two = calc({ items: [item], region: '강남구', travel: { 강남구: 100000 }, trucks: 2 }, {});   // 2대 총액 230만 — 총액만으로 대상이라고 하지 않음
+  assert.equal(two.discountable, false);
+  assert.equal(two.discountCheck, true);
+});
+
+test('할인·차량: 담당자 알림에 할인 검토 대상·증차 확인이 표시됨', async () => {
+  const r = await run({
+    messages: [{ role: 'user', content: '베이직세트 600잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 600 }], region: '강남구' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 600잔' }), text('접수했어요.')],
+  });
+  assert.match(r.calls.sms[0], /차량: 1대 기준 계산 — 증차 필요 여부 운영 확인/);
+  assert.match(r.calls.sms[0], /할인: 검토 대상\(차량 1대 매출 기준\)/);
+  assert.equal(r.leads[0].fields.computed.trucks, 1);
 });
 
 test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아님', async () => {
@@ -138,6 +182,116 @@ test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(1, t, 20000)), [20000, 40000, 60000]);
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(2, t, 20000)), [40000, 80000, 120000]);
   assert.equal(sideBannerCost(0, 3, 20000), 0);
+});
+
+// 커피차 소개(이슈 #84): 실속 2종 포함 4세트 + 간식 안내
+test('커피차 소개: 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식 안내·간식 메뉴판을 한 번 붙임', async () => {
+  const intro = '커피차 세트는 이렇게 있어요.\n- 간편세트(4종) — 1잔 3,000원\n- 베이직세트(7종) — 1잔 3,500원\n- 클래식세트(15종) — 1잔 4,000원\n어떤 세트가 좋으세요?';
+  const r = await run({ messages: [{ role: 'user', content: '커피차 문의드려요' }], script: [text(intro)] });
+  const lines = r.reply.split('\n');
+  const v = lines.findIndex((l) => /실속세트\(2종\) — 1잔 [\d,]+원/.test(l));
+  assert.ok(v >= 0 && v < lines.findIndex((l) => /간편세트/.test(l)));   // 실속 → 간편 순서
+  assert.match(lines[v], /아메리카노/);   // 사무실 기본 구성
+  assert.match(r.reply, /커피와 함께 간식도 같이 주문하실 수 있어요\. 커피에는 츄러스/);
+  assert.match(r.reply, /menu-snack-chat\.jpg/);
+  assert.match(r.reply, /menu-coffee-set-chat\.jpg/);
+  assert.equal(r.calls.model, 1);   // 간식을 견적에 넣는 계산은 없음
+  // 이미 간식 메뉴판을 보여 준 대화면 다시 붙이지 않음
+  const again = await run({ messages: [{ role: 'user', content: '커피차 문의드려요' }, { role: 'assistant', content: r.reply }, { role: 'user', content: '세트 다시 알려 주세요' }], script: [text(intro)] });
+  assert.equal((again.reply.match(/menu-snack-chat\.jpg/g) || []).length, 0);
+  assert.match(again.reply, /실속세트\(2종\)/);
+});
+
+test('커피차 소개: 4세트를 다 적은 답은 그대로, 세트를 정해 견적을 받은 답에는 간식 권유를 붙이지 않음', async () => {
+  const full = '- 실속세트(2종) — 1잔 2,500원\n- 간편세트(4종) — 1잔 3,000원\n- 베이직세트(7종) — 1잔 3,500원\n- 클래식세트(15종) — 1잔 4,000원\n간식도 같이 주문하실 수 있어요.';
+  const a = await run({ messages: [{ role: 'user', content: '커피차 가격 알려 주세요' }], script: [text(full)] });
+  assert.equal((a.reply.match(/실속세트/g) || []).length, 1);
+  assert.ok(!a.meta.valueSetGuard);
+  assert.equal((a.reply.match(/간식도 같이 주문/g) || []).length, 1);
+  const quoted = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원**\n간편세트·클래식세트로 바꾸실 수도 있어요.')] });
+  assert.ok(!/menu-snack-chat\.jpg/.test(quoted.reply));
+  assert.ok(!quoted.meta.snackSuggest);
+});
+
+// 배식 시간 범위·트럭 배치 장소(이슈 #86)
+test('배식 시간: 시작만 말하면 기본 3시간 범위(14:00~17:00, 12:00~15:00), 끝 시각·길이를 말하면 그 값 우선', async () => {
+  const at = async (extra) => calculateQuote(Object.assign({}, BASIC200, extra));
+  const a = await at({ startTime: '14:00' });
+  assert.equal(a.serveTime, '14:00~17:00');
+  assert.equal(a.serveHoursDefault, true);
+  assert.ok(a.notes.some((n) => n.includes('배식 14:00~17:00 (기본 제공 3시간)')));
+  assert.equal((await at({ startTime: '12:00' })).serveTime, '12:00~15:00');
+  const long = await at({ startTime: '10:00', endTime: '19:00' });
+  assert.equal(long.serveTime, '10:00~19:00');
+  assert.equal(long.serveHours, 9);
+  assert.equal(long.serveHoursDefault, false);
+  assert.equal(long.subtotal - a.subtotal, long.costs.추가시간);
+  assert.ok(long.costs.추가시간 > 0);
+  const night = await at({ startTime: '22:00', endTime: '02:00' });   // 자정 넘김
+  assert.equal(night.serveTime, '22:00~02:00');
+  assert.equal(night.serveHours, 4);
+  assert.equal((await at({ startTime: '23:00' })).serveTime, '23:00~02:00');
+  assert.equal((await at({ startTime: '10:00', serviceHours: 5 })).serveTime, '10:00~15:00');
+  const none = await at({});
+  assert.equal(none.serveTime, '');
+  assert.equal(none.subtotal, a.subtotal);
+});
+
+test('배식 시간: 답에 끝 시각이 없으면 범위 줄을 붙이고, 접수 데이터의 배식 시간도 견적과 같음', async () => {
+  const r = await run({
+    messages: [{ role: 'user', content: '12월 20일 14시부터 베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { startTime: '14:00' })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', serveTime: '14:00' }),
+      text('14시 시작으로 견적 드려요.\n- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)')],
+  });
+  assert.match(r.reply, /\*\*합계 800,000원\*\*[^\n]*\n배식 14:00~17:00 \(기본 제공 3시간\)/);
+  assert.match(r.calls.sms[0], /날짜·시간: 14:00~17:00/);
+  assert.equal(r.leads[0].input.serveTime, '14:00~17:00');
+  const ok = await run({
+    messages: [{ role: 'user', content: '10시부터 19시까지 베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', Object.assign({}, BASIC200, { startTime: '10:00', endTime: '19:00' })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '10:00~19:00' }),
+      text('배식 10시~19시(9시간)로 계산했어요.\n**합계 980,000원** (확정 전 예상 금액)')],
+  });
+  assert.ok(!ok.meta.serveTimeGuard);   // 이미 끝 시각이 있으면 덧붙이지 않음
+  assert.match(ok.calls.sms[0], /날짜·시간: 10:00~19:00/);
+});
+
+test('장소: 문구는 "트럭 배치 장소", 학교 이름만으로는 허가 안내를 붙이지 않고 실제 미정·허가 이야기는 유지', async () => {
+  const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../lib/quote-calc.js');
+  assert.match(VENUE_NOTICE_SHORT, /^트럭 배치 장소는 고객사에서 섭외/);
+  assert.match(VENUE_NOTICE_FULL, /^트럭 배치 장소는 따로 섭외드리고 있지 않습니다/);
+  assert.ok(!/행사장소|행사 장소/.test(VENUE_NOTICE_SHORT + VENUE_NOTICE_FULL));
+  const calcIn = Object.assign({}, BASIC200, { venueStatus: '허가필요' });
+  const school = await run({ messages: [{ role: 'user', content: '아주대학교에서 베이직세트 200잔 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', calcIn), text('**합계 800,000원**')] });
+  assert.equal(school.meta.venueGuard, true);
+  assert.equal(school.meta.tools[0].input.venueStatus, undefined);
+  const real = await run({ messages: [{ role: 'user', content: '학교인데 아직 허가를 못 받았어요. 베이직세트 200잔 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', calcIn), text('**합계 800,000원**')] });
+  assert.equal(real.meta.tools[0].input.venueStatus, '허가필요');
+  const undecided = await calculateQuote(Object.assign({}, BASIC200, { venueStatus: '미정' }));
+  assert.equal(undecided.venueNotice, VENUE_NOTICE_FULL);
+  assert.ok(undecided.consultReasons.some((x) => /협의된 장소/.test(x)));
+});
+
+// 메뉴별 최소 수량(이슈 #85): 손님에게 먼저 말하지 않음. 내부 검증(below_min_servings)·최소 주문 금액은 그대로
+test('최소 수량 안내: 혼합 가능 문의에 "각 50인분부터" 문장은 빠지고, 메뉴판 글에도 손님용 최소 표시가 없음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '커피랑 분식 같이 주문할 수 있나요?' }],
+    script: [text('네, 커피와 분식을 함께 주문하실 수 있어요. 커피와 분식 각 50인분부터 주문 가능해요. 최소 주문은 음식값 60만 원(부가세 별도) 이상부터 진행되고, 출장비는 따로예요.')] });
+  assert.ok(!/50인분/.test(r.reply));
+  assert.match(r.reply, /함께 주문하실 수 있어요/);
+  assert.match(r.reply, /음식값 60만 원\(부가세 별도\) 이상부터/);   // 전체 최소 주문 금액 안내는 유지
+  assert.equal(r.meta.perMenuMinGuard, true);
+  const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+  assert.ok(!/※ \d+인분 이상부터/.test(menuPromptText(await getMenuData())));
+});
+
+test('최소 수량 안내: 손님이 최소를 물었거나 메뉴별 최소보다 적게 주문하면 그대로 안내(검증 유지)', async () => {
+  const ask = await run({ messages: [{ role: 'user', content: '츄러스는 최소 몇 인분부터예요?' }], script: [text('츄러스는 50인분부터 주문하실 수 있어요.')] });
+  assert.match(ask.reply, /50인분부터/);
+  const few = await run({ messages: [{ role: 'user', content: '츄러스 30인분 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', { items: [{ name: '츄러스(30cm)', servings: 30 }], region: '강남구' }), text('츄러스는 최소 50인분부터 주문할 수 있어요. 50인분으로 계산해 볼까요?')] });
+  assert.match(few.reply, /50인분부터/);
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
+  assert.equal(q.status, 'below_minimum');   // 여러 메뉴 각 50인분은 자동 확정되지 않음 — 동의 전에는 금액을 더하지 않음
 });
 
 // ───────── 연락처 판정 ─────────
@@ -514,6 +668,46 @@ test('간편세트 음료 변경 문의: 알림 상태 줄에 "음료 구성 문
   assert.match(r.calls.sms[0], /음료 구성: 변경 문의: 레몬에이드 → 자몽에이드/);
   assert.match(r.calls.sms[0], /견적: 760,000원/);
   assert.equal(r.leads[0].fields.said.drinkChoice, '변경 문의: 레몬에이드 → 자몽에이드 · 담당자 확인');
+});
+
+// 비표준 음료 구성(이슈 #87): 5종 요청은 간편 4종으로 임시 계산하되, 손님이 원한 구성과 확인 필요 상태가 담당자에게 빠짐없이 감
+const FIVE = '간편세트로 하되 음료는 5종으로 하고 싶어요. 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드요. 200잔 강남구 견적 주세요. 010-5555-0199';
+const SIMPLE200 = { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' };
+test('5종 요청: 4종 기준 임시 견적 + 알림 맨 위에 "음료 구성 확인 필요", 손님이 말한 음료 5개가 모두 남음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: FIVE }],
+    script: [tool('calculate_quote', SIMPLE200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '간편세트 200잔', drinkChoice: '변경 문의: 5종 요청 · 담당자 확인' }), text('5종 구성은 담당자가 확인해서 알려 드릴게요.\n**합계 760,000원**')] });
+  const sms = r.calls.sms[0];
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 신청\]\n상태: [^\n]*음료 구성 문의 — 담당자 확인[^\n]*\n⚠ 음료 구성 확인 필요 — 손님 희망 5종: 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드 · 견적은 기존 세트 기준 임시 계산\(제공 여부·금액 미확정\)/);
+  assert.match(sms, /견적서 빈 칸: [^\n]*음료 구성/);
+  assert.match(sms, /메뉴\/인분: 간편세트 200잔/);
+  assert.match(sms, /견적: 760,000원/);   // 금액은 4종 기준 그대로(5종 금액을 만들지 않음)
+  const dc = r.leads[0].input.drinkChoice;
+  for (const d of ['아메리카노', '카페라떼', '바닐라라떼', '복숭아아이스티', '레몬에이드']) assert.ok(dc.includes(d), d);
+  assert.match(dc, /^변경 문의: 5종 요청 · 담당자 확인 \/ 손님 희망 5종/);
+  assert.ok(r.leads[0].fields.needsCheck.includes('음료 구성'));
+  assert.match(String(r.calls.sheet[0].note), /^\[음료 구성 확인 필요\]/);
+  assert.match(String(r.calls.sheet[0].note), /레몬에이드/);
+});
+
+test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요청·서버 자동 전달에도 같은 표시가 감(중복 알림 없음)', async () => {
+  const blank = await run({ messages: [{ role: 'user', content: FIVE }], script: [tool('calculate_quote', SIMPLE200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('**합계 760,000원**')] });
+  assert.match(blank.calls.sms[0], /⚠ 음료 구성 확인 필요 — 손님 희망 5종/);
+  assert.match(blank.calls.sms[0], /음료 구성: 손님 희망 5종: 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드 \(손님 말: /);
+  const first = [{ role: 'user', content: '간편세트 200잔 강남구 견적 주세요. 010-5555-0199' }, { role: 'assistant', content: '- 간편세트 3,300원 × 200잔 — 660,000원\n**합계 760,000원**\n\n' + MARK }];
+  const later = '음료를 6종으로 변경해 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드로요';
+  const chg = await run({ messages: [...first, { role: 'user', content: later }], script: [text('담당자가 확인해서 알려 드릴게요.')] });   // 모델이 전달을 빠뜨림 → 서버 자동 전달
+  assert.equal(chg.calls.sms.length, 1);
+  assert.match(chg.calls.sms[0], /변경 요청 1차\]/);
+  assert.match(chg.calls.sms[0], /⚠ 음료 구성 확인 필요 — 손님 희망 6종: 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드/);
+  const resend = await run({ messages: [...first, { role: 'user', content: later }, { role: 'assistant', content: '전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: later }], script: [text('이미 전달돼 있어요.')] });
+  assert.equal(resend.calls.sms.length, 0);
+});
+
+test('표준 세트(2·4·7·15종)만 말한 대화에는 음료 구성 확인 표시가 붙지 않음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '베이직세트 7종 200잔 강남구 견적 주세요. 010-5555-0199' }], script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', drinkChoice: '기본 구성(임시) · 담당자 확인' }), text('**합계 800,000원**')] });
+  assert.ok(!/음료 구성 확인 필요|음료 구성 문의/.test(r.calls.sms[0]));
+  assert.ok(!r.leads[0].fields.needsCheck.includes('음료 구성'));
 });
 
 test('음료 고르기 버튼: 베이직(7종)에만 뜨고 26종에서 고름, 간편(4종)·실속(2종)에는 안 뜸', async () => {
