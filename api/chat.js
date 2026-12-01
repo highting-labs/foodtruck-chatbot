@@ -220,6 +220,23 @@ function fixPastDate(d) {
   return next >= today ? { date: next, note: ' (연도 자동 보정, 확인 필요)' } : { date: d, note: ' (지난 날짜, 확인 필요)' };
 }
 
+// 현수막 적용 예시(이슈 #88) — 현수막 제작 세션이 만든 차량별 예시 4장(9호·12호 × 좌우만 기본/전체 기본). 원본은 _reports\banner-draft\2026-12-01_기본현수막_레퍼런스
+// 채팅에는 -chat.jpg(가로 800, 약 80KB), 누르면 -zoom.jpg(가로 1600) — index.html의 크게 보기가 -chat → -zoom으로 바꿔 엶
+// 안내 문구는 실무자 확인 내용(별도 요청 없으면 기본 디자인, 샘플 시안 중 랜덤, 차량·디자인은 담당자 확인). 금액 이야기는 넣지 않음(견적 규칙은 그대로)
+const BANNER_EX_MARK = '별도 디자인 요청이 없으시면 기본 현수막 디자인으로 준비해 드려요.';
+const BANNER_EX_PICS = [
+  ['9호 차량 예시 — 좌·우만 기본 현수막', '/banner-ex-t09-sides-chat.jpg'], ['9호 차량 예시 — 4곳 모두 기본 현수막', '/banner-ex-t09-full-chat.jpg'],
+  ['12호 차량 예시 — 좌·우만 기본 현수막', '/banner-ex-t12-sides-chat.jpg'], ['12호 차량 예시 — 4곳 모두 기본 현수막', '/banner-ex-t12-full-chat.jpg'],
+];
+const BANNER_EX_BLOCK = `${BANNER_EX_MARK} 아래는 차량별 현수막 적용 예시예요. 기본 디자인은 샘플 시안 중 랜덤으로 배치되고, 실제 배정 차량과 디자인은 담당자가 확인 후 정해요.\n`
+  + `사진 순서: 9호 좌·우만 · 9호 전체 · 12호 좌·우만 · 12호 전체 (누르면 크게 볼 수 있어요)\n`
+  + BANNER_EX_PICS.map(([alt, src]) => `![${alt}](${src})`).join(' ');
+// 모델이 예시 사진·안내 문구를 직접 쓴 경우 빼냄(서버가 정한 때에만 한 번 붙이려고)
+function stripBannerEx(text) {
+  return String(text).split('\n').filter((l) => !/\/banner-ex-t\d+-(sides|full)-chat\.jpg/.test(l) && !l.includes(BANNER_EX_MARK) && !/^사진 순서: 9호/.test(l.trim()))
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // 답 속 "12월 20일(토)"의 요일을 달력대로 바로잡음 — 모델이 요일을 틀리게 쓰는 일(테스터 G10-110B: 2026-12-20은 일요일)
 // 연도는 오늘(한국 시각) 기준, 이미 지난 날짜면 다음 해
 function fixWeekdays(text, now = Date.now()) {
@@ -1411,6 +1428,19 @@ module.exports = async function handler(req, res) {
         }
       }
       { const fixedW = fixWeekdays(reply); if (fixedW !== reply) { reply = fixedW; meta.weekdayGuard = true; } }
+      // 현수막 적용 예시 사진(이슈 #88): 서버가 붙이는 시점을 정함 — 처음 항목별 견적을 보여 줄 때 한 번, 손님이 현수막 디자인·종류를 물을 때.
+      // 이미 보여 준 대화에서 수량·시간만 바꾸면 다시 붙이지 않음(모델이 붙였어도 뺌). 케이터링 상담만, 한국어 손님만
+      {
+        const hadEx = messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(BANNER_EX_MARK));
+        const asked = /현수막|배너|banner/i.test(lastUserText) && /디자인|종류|모양|샘플|예시|사진|시안|어떻게\s?생|어떤\s?(거|것|모양|디자인)|보여/.test(lastUserText);
+        const firstQuote = /\*\*(합계|Total)/.test(reply) && !messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(String(m.content || '')));
+        const stripped = stripBannerEx(reply);
+        if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
+        if (inqType === 'catering' && !english && (asked || (firstQuote && !hadEx))) {
+          reply = reply.replace(/\n*!\[[^\]]*\]\(\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
+          reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
+        }
+      }
       if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       if (lstate) meta.leadState = lstate;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
