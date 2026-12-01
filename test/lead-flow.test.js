@@ -62,6 +62,7 @@ test('견적: 베이직세트 200잔 강남구 = 음식 70만 + 출장비 10만'
   assert.equal(q.foodValue, 700000);
   assert.equal(q.costs.출장비, 100000);
   assert.equal(q.subtotal, 800000);
+  assert.equal(q.summaryLine, '**합계 800,000원** (확정 전 예상 금액)');   // 합계 줄에 "부가세 별도"를 붙이지 않음(12-01)
   assert.equal(q.costs.최소주문맞춤, 0);
 });
 
