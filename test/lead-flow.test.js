@@ -348,6 +348,15 @@ test('전기 상태는 손님의 최근 말 기준: 가능→몰라요는 미정
   assert.equal(x.input, undefined); assert.match(x.sms, /전기: 확인 필요/);
 });
 
+test('같은 답에서 번호 검사에 걸렸다가 바로 접수됐으면 "번호가 한 자리 빠진 것 같아요" 같은 재요청 문장은 뺌(테스터 G08R-이상9-2 #3)', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요. 김테스트 010 5555 019 이요 아니 010-5555-0199' }],
+    script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '김테스트', phone: '010-5555-019' }), tool('submit_lead', { contactName: '김테스트', phone: '010-5555-0199' }),
+      text('연락처 번호가 한 자리 빠진 것 같아요. 다시 알려 주시겠어요?\n**합계 800,000원**\n접수했어요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.ok(!/한 자리 빠진|다시 알려 주시겠어요/.test(r.reply));
+  assert.equal(lastLine(r.reply), MARK);
+});
+
 test('카드 건너뛰기: "번호는 나중에요. 대략 얼마예요?"도 건너뛰기로 인식하고, [견적서 받기] 안내는 한 번만', async () => {
   const card = '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.';
   const r = await run({ messages: [{ role: 'user', content: '12월 20일 14시 베이직세트 200잔 강남구요, 전기 됩니다' }, { role: 'assistant', content: card }, { role: 'user', content: '번호는 나중에요. 대략 얼마예요? 부가세 포함이에요?' }],
