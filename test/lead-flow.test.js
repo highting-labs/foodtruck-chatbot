@@ -228,6 +228,27 @@ test('커피차 소개: 4세트를 다 적은 답은 그대로, 세트를 정해
   assert.ok(!quoted.meta.snackSuggest);
 });
 
+test('최소 기준 미달: "계산이 어렵다" 대신 진행이 어려운 조건임을 말하고, 맞추지 않겠다는 손님은 모델 호출 없이 정중히 마무리(12-01 실무 검수)', async () => {
+  const q = await calculateQuote({ items: [{ name: '실속세트(커피음료 2종)', servings: 50 }], region: '강남구' });
+  assert.match(q.message, /이 금액에 못 미치면 행사 진행이 어려워요/);
+  assert.match(q.message, /계산이 어렵다.*하지 말고/);
+  const few = await run({ messages: [{ role: 'user', content: '츄러스 30인분 강남구 견적 주세요. 010-5555-0199' }],
+    script: [tool('calculate_quote', { items: [{ name: '츄러스(30cm)', servings: 30 }], region: '강남구' }), text('30인분은 계산이 어려워요. 츄러스는 최소 50인분부터 진행할 수 있어요. 50인분으로 계산해 볼까요?')] });
+  assert.match(few.reply, /30인분은 진행이 어려워요/);
+  assert.ok(!/계산이 어려/.test(few.reply));
+  const asked = '최소 주문은 음식값 600,000원부터라, 이 금액에 못 미치면 행사 진행이 어려워요. 말씀하신 메뉴는 150,000원이라 450,000원이 모자라요. ① 모자란 금액을 더해 진행하거나 ② 메뉴나 수량을 늘려 맞추실 수 있어요. 어떻게 할까요?';
+  const base = [{ role: 'user', content: '실속세트 50잔 강남구 견적 주세요' }, { role: 'assistant', content: asked }];
+  const no = await run({ messages: [...base, { role: 'user', content: '그럼 안 할게요' }], script: [] });
+  assert.equal(no.calls.model, 0);
+  assert.match(no.reply, /최소 주문 기준에 맞지 않으면 행사 진행이 어려운 점 양해 부탁드려요/);
+  assert.ok(!/[?？]|연락처|다른 메뉴/.test(no.reply));   // 추가 질문·권유·연락처 요청 없음
+  assert.equal(no.meta.minDeclineClose, true);
+  // 고르는 말·수량을 늘리는 말은 마무리로 보지 않음
+  const yes = await run({ messages: [...base, { role: 'user', content: '①로 진행할게요' }], script: [text('연락처를 남겨 주세요.')] });
+  assert.equal(yes.calls.model, 1);
+  assert.ok(!yes.meta || !yes.meta.minDeclineClose);
+});
+
 // 배식 시간 범위·트럭 배치 장소(이슈 #86)
 test('배식 시간: 시작만 말하면 기본 3시간 범위(14:00~17:00, 12:00~15:00), 끝 시각·길이를 말하면 그 값 우선', async () => {
   const at = async (extra) => calculateQuote(Object.assign({}, BASIC200, extra));
