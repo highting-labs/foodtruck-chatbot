@@ -82,7 +82,9 @@ test('일반판매: 케이터링 메뉴판·가격 도구 없이 정보만 모�
   assert.equal(r.body.card, undefined);
   assert.equal(r.calls.sms.length, 0);
   // 개요 칸에 방문객 수만 있으면 행사 성격은 아직 없는 것으로 봄(2차 실무 검수)
-  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부', '예상 방문객 규모', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃']);
+  // 손님이 말한 "예상 방문객 1,000명"은 모델이 빠뜨려도 서버가 채움(테스터 G08-02-S)
+  assert.deepEqual(r.meta.tools[0].missing, ['운영 시간', '전기 지원 가능 여부', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃']);
+  assert.equal(r.meta.inquirySlots.visitors, '1,000명');
 });
 
 test('일반판매: 유형이 여러 턴 유지되고(분류 호출 없음), 정보가 다 모이면 연락처 칸, 연락처를 받으면 "일반판매"로 접수', async () => {
@@ -187,6 +189,21 @@ test('일반판매: 개요 칸에 방문객 수만 있으면 행사 성격을 �
   assert.deepEqual(miss({ overview: '예상 방문객 1,000명' }), ['행사 성격·개요(어떤 행사인지)']);
   assert.deepEqual(miss({ overview: '시 주최 겨울 축제' }), []);
   assert.deepEqual(miss({ overview: '미정' }), []);
+});
+
+test('일반판매: 분류 전 턴에 말한 방문객 수·트럭 대수는 모델이 빠뜨려도 칸에 들어가 다시 묻지 않고, 접수 알림에도 남음(테스터 G08-02-S)', async () => {
+  const msgs = [U('축제 푸드트럭 문의예요. 방문객은 1,000명 정도 올 것 같아요'), A('어떤 방식으로 진행하시나요?'), U('방문객이 직접 사 먹는 판매 방식으로 트럭 3대 섭외하고 싶어요. 12월 20일 수원, 10~19시, 전기 없음, 시 주최 겨울 축제, 배치 공간은 아직 몰라요. 010-5555-0199')];
+  const r = await run({ messages: msgs, script: [text('TYPE: sales'), tool('note_inquiry', { date: '12월 20일', place: '수원', hours: '10~19시', power: '없음', overview: '시 주최 겨울 축제', layout: '미정' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }), text('접수했어요.')] });
+  assert.equal(r.meta.tools[0].missing.length, 0);
+  assert.match(r.calls.sms[0], /예상 방문객 규모: 1,000명/);
+  assert.match(r.calls.sms[0], /희망 트럭 대수와 메뉴 유형·규모: 3대 희망/);
+  assert.ok(!/확인 안 된 정보/.test(r.calls.sms[0]));
+});
+
+test('판매 단서: "학생들한테 간식 팔 푸드트럭 구해요"처럼 \'팔다\'만 써도 분류로 보내 케이터링으로 바로 가지 않음(테스터 G08-NEG3)', () => {
+  for (const t of ['학교 축제에서 학생들한테 간식 팔 푸드트럭 구해요', '행사에서 커피 팔려고 하는데요', '축제에서 음식 팔아 보려고요'])
+    assert.equal(inquiry.plan([t], null).need, true, t);
+  assert.equal(inquiry.plan(['학생들에게 간식 제공하려고 푸드트럭 불러요'], null).keep, 'catering');
 });
 
 // ───────── #82 렌탈·비지원 ─────────
