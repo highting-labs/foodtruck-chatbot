@@ -1164,3 +1164,31 @@ test('#113: 시작 시각을 바꾼 뒤 수량만 바꾸면 모델이 예전 시
     script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '17:00', powerAvailable: true }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
   assert.equal(r2.meta.tools.find((t) => t.name === 'calculate_quote').input.startTime, '17:00');
 });
+
+// 테스터 G12-113 6차: 다시 계산한 턴에 모델이 sideBanners를 빠뜨려도 직전 현수막(상단·중앙만) 유지
+test('G12-113: 재계산 턴에도 현수막 조건 유지', async () => {
+  const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('커피를 300잔으로 줄여주세요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '12:00', sides: [] } },
+    script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '커피: 400잔 → 300잔' }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
+  assert.deepEqual(r.meta.tools.find((t) => t.name === 'calculate_quote').input.sideBanners, []);
+  assert.match(r.calls.sms[0], /현수막: 상단·중앙만/);
+  assert.doesNotMatch(r.calls.sms[0], /견적서 빈 칸:[^\n]*출력물/);
+});
+
+// 테스터 G12-CHG: 시간 변경 접수 뒤 발전기 비교(850,000원)를 보고 "원래대로 할게요" — 시간은 그대로, 비교 금액을 이전 견적으로 쓰지 않음
+test('G12-CHG: "원래대로"는 비교만 되돌림 — 시간 유지, 바뀐 내용에서 시간 빼기, 이전 견적은 접수된 금액', async () => {
+  const msgs = [U('베이직 200잔 12월 12일 강남구 14시, 전기 돼요. 010-5555-0199'), A('**합계 800,000원** (확정 전 예상 금액)\n\n' + MARK),
+    U('17시로 바꿔 주세요'), A('배식 17:00~20:00으로 변경 요청을 전달했어요.\n\n' + MARK_CHANGE),
+    U('발전기 넣으면 얼마예요?'), A('발전기를 넣으면 이렇게 돼요.\n**합계 850,000원** (확정 전 예상 금액)'),
+    U('원래대로 할게요')];
+  const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '17:00', sides: [] } },
+    script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true }),
+      tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '배식 시작 시각: 17시 → 14시(원래대로), 발전기 추가 취소' }), text('원래 조건으로 정리했어요.\n**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(r.meta.tools.find((t) => t.name === 'calculate_quote').input.startTime, '17:00');
+  assert.ok(JSON.stringify(r.calls.bodies[1]).includes('배식 시작 시각은 손님이 앞서 정한 17:00 그대로예요'));
+  const sms = r.calls.sms[0];
+  assert.match(sms, /바뀐 내용: 발전기 추가 취소\n/);
+  assert.match(sms, /17:00~20:00/);
+  assert.doesNotMatch(sms, /850,000원 →/);
+});
