@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { logLead } = require('../lib/sheet-log.js');
 const { logChat } = require('../lib/chat-log.js');
 const { checkRate } = require('../lib/rate-limit.js');
-const { alertFailure, postLead } = require('../lib/slack-alert.js');
+const { alertFailure, postLead, smsEnabled } = require('../lib/slack-alert.js');
 // 간편 견적 접수 문자가 안 나가면 담당자가 모름 → 슬랙으로 바로 알림(손님 이름·번호는 빼고, 11-23 잔액 0원 사고)
 const smsFail = (reason) => alertFailure('sms', { where: '간편 견적 접수', reason });
 
@@ -99,6 +99,14 @@ module.exports = async function handler(req, res) {
 
   // 슬랙 접수 채널이 설정돼 있으면 같은 내용을 보냄 — 슬랙이 갔으면 문자가 실패해도 접수 성공으로 답함
   const slack = await postLead(text);
+  // 기본 Slack 전용: SOLAPI 알림톡/LMS 호출 및 실패 시 문자 대체발송도 하지 않는다.
+  if (!smsEnabled()) {
+    if (slack.ok) { res.status(200).json({ ok: true, channel: 'slack' }); return; }
+    const reason = slack.skipped ? 'slack_lead_not_configured' : 'slack_lead_failed';
+    await smsFail(reason);
+    res.status(502).json({ ok: false, reason });
+    return;
+  }
   const fail = async (status, reason, body) => {
     if (slack.ok) { res.status(200).json({ ok: true, channel: 'slack' }); return; }
     await smsFail(reason);
