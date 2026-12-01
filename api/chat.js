@@ -153,7 +153,7 @@ function drinkRequest(userTexts) {
   const texts = (userTexts || []).map((t) => String(t || ''));
   let count = 0, said = '';
   for (const t of texts) {
-    if (!/음료|커피|세트|라떼|에이드|티\b|차\b|종류/.test(t)) continue;
+    if (!/음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t)) continue;   // "베이직으로 5종만"처럼 세트 이름만 말한 경우도
     for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; } }
   }
   if (!count) return null;
@@ -589,16 +589,18 @@ module.exports = async function handler(req, res) {
     };
     const textOf = (d) => ((d && d.content) || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     let inqType = 'catering';
+    const stateType0 = inquiry.stateType(req.body && req.body.state);
     {
       const pl = inquiry.plan(allUserTexts, req.body && req.body.state);
       inqType = pl.keep || 'catering';
       if (pl.need) {
         const d = await callModel(inquiry.classifyRequest(MODEL, messages)).catch(() => null);
         const t = d && !d.error ? inquiry.parseType(textOf(d)) : null;
-        meta.inquiry = { classified: t || 'fail', before: pl.keep || null };
+        meta.inquiry = { classified: t || 'fail', before: pl.keep || null };   // (규칙으로 정한 경우는 아래 else)
         // 분류에 실패하면 지금 유형을 유지(없으면 케이터링 — 기존 흐름). 이미 정해진 유형을 '모호'로 되돌리지는 않음
         if (t && !(t === 'unclear' && pl.keep && pl.keep !== 'unclear')) inqType = t;
       }
+      if (pl.rule) meta.inquiry = { rule: pl.rule, before: stateType0 };
       if (inqType !== 'catering') meta.inquiryType = inqType;
     }
     if (inqType !== 'catering') {
@@ -783,11 +785,18 @@ module.exports = async function handler(req, res) {
             const isSet = (n) => /(실속|간편|베이직|클래식)\s?세트|커피음료\s?\d+종/.test(String(n || ''));
             let drinkBasis = '', basisBlocked = false;
             if (dreq && (cin.items || []).some((it) => isSet(it.name))) {
-              const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].find(([k, n]) => new RegExp(k + '|(^|\\D)' + n + '\\s?종').test(userAll));
+              // 손님이 말한 세트 중 가장 나중에 말한 것(앞에서 간편을 말했다가 "베이직으로"라고 바꾼 경우)
+              const lastPos = ([k, n]) => Math.max(userAll.lastIndexOf(k), ...[...userAll.matchAll(new RegExp('(^|\\D)' + n + '\\s?종', 'g'))].map((m) => m.index));
+              const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].map((s) => [s, lastPos(s)]).filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)[0];
               if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {
                 cin.items = cin.items.map((it) => (isSet(it.name) && !/간편/.test(it.name) ? Object.assign({}, it, { name: '간편세트(커피음료 4종)' }) : it));
                 drinkBasis = '간편세트(4종)'; meta.drinkBasisGuard = true;
-              } else if (userSet) drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)';
+              } else if (userSet) {
+                // 손님이 세트를 직접 골랐으면(예: "베이직으로 5종만") 그 세트가 기준 — 모델이 5종 규칙에 끌려 간편으로 요청해도 손님이 고른 세트로 맞춤(테스터 G03-103C·G06-103C)
+                const SET_FULL = { 실속: '실속세트(커피음료 2종)', 간편: '간편세트(커피음료 4종)', 베이직: '베이직세트(커피음료 7종)', 클래식: '클래식세트(커피음료 15종+)' };
+                cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(userSet[0]) ? Object.assign({}, it, { name: SET_FULL[userSet[0]] }) : it));
+                drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)'; meta.drinkBasisGuard = true;
+              }
               else basisBlocked = true;
             }
             if (basisBlocked) {
@@ -799,7 +808,7 @@ module.exports = async function handler(req, res) {
             out = await calculateQuote(cin);
             if (drinkBasis && out.status === 'ok') {
               const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}`;
-              out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 견적의 세트 줄 바로 아래에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지 마세요.`] });
+              out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지 마세요.`] });
             }
             // 영어 손님이면 장소 안내 자리에 정해 둔 영어 문구를 넣음(매뉴얼 지시만으로는 한국어 원문이 가끔 그대로 나감)
             if (english && out.venueNoticeEn) out = Object.assign({}, out, { venueNotice: out.venueNoticeEn });
@@ -1025,8 +1034,13 @@ module.exports = async function handler(req, res) {
         }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
       }
+      // 대략 금액만 보여 주는 답(연락처 카드를 건너뜀)에서 모델이 따로 쓴 "금액은 부가세 별도예요" 문장도 뺌 — 손님이 부가세를 물었을 때는 그대로(테스터 G06-102SKIP)
+      if (calcs.some((c) => c && c._gate === 'range') && !/부가세|vat|tax/i.test(lastUserText)) {
+        const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut) reply = cut;
+      }
       // 합계 줄에 모델이 습관으로 붙인 "부가세 별도"를 뺌(사용자 결정 12-01 — 합계를 다시 안내할 때 되살아나던 일)
-      reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');
+      reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)|대략\s*\**\s*\d|about [\d,]+ KRW/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');
       // 할인·가격 문의에 메뉴·인원을 줄이자고 먼저 권한 문장은 뺌(이슈 #83 실무 검수) — 손님이 줄이는 방법을 물었을 때는 그대로
       if (/할인|깎|비싸|비쌉|저렴|싸게|네고|DC|discount|cheaper|expensive/i.test(lastUserText) && !/줄이|줄여|빼면|빼고|적게|낮추|다른\s?(메뉴|세트)|reduce|fewer|smaller/i.test(lastUserText)) {
         const DOWNSELL = /(인원|인분|수량|잔\s?수|메뉴|옵션|세트)[^.?!\n]{0,24}(줄이|줄여|낮추|빼시|빼면|조정하시면|조절하시면)|(실속|간편)\s?세트[^.?!\n]{0,16}(바꾸|변경|낮추)[^.?!\n]{0,10}(면|시면)|더\s?저렴한\s?(메뉴|세트|구성)|reduc(e|ing) (the )?(headcount|servings|menu)/i;
@@ -1044,6 +1058,14 @@ module.exports = async function handler(req, res) {
       // 비표준 음료 구성 견적: 손님 희망 구성과 임시 기준 세트를 구분하는 줄이 없으면 합계 줄 위에 한 줄 넣음(이슈 #87 실무 검수)
       {
         const dc = calcs.filter((c) => c && c.status === 'ok' && c.drinkWish && !c._gate).pop();
+        if (dc) {
+          const key = dc.drinkBasis.replace(/\(.*$/, '');   // 예: 간편세트
+          const item = (dc.items || []).find((i) => i.name.startsWith(key));
+          const ls = reply.split('\n'), at = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
+          if (item && item.contents && at >= 0 && /^\s*└/.test(ls[at + 1] || '') && !/희망 구성/.test(ls[at + 1]) && ls[at + 1].replace(/\s/g, '') !== ('└' + item.contents).replace(/\s/g, '')) {
+            ls[at + 1] = '└ 기본 구성: ' + item.contents; reply = ls.join('\n'); meta.drinkContentsGuard = true;
+          }
+        }
         if (dc && /\*\*(합계|Total)/i.test(reply) && !/희망 구성|임시 견적|임시 계산/.test(reply)) {
           const ls = reply.split('\n'), at = ls.findIndex((l) => /\*\*(합계|Total)/i.test(l));
           ls.splice(at, 0, `희망 구성: ${dc.drinkWish} (${dc.drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)`);
