@@ -18,7 +18,8 @@ const { ownContacts, vetContact } = require('../lib/contact.js');
 
 const MARK = '✅ 상담 접수 완료 — 담당자에게 전달됐어요';
 const MARK_UPDATE = '✅ 추가 정보 전달 완료 — 담당자에게 전달됐어요';
-const MARK_STORED = '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요';
+const MARK_CHANGE = '✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요';
+const MARK_STORED ='✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요';
 
 // 모델 답 만들기
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -97,6 +98,46 @@ test('견적: 전기가 없으면 자가발전기 비용이 붙고, 말하지 �
   assert.equal(none.costs.자가발전기, 0);
   assert.ok(off.costs.자가발전기 > 0);
   assert.equal(off.subtotal - none.subtotal, off.costs.자가발전기);
+});
+
+// 좌·우 추가 현수막: 1장당 20,000원 × 차량 대수, 견적 규모와 상관없이 과금(2026-12-01 확정)
+test('현수막: 차량 1대 — 좌측만·우측만 20,000원, 양쪽 40,000원, 고르지 않으면 0원', async () => {
+  const none = await calculateQuote(Object.assign({}, BASIC200, { sideBanners: [] }));
+  for (const [sides, cost] of [[['좌'], 20000], [['우'], 20000], [['좌', '우'], 40000]]) {
+    const q = await calculateQuote(Object.assign({}, BASIC200, { sideBanners: sides }));
+    assert.equal(q.trucks, 1);
+    assert.equal(q.costs.좌우현수막, cost, sides.join('·'));
+    assert.equal(q.subtotal - none.subtotal, cost);
+  }
+  assert.equal(none.costs.좌우현수막, 0);
+  assert.deepEqual(none.banners.map((b) => [b.f, b.free]), [['상단', true], ['중앙', true]]);   // 상단·중앙은 기본 제공
+});
+
+test('현수막: 차량 2대(500인분 이상) — 한쪽 40,000원, 양쪽 80,000원', async () => {
+  const big = { items: [{ name: '베이직세트(커피음료 7종)', servings: 500 }], region: '강남구' };
+  const one = await calculateQuote(Object.assign({}, big, { sideBanners: ['우'] }));
+  const both = await calculateQuote(Object.assign({}, big, { sideBanners: ['좌', '우'] }));
+  assert.equal(both.trucks, 2);
+  assert.equal(one.costs.좌우현수막, 40000);
+  assert.equal(both.costs.좌우현수막, 80000);
+  assert.ok(both.notes.some((n) => /4장/.test(n) && /80,000원/.test(n)));
+});
+
+test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아님', async () => {
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 400 }], region: '강남구', sideBanners: ['좌', '우'] });
+  assert.ok(q.foodValue >= 1000000);
+  assert.equal(q.costs.좌우현수막, 40000);
+  assert.ok(q.banners.filter((b) => /측/.test(b.f)).every((b) => b.free === false && b.amount === 20000));
+  assert.ok(!JSON.stringify([q.notes, q.benefits]).includes('좌·우도 서비스'));
+  assert.ok(!(q.benefits || []).some((b) => /현수막/.test(b)));
+});
+
+test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
+  const { sideBannerCost, RULES } = require('../lib/quote-calc.js');
+  assert.equal(RULES.SIDE_FREE, undefined);
+  assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(1, t, 20000)), [20000, 40000, 60000]);
+  assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(2, t, 20000)), [40000, 80000, 120000]);
+  assert.equal(sideBannerCost(0, 3, 20000), 0);
 });
 
 // ───────── 연락처 판정 ─────────
@@ -335,7 +376,118 @@ test('접수 뒤 인원 변경: 모델이 다시 접수하지 않아도 바뀐 �
   assert.match(r.calls.sms[0], /견적 변경\(자동 전달\)/);
   assert.match(r.calls.sms[0], /800,000원 → 975,000원/);
   assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
-  assert.equal(lastLine(r.reply), MARK_UPDATE);
+  assert.match(r.calls.sms[0], /변경 요청 1차\]/);   // 손님이 "바꿔 주세요"라고 한 변경
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+});
+
+// ───────── 접수 뒤 변경 요청(12-01) ─────────
+const QUOTED = '- 베이직세트 3,500원 × 200잔 — 700,000원\n- 출장비(강남구) — 100,000원\n**합계 800,000원** (부가세 별도)\n배식 14:00~17:00\n\n' + MARK;
+const FIRST = [{ role: 'user', content: '12월 20일 14시부터 베이직세트 200잔 강남구 견적 주세요. 010-5555-0199' }, { role: 'assistant', content: QUOTED }];
+const TIME_CHANGE = '행사 시작 시간을 14시에서 17시로 변경해 주세요';
+
+test('변경 요청: 접수 뒤 14시 → 17시 — "변경 요청"으로 구분돼 다시 전달되고 최초 접수와 같은 상담 번호', async () => {
+  const first = await run({ messages: [FIRST[0]], script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', serveTime: '14:00~17:00' }), text('**합계 800,000원**')] });
+  assert.match(first.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);
+  assert.ok(!/변경 요청/.test(first.calls.sms[0]));
+  const r = await run({
+    messages: [...FIRST, { role: 'user', content: TIME_CHANGE }],
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', serveTime: '17:00~20:00', changes: '배식 시작 시각: 14시 → 17시' }), text('변경 요청을 담당자에게 전달했어요.')],
+  });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 · 변경 요청 1차\]\n상태: 변경 요청( · [^\n]*)?\n바뀐 내용: 배식 시작 시각: 14시 → 17시\n※ 앞서 접수된 상담 건의 변경 요청\(새 상담 아님\)/);
+  assert.match(r.calls.sms[0], /날짜·시간: 17:00~20:00/);
+  assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
+  const id = (s) => (s.match(/상담 번호: (\S+)/) || [])[1];
+  assert.ok(id(first.calls.sms[0]) && id(first.calls.sms[0]) === id(r.calls.sms[0]));
+  assert.match(String(r.calls.sheet[0].note), /^\[변경 요청 1차\] 배식 시작 시각: 14시 → 17시/);
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+  assert.equal(r.leads[0].input.isUpdate, true);
+});
+
+test('변경 요청: 모델이 다시 전달하지 않아도 서버가 손님 말 그대로 1건 전달', async () => {
+  const r = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [text('네, 17시로 확인했어요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 · 변경 요청 1차\]\n상태: 변경 요청\(자동 전달\)\n바뀐 내용: 손님 말 그대로: 행사 시작 시간을 14시에서 17시로 변경해 주세요/);
+  assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+});
+
+test('변경 요청 중복 알림: 같은 말을 다시 보내면 알림을 또 보내지 않음(모델이 접수해도, 안 해도)', async () => {
+  const again = [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: '변경 요청을 담당자에게 전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: TIME_CHANGE + '!' }];
+  const a = await run({ messages: again, script: [text('앞서 말씀하신 내용은 이미 전달돼 있어요.')] });
+  assert.equal(a.calls.sms.length, 0);
+  assert.ok(!/✅/.test(a.reply));
+  const b = await run({ messages: again, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '17:00~20:00', changes: '배식 시작 시각: 14시 → 17시' }), text('이미 전달돼 있어요.')] });
+  assert.equal(b.calls.sms.length, 0);
+  assert.equal(b.calls.sheet.length, 0);
+  assert.equal(b.leads[0].duplicate, true);
+});
+
+test('변경 요청: 같은 답에서 모델이 전달했으면 서버가 또 보내지 않고, 다른 변경(장소)은 2차로 전달', async () => {
+  const r = await run({
+    messages: [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: '전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: '장소도 강남역 광장으로 바꿔 주세요' }],
+    script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', address: '강남역 광장', changes: '장소: 강남역 광장으로 변경' }), text('전달했어요.')],
+  });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /변경 요청 2차\]/);
+});
+
+test('변경 요청 아님: 접수 뒤 일반 질문·정보 추가는 변경 요청으로 가지 않음', async () => {
+  const q = await run({ messages: [...FIRST, { role: 'user', content: '주차는 어디에 하면 되나요?' }], script: [text('행사장 안내에 따라 주차해요.')] });
+  assert.equal(q.calls.sms.length, 0);
+  const add = await run({ messages: [...FIRST, { role: 'user', content: '이름은 홍길동입니다' }], script: [tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199' }), text('전달했어요.')] });
+  assert.match(add.calls.sms[0], /추가 정보 1차\]\n상태: 정보 추가/);
+  assert.equal(lastLine(add.reply), MARK_UPDATE);
+});
+
+test('변경 요청 아님: 묻기만 하는 말은 전달하지 않고, 바꿀 값이 있는 질문은 전달', async () => {
+  for (const q of ['메뉴 바꿀 수 있나요?', '혹시 날짜 변경도 가능한가요?', '시간 변경하면 추가 비용 있나요?', '장소를 바꿔도 되는지요']) {
+    const r = await run({ messages: [...FIRST, { role: 'user', content: q }], script: [text('네, 담당자와 협의해 도와드려요.')] });
+    assert.equal(r.calls.sms.length, 0, q);
+    assert.ok(!/✅/.test(r.reply), q);
+  }
+  const r = await run({ messages: [...FIRST, { role: 'user', content: '14시에서 17시로 변경 가능할까요?' }], script: [text('담당자가 확인해 드려요.')] });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /변경 요청\(자동 전달\)/);
+});
+
+test('접수 뒤 옵션 추가: 메뉴·인분이 같아도 "추가해 주세요"면 바뀐 견적 전달, "넣으면 얼마예요?"는 전달 안 함', async () => {
+  const calc = tool('calculate_quote', Object.assign({}, BASIC200, { powerAvailable: false }));
+  const add = await run({ messages: [...FIRST, { role: 'user', content: '전기가 없어서 발전기도 추가해 주세요' }], script: [calc, text('**합계 850,000원** (부가세 별도)')] });
+  assert.equal(add.calls.sms.length, 1);
+  assert.match(add.calls.sms[0], /견적 변경\(자동 전달\)/);
+  assert.match(add.calls.sms[0], /800,000원 → 8\d\d,000원/);
+  const ask = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }], script: [calc, text('**합계 850,000원** (부가세 별도)')] });
+  assert.equal(ask.calls.sms.length, 0);
+});
+
+test('접수 뒤 되돌리기: 옵션을 빼거나 수량을 되돌려 예전 금액이 돼도 전달, 전달 안 된 비교 뒤 원래대로는 전달 안 함', async () => {
+  const sent850 = { role: 'assistant', content: '- 자가발전기 — 50,000원\n**합계 850,000원** (부가세 별도)\n\n' + MARK_CHANGE };
+  const back = await run({ messages: [...FIRST, { role: 'user', content: '전기가 없어서 발전기도 추가해 주세요' }, sent850, { role: 'user', content: '발전기는 빼 주세요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(back.calls.sms.length, 1);
+  assert.match(back.calls.sms[0], /850,000원 → 800,000원/);
+  const sent975 = { role: 'assistant', content: '- 베이직세트 3,500원 × 250잔 — 875,000원\n**합계 975,000원** (부가세 별도)\n\n' + MARK_CHANGE };
+  const qty = await run({ messages: [...FIRST, { role: 'user', content: '250잔으로 바꿔 주세요' }, sent975, { role: 'user', content: '다시 200잔으로 바꿔 주세요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(qty.calls.sms.length, 1);
+  assert.match(qty.calls.sms[0], /975,000원 → 800,000원/);
+  // 비교만 해 본 금액(전달 안 됨) 뒤에 원래대로 — 담당자 쪽은 이미 800,000원이라 다시 보내지 않음
+  const shown = { role: 'assistant', content: '발전기를 넣으면\n**합계 850,000원** (부가세 별도)' };
+  const keep = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }, shown, { role: 'user', content: '그냥 원래대로 할게요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(keep.calls.sms.length, 0);
+  // 비교 금액을 본 뒤 이름만 보탠(합계 없는 전달) 다음에 원래대로 — 여전히 다시 보내지 않음
+  const named = { role: 'assistant', content: '성함 전달했어요.\n\n' + MARK_UPDATE };
+  const keep2 = await run({ messages: [...FIRST, { role: 'user', content: '발전기 넣으면 얼마예요?' }, shown, { role: 'user', content: '이름은 홍길동이에요' }, named, { role: 'user', content: '발전기는 그냥 원래대로 할게요' }], script: [tool('calculate_quote', BASIC200), text('**합계 800,000원** (부가세 별도)')] });
+  assert.equal(keep2.calls.sms.length, 0);
+});
+
+test('표시 줄 흉내: 모델이 쓴 "변경 요청 접수 완료 — …" 줄은 빼고 서버 표시 한 줄만', async () => {
+  const r = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }), text('가능한지는 담당자가 확인해 드려요.\n✅ 변경 요청 접수 완료 — 담당자에게 전달됐어요')] });
+  assert.equal((r.reply.match(/완료 —/g) || []).length, 1);
+  assert.equal(lastLine(r.reply), MARK_CHANGE);
+  for (const fake of ['**✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요**', '- 추가 정보 전달 완료 — 담당자에게 전달됐어요']) {   // 굵게·글머리표로 쓴 흉내 줄
+    const x = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', changes: '배식 시작 시각: 14시 → 17시' }), text('담당자가 확인해 드려요.\n' + fake)] });
+    assert.equal((x.reply.match(/완료 —/g) || []).length, 1, fake);
+  }
 });
 
 test('최소 주문 금액 미달인데 고르기 전에 접수: 알림에 "손님 선택 전" 표시, 금액을 더하지 않음', async () => {
