@@ -175,3 +175,13 @@ test('도 이름과 시 이름이 함께 있으면 시의 전용 권역(천안·
   assert.ok(r.reply.includes(won(rows.find((x) => x.name === '천안·아산').unit_price)));
   assert.doesNotMatch(r.reply, /충청도권/);
 });
+
+test('경기 광주는 서울·경기남부(12-02 확정), "광주"만·광주광역시는 전라남도권 — 안내·계산 같은 권역', async (t) => {
+  const { resolveRegion } = require('../src/quote/quote-engine.js');
+  const travel = Object.fromEntries(rows.filter((r) => r.category === '출장비').map((r) => [r.name, r.unit_price]));
+  for (const place of ['경기 광주시', '경기도 광주시 오포읍', '경기광주']) assert.equal(resolveRegion(travel, place), '서울·경기남부');
+  for (const place of ['광주', '광주광역시', '전남 광주']) assert.equal(resolveRegion(travel, place), '전라남도권');
+  const r = await run(t, [user('경기도 광주시 행사 출장비는 얼마인가요?')]);
+  assert.ok(r.reply.includes('서울·경기남부'));
+  assert.doesNotMatch(r.reply, /전라남도권/);
+});

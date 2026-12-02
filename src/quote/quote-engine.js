@@ -37,6 +37,8 @@ function resolveRegion(travel, input) {
   if (named) return named;
 
   const compact = text.replace(/\s+/g, '');
+  // 경기 광주는 서울·경기남부(12-02 사용자 확정) — '광주' 키워드가 전라남도권(광주광역시)으로 잡히지 않게. "광주"만 말하면 그대로 전라남도권
+  if (/경기도?광주/.test(compact)) return '서울·경기남부';
   const venue = Object.keys(VENUE_CITY).find((name) => compact.includes(name));
   const place = venue ? VENUE_CITY[venue] : text;
   // 도 이름(충남·충청 등)은 도시 이름이 하나도 없을 때만 씀 — "충남 천안시"가 앞에 나온 '충남'으로 충청도권이 되던 일(리뷰 #166: 천안·아산 전용 출장비)
