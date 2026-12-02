@@ -292,8 +292,8 @@ function fixPastDate(d) {
 // 안내 문구는 실무자 확인 내용(별도 요청 없으면 기본 디자인, 샘플 시안 중 랜덤, 차량·디자인은 담당자 확인). 금액 이야기는 넣지 않음(견적 규칙은 그대로)
 const BANNER_EX_MARK = '별도 디자인 요청이 없으시면 기본 현수막 디자인으로 준비해 드려요.';
 const BANNER_EX_PICS = [
-  ['9호 차량 예시 — 좌·우만 기본 디자인(상단·중앙은 행사 디자인)', '/banner-ex-t09-sides-chat.jpg'], ['9호 차량 예시 — 4곳 모두 고객 행사 디자인', '/banner-ex-t09-custom-chat.jpg'],
-  ['12호 차량 예시 — 좌·우만 기본 디자인(상단·중앙은 행사 디자인)', '/banner-ex-t12-sides-chat.jpg'], ['12호 차량 예시 — 4곳 모두 고객 행사 디자인', '/banner-ex-t12-custom-chat.jpg'],
+  ['9호 차량 예시 — 좌·우만 기본 디자인(상단·중앙은 행사 디자인)', '/images/banners/banner-ex-t09-sides-chat.jpg'], ['9호 차량 예시 — 4곳 모두 고객 행사 디자인', '/images/banners/banner-ex-t09-custom-chat.jpg'],
+  ['12호 차량 예시 — 좌·우만 기본 디자인(상단·중앙은 행사 디자인)', '/images/banners/banner-ex-t12-sides-chat.jpg'], ['12호 차량 예시 — 4곳 모두 고객 행사 디자인', '/images/banners/banner-ex-t12-custom-chat.jpg'],
 ];
 const BANNER_EX_BLOCK = `${BANNER_EX_MARK} 아래는 차량별 예시예요 — 좌·우만 기본 디자인인 경우(상단·중앙은 행사 디자인)와 4곳 모두 행사 디자인으로 따로 제작한 경우예요. 기본 디자인은 샘플 시안 중 랜덤으로 배치되고, 실제 배정 차량과 디자인은 담당자가 확인 후 정해요.\n`
   + `사진 순서: 9호 좌·우 기본 · 9호 전체 행사 디자인 · 12호 좌·우 기본 · 12호 전체 행사 디자인 (누르면 크게 볼 수 있어요)\n`
@@ -1638,7 +1638,7 @@ module.exports = async function handler(req, res) {
       // 커피 세트를 고르라고 나열한 답에 세트 메뉴판 사진 보장(11-27 사용자 대화 — 매뉴얼만으로는 6번 중 1번만 붙음). 한 대화에서 한 번만
       if (!english && (reply.match(/실속\s?세트|간편\s?세트|베이직\s?세트|클래식\s?세트/g) || []).filter((v, i, a) => a.indexOf(v) === i).length >= 2
         && !/menu-coffee-(set|classic)-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-set-chat\.jpg/.test(m.content))) {
-        reply += '\n\n![커피·음료 세트 메뉴판](/menu-coffee-set-chat.jpg)';
+        reply += '\n\n![커피·음료 세트 메뉴판](/images/menus/menu-coffee-set-chat.jpg)';
       }
       // 커피 세트를 소개하는 답(간편·베이직·클래식을 나열, 아직 견적 전)에서 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식도 함께 주문할 수 있다는 안내와 간식 메뉴판을 한 대화에 한 번 붙임(이슈 #84)
       // 세트를 이미 정해 견적을 받은 답에는 붙이지 않음(선택 질문을 반복하지 않게). 간식은 권하기만 하고 견적에 넣지 않음
@@ -1654,13 +1654,13 @@ module.exports = async function handler(req, res) {
         }
         const snackShown = /menu-snack-chat\.jpg/.test(reply) || messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-snack-chat\.jpg/.test(m.content));
         if (!snackShown) {
-          reply += (/간식/.test(reply) ? '' : '\n\n커피와 함께 간식도 같이 주문하실 수 있어요. 커피에는 츄러스를 곁들이는 조합을 추천드려요(다른 간식으로 고르셔도 돼요).') + '\n\n![간식·분식·디저트 메뉴판](/menu-snack-chat.jpg)';
+          reply += (/간식/.test(reply) ? '' : '\n\n커피와 함께 간식도 같이 주문하실 수 있어요. 커피에는 츄러스를 곁들이는 조합을 추천드려요(다른 간식으로 고르셔도 돼요).') + '\n\n![간식·분식·디저트 메뉴판](/images/menus/menu-snack-chat.jpg)';
           meta.snackSuggest = true;
         }
         // 클래식 15종 메뉴판도 함께(12-01 실무 검수) — 한 대화에 한 번
         if (!/menu-coffee-classic-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-classic-chat\.jpg/.test(m.content))) {
-          const img = '![커피·음료 15종 메뉴판](/menu-coffee-classic-chat.jpg)';
-          reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\(\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
+          const img = '![커피·음료 15종 메뉴판](/images/menus/menu-coffee-classic-chat.jpg)';
+          reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\((?:\/images\/menus)?\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
         }
       }
       // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
@@ -1958,7 +1958,7 @@ module.exports = async function handler(req, res) {
         const stripped = stripBannerEx(reply);
         if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
         if (inqType === 'catering' && !english && (asked || (firstQuote && !hadEx))) {
-          reply = reply.replace(/\n*!\[[^\]]*\]\(\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
+          reply = reply.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
           reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
         }
       }

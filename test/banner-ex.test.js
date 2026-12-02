@@ -30,13 +30,13 @@ async function run({ messages, script, state }) {
   return (res.body && res.body.reply) || '';
 }
 const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
-const PICS = /!\[9호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/banner-ex-t09-sides-chat\.jpg\) !\[9호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/banner-ex-t09-custom-chat\.jpg\) !\[12호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/banner-ex-t12-sides-chat\.jpg\) !\[12호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/banner-ex-t12-custom-chat\.jpg\)/;
+const PICS = /!\[9호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/images\/banners\/banner-ex-t09-sides-chat\.jpg\) !\[9호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/images\/banners\/banner-ex-t09-custom-chat\.jpg\) !\[12호 차량 예시 — 좌·우만 기본 디자인\(상단·중앙은 행사 디자인\)\]\(\/images\/banners\/banner-ex-t12-sides-chat\.jpg\) !\[12호 차량 예시 — 4곳 모두 고객 행사 디자인\]\(\/images\/banners\/banner-ex-t12-custom-chat\.jpg\)/;
 const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-12', startTime: '14:00', powerAvailable: true };
-const QUOTE = '- 베이직세트(커피음료 7종) 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)\n\n트럭에 행사용 현수막을 붙여 드려요. 상단·중앙은 서비스로 들어가요. 그 외에 좌·우 옆면이나 X배너에도 현수막을 다실 생각 있으세요? 추가는 1장당 20,000원이에요.\n![푸드트럭 현수막 위치 안내](/banner-guide-chat.jpg)';
+const QUOTE = '- 베이직세트(커피음료 7종) 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)\n\n트럭에 행사용 현수막을 붙여 드려요. 상단·중앙은 서비스로 들어가요. 그 외에 좌·우 옆면이나 X배너에도 현수막을 다실 생각 있으세요? 추가는 1장당 20,000원이에요.\n![푸드트럭 현수막 위치 안내](/images/banners/banner-guide-chat.jpg)';
 
 test('사진 파일: 채팅용·확대용 8개가 있고 채팅용은 150KB 이하', () => {
   for (const v of ['t09', 't12']) for (const k of ['sides', 'custom']) {
-    const chat = path.join(__dirname, '..', `banner-ex-${v}-${k}-chat.jpg`), zoom = path.join(__dirname, '..', `banner-ex-${v}-${k}-zoom.jpg`);
+    const chat = path.join(__dirname, '..', 'images', 'banners', `banner-ex-${v}-${k}-chat.jpg`), zoom = path.join(__dirname, '..', 'images', 'banners', `banner-ex-${v}-${k}-zoom.jpg`);
     assert.ok(fs.existsSync(chat) && fs.existsSync(zoom), chat);
     assert.ok(fs.statSync(chat).size < 150 * 1024, 'chat size ' + chat);
     assert.ok(fs.statSync(zoom).size < 450 * 1024, 'zoom size ' + zoom);
@@ -56,7 +56,7 @@ test('이미 보여 준 대화에서 수량만 바꾸면 다시 붙이지 않고
   const first = await run({ messages: [U('베이직 200잔 12월 12일 강남구 14시, 전기 돼요. 010-5555-0199')], script: [tool('calculate_quote', CALC), text(QUOTE)] });
   const msgs = [U('베이직 200잔 12월 12일 강남구 14시, 전기 돼요. 010-5555-0199'), A(first), U('300잔으로 늘려 주세요')];
   const r = await run({ messages: msgs, script: [tool('calculate_quote', Object.assign({}, CALC, { items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] })),
-    text('**합계 1,150,000원** (확정 전 예상 금액)\n![9호 차량 예시 — 좌·우만 기본 현수막](/banner-ex-t09-sides-chat.jpg)')] });
+    text('**합계 1,150,000원** (확정 전 예상 금액)\n![9호 차량 예시 — 좌·우만 기본 현수막](/images/banners/banner-ex-t09-sides-chat.jpg)')] });
   assert.doesNotMatch(r, /banner-ex-/);
   assert.doesNotMatch(r, /기본 현수막 디자인으로 준비/);
 });
