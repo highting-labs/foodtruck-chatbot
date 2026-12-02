@@ -195,7 +195,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 우유 음료를 묻기만 한 턴(12-02 사용자 결정): 추가 금액이 붙는 세트를 한 줄로 — 모델이 빠뜨려도
   {
     const lu = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
-    if (!english && milkQuestion(lu) && !/한 단계 위|위 세트|간편세트\s?(1잔\s?)?가격|베이직세트\s?(1잔\s?)?가격/.test(reply)) {
+    if (!english && milkQuestion(lu) && !reply.includes('실속세트 → 간편세트 가격')) {
       const ms = (await getMenuData()).menus || [], p = (k) => { const m = ms.find((x) => x.name.startsWith(k + '세트')); return m ? ` 1잔 ${Number(m.price).toLocaleString('ko-KR')}원` : ''; };
       reply = reply.replace(/\s*$/, '') + `\n\n기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요: 실속세트 → 간편세트 가격(${p('간편').trim() || '메뉴판 가격'}), 간편세트 → 베이직세트 가격(${p('베이직').trim() || '메뉴판 가격'}). 베이직·클래식 세트는 운영 매니저가 확인해서 안내드려요.`;
       meta.milkPriceLineGuard = true;

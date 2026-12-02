@@ -109,14 +109,17 @@ const MILK = /라떼|마끼아또|마키아토|모카|초코|밀크|우유|카�
 function milkWish(userTexts) {
   let out = [];
   const ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/, WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
-  const DROP = /빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/;
+  const DROP = /빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/, DROP_CMD = /빼\s?(고|주|줘)|빼요|제외해\s?(주|줘)|제외하고|빼시고/;
   for (const t of (userTexts || []).map((x) => String(x || ''))) {
     // 세트 기본 구성으로 돌아오면("기본 구성으로 해 주세요") 앞서 원한 우유 음료를 지움 — drinkRequest의 DRINK_RESET과 같은 기준(Codex 리뷰 #156)
     if (DRINK_RESET.test(t) && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t)) { out = []; continue; }
-    if (!drinkTokens(t).some((d) => MILK.test(d))) continue;
-    if (ASK.test(t) && !WANT.test(t)) continue;   // 묻기만 함("아메리카노 대신 카페라떼도 되나요?" 포함 — Codex 리뷰 #156)
+    // 문장별로 봄 — "바닐라라떼는 빼 주세요. 전기는 필요한가요?"처럼 다른 질문이 붙어도 빼기는 반영(Codex 리뷰 #160)
+    for (const sn of t.split(/(?<=[.?!])\s+|\n+/)) {
+    if (!drinkTokens(sn).some((d) => MILK.test(d))) continue;
+    if (ASK.test(sn) && !WANT.test(sn) && !DROP_CMD.test(sn)) continue;   // 묻기만 함("아메리카노 대신 카페라떼도 되나요?" 포함 — Codex 리뷰 #156)
     // "카페라떼는 빼고 바닐라라떼 넣어 주세요"처럼 빼기와 넣기가 한 말에 있으면 마디별로(Codex 리뷰 #156)
-    for (const c of t.split(/(?<=빼고|빼시고|제외하고|없이)\s+/)) {
+    for (const c of sn.split(/(?<=빼고|빼시고|제외하고|없이)\s+/)) {
+      if (ASK.test(c) && !WANT.test(c) && !DROP.test(c)) continue;   // "카페라떼는 빼고 바닐라라떼도 되나요?"의 뒷마디는 질문
       const found = drinkTokens(c).filter((d) => MILK.test(d));
       const swap = c.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || c.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
       if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
@@ -129,6 +132,7 @@ function milkWish(userTexts) {
       if (DROP.test(c)) { out = out.filter((d) => !found.includes(d)); continue; }
       found.forEach((d) => { if (!out.includes(d)) out.push(d); });
     }
+    }
   }
   return out;
 }
@@ -140,8 +144,15 @@ const MILK_ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|�
 const MILK_WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
 function milkQuestion(t) {
   t = String(t || '');
-  const m = t.match(MILK_WORD);
-  return m && MILK_ASK.test(t) && !MILK_WANT.test(t) ? m[0] : null;
+  if (milkWish([t]).length || /빼\s?(주|줘)|빼요|제외해\s?(주|줘)/.test(t)) return null;   // 바꾸거나 빼 달라고 정한 말은 질문이 아님(milkWish와 같은 기준)
+  const s = t.split(/(?<=[.?!])\s+|\n+/).find((x) => MILK_WORD.test(x) && MILK_ASK.test(x) && !MILK_WANT.test(x));
+  if (!s) return null;
+  const ws = s.match(new RegExp(MILK_WORD.source, 'g'));
+  return ws[ws.length - 1];
+}
+// 우유 음료를 묻는 마디를 뺀 나머지(같은 말에 날짜·인분 등 다른 변경이 있는지 볼 때 — 리뷰 #161: 숫자만 있으면 질문 차단을 건너뛰던 일)
+function nonMilkPart(t) {
+  return String(t || '').split(/(?<=[.?!,])\s+|\n+|(?<=고|며|는데|구요)\s+/).filter((c) => !MILK_WORD.test(c)).join(' ').trim();
 }
 function milkAskPending(userTexts) {
   const ts = (userTexts || []).map((x) => String(x || ''));
@@ -154,4 +165,4 @@ function milkAskPending(userTexts) {
   return { word, now: later.length === 0, next: later.length === 1 };
 }
 
-module.exports = { milkQuestion, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };
+module.exports = { milkQuestion, nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };
