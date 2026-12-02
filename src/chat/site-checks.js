@@ -22,6 +22,6 @@ function trucksAsked(text) {
   return n;
 }
 const SITE_MARK = '🚚 트럭 배치:';
-const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}이 들어갈 평평한 공간이 필요해요. 경사가 심한 곳에서는 진행할 수 없어요. 경사나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
+const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}까지 올라가요. 이 크기가 들어갈 평평한 공간이 필요해요. 경사가 심한 곳에서는 진행할 수 없어요. 경사나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
 
 module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked };
