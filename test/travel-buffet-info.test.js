@@ -227,4 +227,11 @@ test('6차 P2: 출장비와 다른 질문을 함께 받은 답 — 모델이 쓴
   assert.match(r.reply, /실내부스는 행사 1건당 1회/);
   for (const g of ['서울·경기남부', '경상남도권', '제주·섬지역권', '전라남도권']) assert.equal(r.reply.split(g).length - 1, 1, `${g}: ${r.reply}`);
   assert.equal((r.reply.match(/출장비\(차량 1대 기준\)/g) || []).length, 1);
+  // 테스터 #173-6 실제 모델 답: "지역별 출장비" 제목, 권역 이름을 줄여 씀("제주·섬지역"), "별도로 안내"
+  const real = '실내부스는 행사 1건당 1회 비용이에요.\n\n**지역별 출장비 (차량 1대 기준)**\n- 서울·경기남부: 100,000원\n- 천안·아산: 120,000원\n- 제주·섬지역: 담당자가 별도로 안내해 드려요\n\n실내부스 외에 궁금한 점이 있으면 말씀해 주세요.';
+  const r2 = await run(t, [user('전국 출장비 알려 주시고 실내부스 가격도 궁금해요')], { script: [modelText(real)] });
+  assert.doesNotMatch(r2.reply, /지역별 출장비|제주·섬지역:|별도로 안내해/);
+  assert.equal((r2.reply.match(/출장비\(차량 1대 기준\)/g) || []).length, 1);
+  assert.match(r2.reply, /실내부스는 행사 1건당 1회/);
+  assert.match(r2.reply, /궁금한 점이 있으면/);
 });

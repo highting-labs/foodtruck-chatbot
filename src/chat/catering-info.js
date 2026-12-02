@@ -60,9 +60,10 @@ function cateringInfo({ text, travel, previousRegion, english, prevBot }) {
 
 // 출장비와 다른 질문을 함께 받은 답: 서버가 보드 출장비 표를 붙이므로 모델이 직접 쓴 권역별 출장비 줄·제목은 뺌(6차 검수 P2: 전국 출장비 목록이 두 번 나옴)
 function withTravelBlock(reply, block, travel) {
-  const names = Object.keys(travel || {});
-  const row = (l) => names.some((n) => l.includes(n)) && /\d[\d,]*\s*원|별도\s*(?:문의|안내)|KRW/i.test(l);
-  const head = (l) => /^\s*(?:#+\s*)?\**\s*(?:권역별\s*)?출장비[^\n]{0,24}?\**\s*:?\s*$/.test(l);
+  // 모델은 권역 이름을 줄여 쓰기도 함("제주·섬지역", "제주") — 끝의 '권'을 뗀 이름과 '·' 앞 이름도 봄. 목록 줄(-·•·번호·표)이고 금액·별도 안내가 있을 때만 뺌(테스터 #173-6)
+  const names = [...new Set(Object.keys(travel || {}).flatMap((n) => [n, n.replace(/권$/, ''), n.split('·')[0]]))].filter((n) => n.length >= 2);
+  const row = (l) => /^\s*(?:[-·•*]|\d+[.)]|\|)/.test(l) && names.some((n) => l.includes(n)) && /\d[\d,]*\s*원|별도|담당자|문의|KRW/i.test(l);
+  const head = (l) => /^\s*(?:#+\s*)?\**\s*(?:(?:권역|지역)\s*별\s*|전국\s*)?출장비[^\n]{0,24}?\**\s*:?\s*$/.test(l);
   const kept = String(reply || '').split('\n').filter((l) => !row(l) && !head(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return [kept, block].filter(Boolean).join('\n\n');
 }
