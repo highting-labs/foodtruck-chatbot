@@ -20,7 +20,7 @@ const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
 const { LEAD_FAIL, leadMark, leadState, looksLikeChange } = require('../src/chat/lead-marks.js');
-const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart } = require('../src/chat/request-parsers.js');
+const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
@@ -217,6 +217,11 @@ module.exports = async function handler(req, res) {
             // 접수된 대화에서 손님이 우유 음료를 묻기만 함("라떼도 되나요?") — 변경 요청으로 보내지 않음(12-02 사용자 결정). 다음 말에서 정하지 않으면 서버가 문의로 전달
             meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'skipped_milk_question' }); meta.milkQuestionGuard = true;
             out = { status: 'not_sent', message: '[봇에게] 손님은 음료를 묻기만 했어요. 접수 변경으로 보내지 않았어요 — 질문에만 답하고 "접수"·"전달"이라는 말은 쓰지 마세요.' };
+          } else if (tu.name === 'submit_lead' && !leadDraft && inState.cond && inState.cond.sub && !calcs.some((c) => c && c.status === 'ok')
+            && milkWish(allUserTexts).join('|') !== milkWish(allUserTexts.slice(0, -1)).join('|')) {
+            // 이번 말에서 우유 음료를 넣거나 빼서(기본 구성 복귀 포함) 구성이 바뀌었는데 다시 계산하지 않고 접수 — 알림 명세가 직전 견적(바뀌기 전 금액)으로 나가던 일(6차 검수 P1-2: 복귀 후 상단 760,000원·명세 800,000원)
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'need_recalc' }); meta.milkRecalcGuard = true;
+            out = { status: 'not_sent', message: '[봇에게] 손님이 이번 말에서 음료 구성을 바꿔서(우유 음료 넣기·빼기) 앞선 견적과 금액이 달라요. 아직 접수하지 않았어요. 먼저 calculate_quote로 바뀐 구성의 견적을 다시 계산하고, 그 결과로 submit_lead를 다시 부르세요.' };
           } else if (tu.name === 'submit_lead') {
             const input = cleanLead(tu.input);   // 손님이 넣은 값 정리(문자·시트·보드 기록 모두 이 값)
             const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수

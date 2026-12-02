@@ -96,9 +96,11 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   // 5종·6종처럼 메뉴판에 없는 가짓수 요청(drinkBasis)은 이미 담당자 확인·임시 견적(12-01 실무 검수)이라 여기서 가격을 올리지 않음 — 그 구성 전체를 담당자가 정함
   { const milk = drinkBasis ? [] : milkWish(allUserTexts); if (milk.length && (cin.items || []).some((it) => isSet(it.name))) cin.milkDrinks = milk; else delete cin.milkDrinks;
     // 모델이 우유 음료 때문에 세트를 한 단계 위(간편→베이직 등)로 바꿔 넣으면 직전 견적의 세트로 되돌림 — 세트 이름·가짓수는 그대로, 가격은 엔진이 위 세트 가격으로(테스터 G27-2-add)
+    // 손님이 이번 말에서 그 위 세트를 직접 고른 경우("베이직세트 7종으로 바꾸고 바닐라라떼 넣어 주세요")는 되돌리지 않음(6차 검수 P1-3)
     const UP = { 실속: '간편', 간편: '베이직' }, prev = ((inState.cond && inState.cond.items) || []).filter((it) => isSet(it.name));
+    const chose = (k) => new RegExp(UP[k] + '\\s?(세트|\\(?\\d\\s?종|으로|로)').test(String((lastUser && lastUser.content) || ''));
     if (cin.milkDrinks) cin.items = cin.items.map((it) => {
-      const from = prev.find((p) => { const k = Object.keys(UP).find((x) => String(p.name).startsWith(x)); return k && String(it.name).startsWith(UP[k]) && !cin.items.some((c) => c.name === p.name); });
+      const from = prev.find((p) => { const k = Object.keys(UP).find((x) => String(p.name).startsWith(x)); return k && String(it.name).startsWith(UP[k]) && !cin.items.some((c) => c.name === p.name) && !chose(k); });
       if (!from) return it;
       meta.milkSetRevert = { from: it.name, to: from.name };
       return Object.assign({}, it, { name: from.name });
