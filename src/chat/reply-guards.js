@@ -1,13 +1,12 @@
 // src/chat/reply-guards.js — 최종 답 조립·보정(도구 전 글 합치기, 지어낸 금액·연락처 재요청·중복 문장 빼기, 배식 시간·세트 메뉴판·희망 구성 줄 보장 등)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { amounts } = require('../notification/quote-spec.js');
-const { knowledgeText } = require('../knowledge/knowledge.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion } = require('./request-parsers.js');
 
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
 // 걸린 보정은 meta에 표시(상담 기록에서 찾을 수 있게). 바깥으로 보내는 것은 없음(메뉴판 읽기만).
-async function polishReply({ calcs, convo, data, english, gate, menuText, messages, meta, own, powerUnknownSaid, preTexts }) {
+async function polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts }) {
   // 도구 없이 바로 답한 경우 → 최종 답변 반환
   // 도구 전에 쓴 글 중 마지막 답에 이미 같은 말이 있는 문장은 뺌(같은 합계·"접수됐어요"가 두 번 보이던 문제)
   const finalText = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -43,7 +42,8 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, messag
       if (Number(n) > 0) [1, 0.1].forEach((k) => known.add(Math.round(Number(n) * k)));   // 부가세 액수(10%)까지만 — 부가세 포함 금액은 손님에게 말하지 않음(대표 결정 11-25)
     }));
     messages.forEach((m) => addNums(typeof m.content === 'string' ? m.content : ''));
-    addNums(menuText); addNums(knowledgeText(await getMenuData()));
+    // 같은 상담 턴에 모델에게 전달한 지식과 메뉴판을 금액 검증에도 사용한다(#155).
+    addNums(menuText); addNums(knowledge);
     let dropped = false;
     const cleaned = reply.split('\n').map((line) => {
       if (!amounts(line).some((n) => n >= 100000 && !known.has(Math.round(n)))) return line;
