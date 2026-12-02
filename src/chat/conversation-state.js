@@ -68,7 +68,7 @@ async function readConversation({ req, messages, meta }) {
   const boothFee = ((await getMenuData()).fees || {}).booth;
   const siteNote = [
     ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음).${boothChanged ? ` ★ 손님이 이번 말에서 부스 수를 ${boothQty}개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러(extras 실내부스 qty ${boothQty}) 바뀐 금액으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달).` : ''} 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
-    ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳은 배치가 어려울 수 있어 현장 확인이 필요하다고 하세요. 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
+    ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳에서는 진행할 수 없고, 경사가 있으면 현장 확인이 필요하다고 하세요(12-02 실무 확정). 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
   ];
   // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
   const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);

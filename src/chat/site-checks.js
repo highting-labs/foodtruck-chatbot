@@ -9,6 +9,6 @@ const ENTRY_SAID = /지하\s?주차장|높이\s?제한|진입\s?(높이|제한|�
 const TRUCK_SPEC = '1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙(옆면)을 열면 약 5m';
 const INDOOR_CHECK = ['행사장에서 트럭 세울 곳(주차장)까지 거리', '엘리베이터·카트(구르마)로 짐을 옮길 수 있는지', '높이 약 3m 탑차가 들어가 주차할 수 있는지(주차 지원 여부)', '실내 220V 전기 사용 가능 여부(실내에서는 발전기 소음·매연 때문에 발전기 사용이 어려움)'];
 const SITE_MARK = '🚚 트럭 배치:';
-const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}이 들어갈 평평한 공간이 필요해요. 경사가 심하거나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
+const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}이 들어갈 평평한 공간이 필요해요. 경사가 심한 곳에서는 진행할 수 없어요. 경사나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
 
 module.exports = { INDOOR_SAID, BOOTH_N, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE };

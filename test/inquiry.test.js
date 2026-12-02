@@ -263,3 +263,31 @@ test('케이터링 회귀: 단서 없는 보통 문의는 분류 호출 없이 �
   assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
   assert.equal(r.body.state, undefined);
 });
+
+test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌탈 상담에만 안내하고 다른 유형에는 금액이 없음', () => {
+  const rental = inquiry.systemFor('rental_event');
+  assert.match(rental, /1일 1,000,000원/);
+  assert.match(rental, /랩핑 비용 3,500,000원이 따로/);
+  assert.match(rental, /최소 2주 전/);
+  assert.match(rental, /합계는 계산하지 않습니다/);
+  assert.match(rental, /사례 사진은 아직 없으니/);
+  for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /1,000,000원|3,500,000원/, t);
+  assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /1,000,000원|3,500,000원/);
+  // 렌탈 금액 안내 줄은 케이터링 누출로 지워지지 않음
+  const r = inquiry.stripCatering('차량 렌탈은 1일 1,000,000원이고, 랩핑을 원하시면 랩핑 비용 3,500,000원이 따로 들어요.', 'rental_event');
+  assert.equal(r.hit, false);
+  assert.match(r.reply, /3,500,000원/);
+});
+
+test('기업 렌탈 비용을 안내한 답에 문의 기한이 없으면 서버가 한 줄 붙임(테스터 G22-rental 1턴), 있으면·다른 유형이면 그대로', async () => {
+  const fee = '차량 렌탈은 1일 1,000,000원이고, 랩핑을 원하시면 랩핑 비용 3,500,000원이 따로 들어요.';
+  assert.match(inquiry.withRentalLeadTime(fee, 'rental_event', 'ko'), /최소 2주 전에 문의/);
+  const has = fee + ' 기업 렌탈은 최소 2주 전에 문의해 주세요.';
+  assert.equal(inquiry.withRentalLeadTime(has, 'rental_event', 'ko'), has);
+  assert.equal(inquiry.withRentalLeadTime('일자와 장소를 알려 주세요.', 'rental_event', 'ko'), '일자와 장소를 알려 주세요.');
+  assert.equal(inquiry.withRentalLeadTime(fee, 'sales', 'ko'), fee);
+  // handler 끝까지: 렌탈 상담 답에 기한 줄이 붙고 meta 표시
+  const r = await run({ messages: [U('회사 홍보 팝업으로 푸드트럭 차량 렌탈 비용이 어떻게 되나요?')], state: { type: 'rental_event' }, script: [text(fee + '\n\n일자와 장소를 알려 주세요.')] });
+  assert.match(r.reply, /최소 2주 전에 문의해 주셔야 해요/);
+  assert.equal((r.reply.match(/2주/g) || []).length, 1);
+});

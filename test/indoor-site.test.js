@@ -77,6 +77,7 @@ test('#136: 첫 항목별 견적에 트럭 배치 조건 한 줄(규격 약 값�
   const first = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 공원 14시 전기 돼요. ${PHONE}`)], state: { type: 'catering' }, script: [CALC(), text('**합계 760,000원** (확정 전 예상 금액)')] });
   assert.match(first.reply, /🚚 트럭 배치: 1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙\(옆면\)을 열면 약 5m/);
   assert.match(first.reply, /현장 확인 후 안내/);
+  assert.match(first.reply, /경사가 심한 곳에서는 진행할 수 없어요/);   // 12-02 실무 확정: 심한 경사는 진행 불가
   const second = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 공원 14시 전기 돼요. ${PHONE}`), A(first.reply), U('300잔으로 바꾸면요?')], state: first.body.state,
     script: [CALC({ items: [{ name: SET4, servings: 300 }] }), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
   assert.doesNotMatch(second.reply, /🚚 트럭 배치/);
@@ -92,6 +93,7 @@ test('#136: 경사·지하 주차장 이야기를 하면 모델에게 규격(약
   const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구, 14시 전기 돼요. 행사장 가는 길이 경사가 좀 있고 지하 주차장으로 들어가야 해요. ${PHONE}`)], state: { type: 'catering' },
     script: [CALC(), tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('**합계 760,000원** (확정 전 예상 금액)')] });
   assert.match(r.sys, /경사·진입 높이·지하 이야기를 했어요/);
+  assert.match(r.sys, /경사가 심한 곳에서는 진행할 수 없고/);
   assert.match(r.sys, /경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요/);
   assert.match(r.calls.sms[0], /⚠ 배치 조건 언급\(경사·진입 높이·지하\) — 현장 확인 필요/);
   assert.match(r.calls.sms[0], /빈 칸:[^\n]*배치 공간\(경사·진입 높이\)/);
