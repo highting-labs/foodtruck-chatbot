@@ -243,6 +243,16 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\((?:\/images\/menus)?\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
     }
   }
+  // 메뉴판 사진 사이에 낀 글은 첫 사진 위로 올림 — 사진 사이 문장(간식 추천 등)은 손님이 모르고 지나감(사용자 검수 12-02). 사진 순서는 그대로
+  {
+    const paras = reply.split(/\n{2,}/), isImg = (p) => /^!\[[^\]]*\]\([^)]*\/menus\/[^)]+\)$/.test(p.trim());
+    const first = paras.findIndex(isImg), last = paras.length - 1 - [...paras].reverse().findIndex(isImg);
+    if (first >= 0 && last > first && paras.slice(first, last + 1).some((p) => !isImg(p))) {
+      const mid = paras.slice(first, last + 1);
+      reply = [...paras.slice(0, first), ...mid.filter((p) => !isImg(p)), ...mid.filter(isImg), ...paras.slice(last + 1)].join('\n\n');
+      meta.menuTextAboveImages = true;
+    }
+  }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
   const PHONE_OK = /전화|통화|연락\s?(이|을|도)?\s?(안|없|못|주)|급(해|하|한|히)|번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|삭제|지워|대표\s?번호|사무실\s?번호|고객\s?센터|(연락처|번호)\s?(좀|뭐|알려|어떻게|있)/;
