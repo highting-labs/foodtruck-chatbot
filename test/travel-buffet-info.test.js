@@ -185,3 +185,46 @@ test('경기 광주는 서울·경기남부(12-02 확정), "광주"만·광주�
   assert.ok(r.reply.includes('서울·경기남부'));
   assert.doesNotMatch(r.reply, /전라남도권/);
 });
+
+// ── 6차 사용자 검수 P1-4: "출장비"라는 말이 빠진 후속 질문도 출장비 문맥 유지 ──
+test('6차 P1-4: 전국 → 부산 중구 → 충남 천안시 → 경기 광주 오포읍 → "광주광역시는 얼마인가요?" — 출장비라는 말 없이도 같은 권역 판정으로 답함', async (t) => {
+  const assistant = (content) => ({ role: 'assistant', content });
+  const fee = (g) => { const v = rows.find((x) => x.name === g).unit_price; return v >= 0 && v !== null ? won(v) : null; };
+  const msgs = [user('전국 출장비 알려 주세요')];
+  const first = await run(t, msgs);
+  msgs.push(assistant(first.reply));
+  for (const [ask, group, not] of [['부산 중구는요?', '경상남도권'], ['충남 천안시는?', '천안·아산', '충청도권'], ['경기도 광주시 오포읍은 얼마예요?', '서울·경기남부', '전라남도권'], ['광주광역시는 얼마인가요?', '전라남도권', '서울·경기남부']]) {
+    msgs.push(user(ask));
+    const r = await run(t, msgs);
+    assert.ok(r.reply.includes(group), `${ask} → ${r.reply}`);
+    if (fee(group)) assert.ok(r.reply.includes(fee(group)), r.reply);
+    if (not) assert.doesNotMatch(r.reply, new RegExp(not));
+    assert.equal(r.calls.model.length, 0);   // 서버가 보드 출장비로 답함(모델이 문맥 없이 추측하지 않음)
+    assert.equal(r.calls.leads.length, 0);
+    msgs.push(assistant(r.reply));
+  }
+  // 실제 보드 사본 기준 금액: 광주광역시 = 전라남도권 300,000원
+  const { cateringInfo } = require('../src/chat/catering-info.js');
+  const real = Object.fromEntries(snapshot.rows.filter((r) => r.category === '출장비').map((r) => [r.name, r.unit_price]));
+  assert.match(cateringInfo({ text: '광주광역시는 얼마인가요?', travel: real, prevBot: msgs[msgs.length - 3].content }).reply, /전라남도권\*\* — 300,000원/);
+});
+
+test('6차 P1-4 경계: 직전 답이 출장비 안내가 아니거나 견적 답이면, 또는 지역이 없거나 견적 요청이면 후속 출장비로 보지 않음', () => {
+  const { cateringInfo } = require('../src/chat/catering-info.js');
+  const travel = Object.fromEntries(rows.filter((r) => r.category === '출장비').map((r) => [r.name, r.unit_price]));
+  const travelPrev = '**출장비(차량 1대 기준)**\n- **서울·경기남부** — 100,000원';
+  assert.equal(cateringInfo({ text: '광주광역시는 얼마인가요?', travel, prevBot: '간편세트는 4종 음료예요.' }), null);
+  assert.equal(cateringInfo({ text: '광주광역시는 얼마인가요?', travel, prevBot: '- 출장비(서울·경기남부) — 100,000원\n**합계 760,000원**' }), null);
+  assert.equal(cateringInfo({ text: '감사합니다', travel, prevBot: travelPrev }), null);
+  assert.equal(cateringInfo({ text: '광주광역시 간편세트 200잔 견적 내 주세요', travel, prevBot: travelPrev }), null);
+  assert.equal(cateringInfo({ text: '광주는요?', travel, prevBot: travelPrev }).mixed, false);
+});
+
+test('6차 P2: 출장비와 다른 질문을 함께 받은 답 — 모델이 쓴 출장비 목록은 빼고 보드 출장비 표 한 번만', async (t) => {
+  const own = '실내부스는 행사 1건당 1회 비용이에요.\n\n**출장비(차량 1대 기준)**\n- 서울·경기남부: 100,000원\n- 경상남도권: 300,000원\n- 제주·섬지역권: 별도 문의';
+  const r = await run(t, [user('전국 출장비 알려 주시고 실내부스 가격도 궁금해요')], { script: [modelText(own)] });
+  assert.equal(r.calls.model.length, 1);
+  assert.match(r.reply, /실내부스는 행사 1건당 1회/);
+  for (const g of ['서울·경기남부', '경상남도권', '제주·섬지역권', '전라남도권']) assert.equal(r.reply.split(g).length - 1, 1, `${g}: ${r.reply}`);
+  assert.equal((r.reply.match(/출장비\(차량 1대 기준\)/g) || []).length, 1);
+});
