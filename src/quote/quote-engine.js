@@ -26,7 +26,8 @@ const REGION_KEYWORDS = {
 // 이름에 다른 지역 글자가 섞여 키워드로 잘못 잡힐 수 있는 행사장 → 실제 소재 시(근거 있는 매핑만, 4차 검수 TC-03). 키워드보다 먼저 봄
 // 예: 강남대학교는 서울 강남이 아니라 경기 용인시 기흥구에 있음
 const VENUE_CITY = { '강남대학교': '용인', '강남대': '용인' };
-const SHARED_DISTRICTS = new Set(['중구', '강서']);   // 서울·부산·인천 등에서 겹치는 이름으로 권역을 정하지 않는다.
+const SHARED_DISTRICTS = new Set(['중구', '강서']);
+const PROVINCE_WORDS = new Set(['충청', '충남', '충북', '강원', '전북', '전남', '경북', '경남']);   // 도 이름 — 도시 이름보다 뒤로   // 서울·부산·인천 등에서 겹치는 이름으로 권역을 정하지 않는다.
 function resolveRegion(travel, input) {
   if (!input) return null;
   const text = String(input).trim();
@@ -38,13 +39,19 @@ function resolveRegion(travel, input) {
   const compact = text.replace(/\s+/g, '');
   const venue = Object.keys(VENUE_CITY).find((name) => compact.includes(name));
   const place = venue ? VENUE_CITY[venue] : text;
-  let best = null;
+  // 도 이름(충남·충청 등)은 도시 이름이 하나도 없을 때만 씀 — "충남 천안시"가 앞에 나온 '충남'으로 충청도권이 되던 일(리뷰 #166: 천안·아산 전용 출장비)
+  let best = null, bestProv = null;
   for (const [group, words] of Object.entries(REGION_KEYWORDS)) for (const word of words) {
     if (SHARED_DISTRICTS.has(word)) continue;
     const index = place.indexOf(word);
-    if (index >= 0 && (!best || index < best.index || (index === best.index && word.length > best.length))) best = { group, index, length: word.length };
+    if (index < 0) continue;
+    const cur = PROVINCE_WORDS.has(word) ? bestProv : best;
+    if (!cur || index < cur.index || (index === cur.index && word.length > cur.length)) {
+      if (PROVINCE_WORDS.has(word)) bestProv = { group, index, length: word.length };
+      else best = { group, index, length: word.length };
+    }
   }
-  return best?.group ?? null;
+  return (best || bestProv)?.group ?? null;
 }
 
 function travelFee(travel, group) {

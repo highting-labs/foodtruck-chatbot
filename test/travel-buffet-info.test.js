@@ -164,3 +164,14 @@ test('중복되는 구 이름만 있으면 권역이나 금액을 추측하지 �
   assert.match(r.reply, /행사 지역의 시·군/);
   assert.doesNotMatch(r.reply, /\d[\d,]*원/);
 });
+
+test('도 이름과 시 이름이 함께 있으면 시의 전용 권역(천안·아산)을 씀 — 안내·계산 모두(리뷰 #166)', async (t) => {
+  const { resolveRegion } = require('../src/quote/quote-engine.js');
+  const travel = Object.fromEntries(rows.filter((r) => r.category === '출장비').map((r) => [r.name, r.unit_price]));
+  for (const place of ['충남 천안시', '충청남도 아산시', '충남 천안시 서북구']) assert.equal(resolveRegion(travel, place), '천안·아산');
+  for (const [place, group] of [['충남 홍성군', '충청도권'], ['충북 청주', '충청도권'], ['강원도 원주시', '강원도권'], ['충남', '충청도권']]) assert.equal(resolveRegion(travel, place), group);
+  const r = await run(t, [user('충남 천안시 행사 출장비는 얼마인가요?')]);
+  assert.ok(r.reply.includes('천안·아산'));
+  assert.ok(r.reply.includes(won(rows.find((x) => x.name === '천안·아산').unit_price)));
+  assert.doesNotMatch(r.reply, /충청도권/);
+});
