@@ -32,7 +32,7 @@
 ### 1.2 파일 역할과 의존 관계
 ```
 index.html ─(브라우저)→ /lib/quote-calc.js, /api/menu, /api/notify, /api/chat
-chatbot.html ─→ /api/chat                                   (구 화면 — §5 확인 필요)
+chatbot.html ─→ /api/chat                                   (구 화면 — 12-02 지움, §5)
 
 api/chat.js ─→ basic-menu, capacity, chat-log, contact, inquiry, knowledge,
                lead-notify, menu-source, quote-calc, quote-engine, rate-limit, sheet-log, slack-alert
@@ -133,7 +133,7 @@ ai-research/          그대로
 ## 5. 중복·미사용 후보(삭제 전 확인 필요 — 이 PR에서는 지우지 않음)
 | 항목 | 내용 | 확인할 것 |
 |---|---|---|
-| `chatbot.html` | `index.html`에 대화 상담이 들어간 뒤 남은 옛 화면으로 보임 | 외부 링크·광고 랜딩에서 쓰는지(접속 기록) |
+| ~~`chatbot.html`~~ | **지움(2026-12-02).** 저장소·보드·홈페이지 코드와 공개 홈페이지 첫 화면에 거는 곳 없음, 7-06 뒤 수정 없음. 세션 번호를 안 보내 상담 기록에 남지 않고 연락처 카드도 못 띄우던 옛 화면 | 옛 주소는 `vercel.json`에서 `/`로 이동(308) |
 | `seasonNote()` | `lib/quote-engine.js`와 `lib/menu-source.js`에 같은 함수 | 2단계 뒤 하나로 |
 | 금액 직접 표기 | `lib/knowledge.js` 17줄, `api/chat.js` 12줄(예: 실내부스·발전기 안내) | 보드 메뉴판 값을 받아 쓰는 방식으로 바꿀 수 있는지 줄마다 확인(가격 원본은 보드) |
 | `banner-guide.jpg.png` | 3.4MB, 확장자 이중 | `index.html`이 씀 — 이름 정리는 3단계에서 주소 유지와 함께 |

@@ -21,7 +21,6 @@
 
 ```
 index.html        홈페이지 견적 화면 ([간편 견적] · [대화 상담] 탭)
-chatbot.html      예전 대화형 단독 화면 (지금은 안 씀)
 images/           menus(메뉴판) · banners(현수막 예시·배치도) · events(행사 사진) — 옛 루트 주소는 vercel.json 리라이트
 api/
   chat.js         대화 상담 (Claude 호출, 견적 계산 · 상담 접수 도구 실행)
