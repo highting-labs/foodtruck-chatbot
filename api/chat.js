@@ -4,9 +4,8 @@
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
 const { calculateQuote } = require('../src/quote/quote-engine.js');
-const { getMenuData, seasonNote } = require('../src/menu/menu-source.js');
-const { SYSTEM_KNOWLEDGE, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../src/knowledge/knowledge.js');
-const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, RULES: QRULES } = require('../src/quote/quote-calc.js');
+const { SYSTEM_KNOWLEDGE } = require('../src/knowledge/knowledge.js');
+const { RULES: QRULES } = require('../src/quote/quote-calc.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
@@ -14,13 +13,13 @@ const { alertFailure } = require('../src/notification/slack-alert.js');
 const { withUrgentEventGuidance } = require('../src/utils/urgent-event.js');
 const { handleLead } = require('../src/notification/lead.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
+const { polishReply } = require('../src/chat/reply-guards.js');
+const { finishReply } = require('../src/chat/reply-finish.js');
 const { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, roughAmount } = require('../src/chat/contact-card.js');
-const { LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, LEAD_MARK_ANY, fixDeliveredClaim, looksLikeChange, optionDecided } = require('../src/chat/lead-marks.js');
-const { BOOTH_N, SITE_MARK, SITE_LINE } = require('../src/chat/site-checks.js');
+const { LEAD_FAIL, leadMark, leadState, endsWithLeadMark, LEAD_MARK_ANY, fixDeliveredClaim, looksLikeChange, optionDecided } = require('../src/chat/lead-marks.js');
+const { BOOTH_N } = require('../src/chat/site-checks.js');
 const { STD_DRINK_COUNTS, drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
 const { cleanLeadValue, cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
-const { BANNER_EX_MARK, BANNER_EX_BLOCK, stripBannerEx } = require('../src/chat/banner-examples.js');
-const { amounts } = require('../src/notification/quote-spec.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
 // 대화 크기 제한 (비용·악용 방지): 손님 말 40번 넘으면 전화 안내, 한 말은 2,000자까지
@@ -626,218 +625,9 @@ module.exports = async function handler(req, res) {
       }
 
       await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
-      // 도구 없이 바로 답한 경우 → 최종 답변 반환
-      // 도구 전에 쓴 글 중 마지막 답에 이미 같은 말이 있는 문장은 뺌(같은 합계·"접수됐어요"가 두 번 보이던 문제)
-      const finalText = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-      const key = (s) => s.replace(/[\s*#😊🙂🎉😅📞👍✅!.,~?]/g, '');
-      const finalKey = key(finalText);
-      // 같은 내용을 다른 말로 두 번 쓴 문단 거르기: 두 글자 묶음 겹침 비율(같은 뜻 중복 0.7~0.8 / 다른 내용 0~0.1, 시험 대화로 잼)
-      const grams = (s) => { const k = key(s), g = new Set(); for (let j = 0; j < k.length - 1; j++) g.add(k.slice(j, j + 2)); return g; };
-      const finalGrams = finalText.split('\n').filter((l) => key(l).length >= 10).map(grams);
-      const nearDup = (l) => { const A = grams(l); if (A.size < 9) return false; return finalGrams.some((B) => { let n = 0; for (const x of A) if (B.has(x)) n++; return n / Math.min(A.size, B.size) >= 0.6; }); };
-      const ANNOUNCE = /접수|견적.{0,4}(나왔|뽑아|내\s*드릴)|계산해|확인해 드릴게요|정리해 드릴게요|감사해요!?$|감사합니다!?$/;
-      const keptPre = preTexts.map((p) => p.split('\n').filter((l) => {
-        const k = key(l); if (!k) return true;
-        // "접수할게요" 같은 알림 줄은 빼되, "네, 카드 결제 가능해요! 접수할게요"처럼 질문 답이 섞인 줄은 남김
-        if (ANNOUNCE.test(l.trim()) && l.trim().length < 60 && !/가능|돼요|됩니다|어려|안\s*돼|있어요|없어요/.test(l)) return false;
-        if (k.length >= 6 && finalKey.includes(k)) return false;
-        return !nearDup(l);   // 도구 전 글과 최종 글이 같은 내용이면 최종 글만
-      }).join('\n').trim()).filter(Boolean);
-      let reply = [...keptPre, finalText]
-        .join('\n\n')
-        .replace(/<br\s*\/?>/gi, '\n')                   // 답에 <br>이 글자 그대로 보이던 것
-        .replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, '')   // 채팅창에 그대로 보이는 구분선 줄 제거
-        .replace(/^\s*>\s?/gm, '')                       // 인용 기호(>)도 그대로 보여서 제거
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-      // 계산기 없이 지어낸 금액 막기(절대 규칙): 10만 원 이상 금액이 이번 계산 결과·앞선 답·손님 말·메뉴판·매뉴얼 어디에도 없으면 그 문장을 뺌
-      // (11-23 실무자 시험: "츄러스+회오리감자 100인분이면 약 40만 원 안팎" — 계산기 없이 어림한 틀린 금액)
-      {
-        const known = new Set();
-        const addNums = (s) => amounts(s).forEach((n) => [1, 0.1].forEach((k) => known.add(Math.round(n * k))));
-        // 연락처 카드 전(ask)에는 이번 계산 금액을 아무것도 인정하지 않고, 건너뛴 손님(range)에는 대략 금액 한 숫자만 — 항목 금액이 새지 않게
-        calcs.forEach((c) => (c._min ? [c.minimum, c.short] : c._gate === 'ask' ? [] : c._gate === 'range' ? c._rough : [c.subtotal, c.foodValue, c.minimum, c.short,
-          ...Object.values(c.costs || {}), ...(c.items || []).map((i) => i.amount)]).forEach((n) => {
-          if (Number(n) > 0) [1, 0.1].forEach((k) => known.add(Math.round(Number(n) * k)));   // 부가세 액수(10%)까지만 — 부가세 포함 금액은 손님에게 말하지 않음(대표 결정 11-25)
-        }));
-        messages.forEach((m) => addNums(typeof m.content === 'string' ? m.content : ''));
-        addNums(menuText); addNums(SYSTEM_KNOWLEDGE);
-        let dropped = false;
-        const cleaned = reply.split('\n').map((line) => {
-          if (!amounts(line).some((n) => n >= 100000 && !known.has(Math.round(n)))) return line;
-          const keep = line.split(/(?<=[.?!。])\s+/).filter((sen) => !amounts(sen).some((n) => n >= 100000 && !known.has(Math.round(n))));
-          dropped = true;
-          return keep.length ? keep.join(' ') : null;
-        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (dropped && calcs.some((c) => c._gate)) {
-          reply = cleaned;   // 카드 문장·대략 금액 안내가 뒤에 붙으므로 "계산해 드릴게요" 문장은 붙이지 않음
-          meta.amountGuard = true;
-        } else if (dropped) {
-          // 부가세 포함 금액을 물은 답에서 빠진 것이면 부가세 안내 문장으로(계산해 드린다는 말은 맞지 않음)
-          const vatAsk = /부가세|vat|tax/i.test(String((messages[messages.length - 1] || {}).content || ''));
-          reply = (cleaned ? cleaned + '\n\n' : '') + (vatAsk ? (english ? 'All amounts exclude VAT. The 10% VAT is listed separately on the written quote.' : '안내 금액은 모두 부가세 별도예요. 부가세 10%는 견적서에 따로 적어 드려요.') : english ? 'Once the menu and quantity are set, I will calculate the exact amount right away.' : '메뉴와 인분을 정해 주시면 정확한 금액은 계산기로 바로 계산해 드릴게요.');
-          meta.amountGuard = true;   // 상담 기록에서 이 장치가 걸린 답을 찾을 수 있게
-        }
-      }
-      // 조율·확인이 필요한 답은 접수로 이어지게(전화로 넘기지 않음): 아직 번호를 안 받았고 이번 대화에서 연락처를 물은 적도 없으면 한 줄 붙임
-      // (규칙 글만으로는 "인원·지역 알려 주세요"로 끝나는 경우가 있어 서버에서 보장)
-      const userTexts = convo.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content).join(' ');
-      const hasPhone = own.phones.length > 0 || own.emails.length > 0 || meta.lead;   // 이메일·회사 유선도 연락처로 봄
-      const askedBefore = messages.some((m) => m.role === 'assistant' && /연락처|1877-6901/.test(String(m.content || '')));
-      // "담당자 확인" 말이 목록 줄(- · •)에만 있으면 원칙 설명 같은 글이라 붙이지 않음(내부 지침 질문 답 끝에 연락처 요청이 붙던 일)
-      const consultLine = reply.split('\n').some((l) => /담당자.{0,20}(확인|조율)/.test(l) && !/^\s*([-·•*]|\d+\.)\s/.test(l));
-      // 견적이 한 번이라도 나온 대화에서만 붙임 — "노란색 차 있어요?" 같은 가벼운 문의에 곧바로 연락처를 묻던 일(11-23 실무자 시험)
-      const quoteShown = /합계/.test(reply) || messages.some((m) => m.role === 'assistant' && /합계/.test(String(m.content || '')));
-      if (!hasPhone && !gate && !askedBefore && consultLine && quoteShown && !/연락처|1877-6901/.test(reply)) {
-        reply += '\n\n담당자가 확인해서 연락드릴 수 있게, 성함(회사명)과 연락처를 남겨 주시겠어요?';
-      }
-      // 연락처 요청은 한 대화에 한 번만: 앞 답에서 이미 물었고 아직 번호가 없으면 이번 답의 연락처 요청 줄을 뺌
-      // (매뉴얼에 "한 번만"이 있어도 다시 계산할 때마다 또 묻던 일 — 손님이 진행 의사를 밝힌 답은 예외)
-      // 모델이 "연락처만 남겨 주시겠어요?", 목록 줄 "- 연락처(휴대폰 번호)"처럼 모양을 바꿔 다시 묻던 일 → 연락처를 말하는 문장이면 모양과 상관없이 봄
-      // "남겨 주시면 접수해 드릴게요"처럼 '연락처' 없이 번호를 다시 조르던 말도 포함(실제 상담 시험 55·70)
-      const CONTACT = /연락처|휴대폰\s?번호|핸드폰\s?번호|전화\s?번호|번호를?\s?남겨|남겨\s?주신\s?번호|남겨\s?주(시면|세요|시겠).{0,12}(접수|연락)|contact (info|information|details|number)|phone number/i;   // 영어 손님 답도(연락처 카드 시험 CC-09)
-      const askedContact = messages.some((m) => m.role === 'assistant' && CONTACT.test(String(m.content || '')));
-      // 손님 마지막 말(글자). 바깥 lastUser(메시지 객체)와 이름이 같아 상담 기록에 손님 말이 빠지던 일(11-19~11-23) → 이름 분리
-      const lastUserText = String((convo.filter((m) => m.role === 'user' && typeof m.content === 'string').pop() || {}).content || '');
-      // 앞 답이 진행 질문(NEXT_STEP)으로 끝났고 손님이 "네/그걸로" 등으로 받았으면 진행 의사로 봄
-      const NEXT_STEP = '이 구성으로 진행하실까요? 메뉴나 인원을 바꾸시려면 말씀해 주세요.';
-      const prevBot = String((messages.filter((m) => m.role === 'assistant').pop() || {}).content || '');
-      // "진행하게 되면 연락드리겠습니다"·"문의드리려고 연락드렸습니다" 같은 말은 진행 의사가 아님 → 분명한 말만
-      const wantsGo = /(진행|예약|계약)\s?(할게|할께|하겠|해\s?주|해\s?줘|부탁|하고\s?싶|원해|할래|합시다)|예약할|확정\s?(할게|할께|하겠|해\s?주|이죠|인가요|으로\s?할)|접수\s?(해|부탁)|그걸로\s?할|이걸로\s?할/.test(lastUserText)
-        || (prevBot.includes(NEXT_STEP) && /^\s*(네|넵|예|응|ㅇㅇ|ㅇㅋ|오케이|좋|그걸로|이걸로|그렇게|그래)/.test(lastUserText));
-      // 챗봇이 "진행을 위해 아래 두 가지만 알려 주세요"처럼 진행 절차로 묻는 답이면 손님이 진행 의사를 보인 것 → 지우지 않음
-      // (운영 시험 11-23: 연락처 줄만 지워져 "두 가지" 뒤에 성함 한 줄만 남음)
-      const proceedAsk = /(진행|접수|예약|확정)(을|를)?\s?위해|진행하시려면|접수하시려면|진행해\s?드릴\s?수\s?있게/.test(reply);
-      // 견적이 아직 없는 가벼운 문의("노란색 차 있어요?")에 모델이 바로 연락처를 묻는 것도 뺌 — 손님이 전화·연락을 원한 경우는 빼지 않음(11-23 실무자 시험)
-      const casualAsk = !quoteShown && !/전화|통화|연락\s?(주|달|부탁|해)/.test(lastUserText);
-      // 연락처 카드 대화(gate)에서는 모델이 쓴 연락처 요청 문장을 늘 뺌 — 카드가 받고, 건너뛴 손님에게는 다시 조르지 않음
-      if (!hasPhone && (askedContact || casualAsk || gate) && !wantsGo && !proceedAsk) {
-        // 연락처를 말하는 목록 줄은 통째로, 일반 줄은 그 문장만 빼고 나머지 문장은 남김
-        reply = reply.split('\n').map((l) => {
-          if (!CONTACT.test(l)) return l;
-          if (/^\s*([-·•*]|\d+\.)\s/.test(l)) return null;
-          const rest = l.split(/(?<=[.?!])\s+/).filter((s) => !CONTACT.test(s)).join(' ').trim();
-          return rest || null;
-        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        // 연락처를 다시 묻지 않는 대신, 견적만 보여 주고 끝나 손님이 다음에 뭘 할지 모르는 일이 없게 진행 질문으로 마무리
-        // 모델이 같은 진행 질문을 이미 썼으면(마침표로 끝나 '?' 판정에 안 걸림) 다시 붙이지 않음
-        if (/합계/.test(reply) && !/[?？]\s*$/.test(reply) && !/진행하실(까요|지|래요)|진행할까요|진행하시겠어요/.test(reply) && !/(알려|말씀해)\s?주세요[.!]?\s*$/.test(reply)) reply += '\n\n' + NEXT_STEP;   // "어느 쪽으로 할지 알려 주세요."로 끝난 답에도 또 붙던 일(11-23)   // "진행하실지 알려 주세요"로 이미 물었는데 또 붙던 일(HKM-FS-09)
-      }
-      // 견적을 보여 준 답에 배식 시간 범위(시작~끝)가 없으면 합계 줄 아래에 한 줄 붙임 — 시작 시각만 안내하고 끝 시각이 빠지던 일(이슈 #86)
-      {
-        const sc = calcs.filter((c) => c && c.status === 'ok' && c.serveTime && !c._gate).pop();
-        if (sc && /\*\*(합계|Total)/i.test(reply)) {
-          const end = sc.serveTime.split('~')[1], eh = Number(end.slice(0, 2)), em = end.slice(3);
-          const endShown = reply.includes(end) || (em === '00' && new RegExp('(^|\\D)' + eh + '\\s?시|[~\\-–]\\s?' + eh + '(\\D|$)').test(reply));
-          if (!endShown) {
-            const line = english ? `Serving time: ${sc.serveTime} (${sc.serveHoursDefault ? 'standard 3 hours' : sc.serveHours + ' hours'})` : `배식 ${sc.serveTime} (${sc.serveHoursDefault ? '기본 제공 3시간' : sc.serveHours + '시간'})`;
-            const ls = reply.split('\n'); let at = -1; ls.forEach((l, k) => { if (/\*\*(합계|Total)/i.test(l)) at = k; });
-            ls.splice(at + 1, 0, line); reply = ls.join('\n'); meta.serveTimeGuard = true;
-          }
-        }
-      }
-      // 메뉴별 최소 수량("각 50인분부터 주문 가능")을 먼저 꺼낸 문장은 뺌 — 여러 메뉴를 조금씩 시켜도 되는 것으로 오해(이슈 #85).
-      // 손님이 최소를 물었거나, 이번 계산이 메뉴별 최소 미달(below_min_servings)이면 그대로 둠(내부 검증·실제 주문 기준은 그대로)
-      if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings')) {
-        const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
-        const cut = reply.split('\n').map((l) => {
-          if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
-          return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
-        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
-      }
-      // 대략 금액만 보여 주는 답(연락처 카드를 건너뜀)에서 모델이 따로 쓴 "금액은 부가세 별도예요" 문장도 뺌 — 손님이 부가세를 물었을 때는 그대로(테스터 G06-102SKIP)
-      if (calcs.some((c) => c && c._gate === 'range') && !/부가세|vat|tax/i.test(lastUserText)) {
-        const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (cut) reply = cut;
-      }
-      // 전기를 모른다고 한 손님에게 "전기는 가능한 것으로 보고"라고 하지 않음 — 계산은 가능 기준이지만 확정이 아님을 말함
-      if (powerUnknownSaid) { const fixedP = reply.replace(/전기(는|도)?\s?(연결\s?|사용\s?)?가능한?\s?것으로\s?(보고|잡고|가정하고|두고)/g, '전기는 확인 전이라 연결 가능 기준으로')
-        // "전기는 모르셔도 괜찮아요. 가능한 것으로 보고 계산해 둔 상태라…"처럼 전기라는 말이 앞 문장에 있는 경우도(이슈 #113 재현)
-        .split('\n').map((l) => (/전기/.test(l) ? l.replace(/(^|[.!?]\s+)가능한?\s?것으로\s?(보고|잡고|가정하고|두고)/g, '$1연결 가능 기준으로') : l)).join('\n');
-        if (fixedP !== reply) { reply = fixedP; meta.powerWordingGuard = true; } }
-      // 한 답 안에서 같은 문장이 두 번 나오면 뒤의 것을 뺌(2차 실무 검수: "아래 4가지만 알려 주세요."가 한 줄에 두 번)
-      { const seen = new Set(); let dup = false; reply = reply.split('\n').map((l) => { if (/^\s*([-·•*└]|\d+\.)/.test(l) || /\*\*/.test(l)) return l; const out = l.split(/(?<=[.?!])\s+/).filter((sn) => { const k = sn.replace(/[\s.!?~,]/g, ''); if (k.length < 8) return true; if (seen.has(k) || [...seen].some((p) => p.length > k.length && p.endsWith(k))) { dup = true; return false; } seen.add(k); return true; }).join(' '); return out; }).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (dup) meta.dupSentenceGuard = true; }
-      // "제가 임의로 말씀드릴 수 없어요"처럼 챗봇 사정을 말한 문장은 뺌(2차 실무 검수) — 서비스 조건 설명은 안내문에 맡김
-      { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { const cut = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (cut) { reply = cut; meta.sysWordingGuard = true; } } }
-      // 합계 줄에 모델이 습관으로 붙인 "부가세 별도"를 뺌(사용자 결정 12-01 — 합계를 다시 안내할 때 되살아나던 일)
-      reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)|대략\s*\**\s*\d|about [\d,]+ KRW/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');
-      // 할인·가격 문의에 메뉴·인원을 줄이자고 먼저 권한 문장은 뺌(이슈 #83 실무 검수) — 손님이 줄이는 방법을 물었을 때는 그대로
-      if (/할인|깎|비싸|비쌉|저렴|싸게|네고|DC|discount|cheaper|expensive/i.test(lastUserText) && !/줄이|줄여|빼면|빼고|적게|낮추|다른\s?(메뉴|세트)|reduce|fewer|smaller/i.test(lastUserText)) {
-        const DOWNSELL = /(인원|인분|수량|잔\s?수|메뉴|옵션|세트)[^.?!\n]{0,24}(줄이|줄여|낮추|빼시|빼면|조정하시면|조절하시면)|(실속|간편)\s?세트[^.?!\n]{0,16}(바꾸|변경|낮추)[^.?!\n]{0,10}(면|시면)|더\s?저렴한\s?(메뉴|세트|구성)|reduc(e|ing) (the )?(headcount|servings|menu)/i;
-        const cut = reply.split('\n').map((l) => {
-          if (!DOWNSELL.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
-          return l.split(/(?<=[.?!])\s+/).filter((sn) => !DOWNSELL.test(sn)).join(' ').trim() || null;
-        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (cut && cut !== reply) { reply = cut; meta.downsellGuard = true; }
-      }
-      // 최소 수량·최소 주문 금액 미달을 "계산이 어렵다"고 돌려 말하면 진행 자체가 안 되는 조건임이 전해지지 않음 → "진행이 어려워요"로(이슈 #85 실무 검수)
-      if (calcs.some((c) => c && (c.status === 'below_min_servings' || c.status === 'below_minimum'))) {
-        const fixed = reply.replace(/(계산|견적)(이|을|은|도|해)?\s?(내기|드리기|내\s?드리기)?(가|는)?\s?(어려워요|어렵습니다|어려울 것 같아요|힘들어요|안 돼요)/g, '진행이 어려워요');
-        if (fixed !== reply) { reply = fixed; meta.minWordingGuard = true; }
-      }
-      // 비표준 음료 구성 견적: 손님 희망 구성과 임시 기준 세트를 구분하는 줄이 없으면 합계 줄 위에 한 줄 넣음(이슈 #87 실무 검수)
-      {
-        const dc = calcs.filter((c) => c && c.status === 'ok' && c.drinkWish && !c._gate).pop();
-        if (dc) {
-          const key = dc.drinkBasis.replace(/\(.*$/, '');   // 예: 간편세트
-          const item = (dc.items || []).find((i) => i.name.startsWith(key));
-          const ls = reply.split('\n'), at = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
-          if (item && item.contents && at >= 0 && /^\s*└/.test(ls[at + 1] || '') && !/희망 구성/.test(ls[at + 1]) && ls[at + 1].replace(/\s/g, '') !== ('└' + item.contents).replace(/\s/g, '')) {
-            ls[at + 1] = '└ 기본 구성: ' + item.contents; reply = ls.join('\n'); meta.drinkContentsGuard = true;
-          }
-        }
-        const wishLine = dc ? `희망 구성: ${dc.drinkWish} (${dc.drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)` : '';
-        if (dc && /희망\s?구성/.test(reply)) {
-          const before = reply;
-          reply = reply.split('\n').map((l) => (/희망\s?구성/.test(l) ? (l.match(/^\s*([-·•*└]\s*)?/)[0] + wishLine) : l)).join('\n');
-          if (reply !== before) meta.drinkWishFixGuard = true;
-        } else if (dc && /\*\*(합계|Total)/i.test(reply) && !/임시 견적|임시 계산/.test(reply)) {
-          const ls = reply.split('\n'), at = ls.findIndex((l) => /\*\*(합계|Total)/i.test(l));
-          ls.splice(at, 0, wishLine);
-          reply = ls.join('\n'); meta.drinkWishGuard = true;
-        }
-      }
-      // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)
-      if (/출력물|인쇄물|현수막|배너/.test(lastUserText) && !english && !/상단·?\s?중앙/.test(reply.split('\n').filter((l) => l.trim()).slice(0, 3).join('\n'))) reply = '상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n' + reply;   // 첫 세 줄 안에 없으면(아래쪽에만 있어도) 맨 앞에
-      // 커피 세트를 고르라고 나열한 답에 세트 메뉴판 사진 보장(11-27 사용자 대화 — 매뉴얼만으로는 6번 중 1번만 붙음). 한 대화에서 한 번만
-      if (!english && (reply.match(/실속\s?세트|간편\s?세트|베이직\s?세트|클래식\s?세트/g) || []).filter((v, i, a) => a.indexOf(v) === i).length >= 2
-        && !/menu-coffee-(set|classic)-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-set-chat\.jpg/.test(m.content))) {
-        reply += '\n\n![커피·음료 세트 메뉴판](/images/menus/menu-coffee-set-chat.jpg)';
-      }
-      // 커피 세트를 소개하는 답(간편·베이직·클래식을 나열, 아직 견적 전)에서 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식도 함께 주문할 수 있다는 안내와 간식 메뉴판을 한 대화에 한 번 붙임(이슈 #84)
-      // 세트를 이미 정해 견적을 받은 답에는 붙이지 않음(선택 질문을 반복하지 않게). 간식은 권하기만 하고 견적에 넣지 않음
-      if (!english && /간편/.test(reply) && /베이직/.test(reply) && /클래식/.test(reply) && !calcs.some((c) => c && c.status === 'ok')) {
-        if (!/실속/.test(reply)) {
-          const vs = ((await getMenuData()).menus || []).find((m) => /^실속세트/.test(m.name));
-          const ls = reply.split('\n'), at = ls.findIndex((l) => /간편/.test(l));
-          if (vs && at >= 0) {
-            const bullet = (ls[at].match(/^\s*(?:[-·•*]|\d+\.)\s+/) || [''])[0].replace(/\d+\./, '-');
-            ls.splice(at, 0, `${bullet}실속세트(2종) — 1잔 ${Number(vs.price).toLocaleString('ko-KR')}원${vs.note ? ` (${seasonNote(vs.note)})` : ''}`);
-            reply = ls.join('\n'); meta.valueSetGuard = true;
-          }
-        }
-        const snackShown = /menu-snack-chat\.jpg/.test(reply) || messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-snack-chat\.jpg/.test(m.content));
-        if (!snackShown) {
-          reply += (/간식/.test(reply) ? '' : '\n\n커피와 함께 간식도 같이 주문하실 수 있어요. 커피에는 츄러스를 곁들이는 조합을 추천드려요(다른 간식으로 고르셔도 돼요).') + '\n\n![간식·분식·디저트 메뉴판](/images/menus/menu-snack-chat.jpg)';
-          meta.snackSuggest = true;
-        }
-        // 클래식 15종 메뉴판도 함께(12-01 실무 검수) — 한 대화에 한 번
-        if (!/menu-coffee-classic-chat\.jpg/.test(reply) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /menu-coffee-classic-chat\.jpg/.test(m.content))) {
-          const img = '![커피·음료 15종 메뉴판](/images/menus/menu-coffee-classic-chat.jpg)';
-          reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\((?:\/images\/menus)?\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
-        }
-      }
-      // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
-      // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
-      const PHONE_OK = /전화|통화|연락\s?(이|을|도)?\s?(안|없|못|주)|급(해|하|한|히)|번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|삭제|지워|대표\s?번호|사무실\s?번호|고객\s?센터|(연락처|번호)\s?(좀|뭐|알려|어떻게|있)/;
-      if (/1877-6901/.test(reply) && !PHONE_OK.test(lastUserText)) {
-        reply = reply.split('\n').map((l) => {
-          if (!/1877-6901/.test(l)) return l;
-          const rest = l.split(/(?<=[.?!])\s+/).filter((s) => !/1877-6901/.test(s)).join(' ').trim();
-          return rest || null;
-        }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
-      }
+      const polished = await polishReply({ calcs, convo, data, english, gate, menuText, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
+      const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
+      let { reply } = polished;
       // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
       // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
       let card = null, minBlock = false;
@@ -1013,123 +803,9 @@ module.exports = async function handler(req, res) {
         meta.lead = true;
         leadKind = leadKind || (input.isUpdate ? 'update' : 'new');
       }
-      // 접수 뒤 시작 시각만 바꾼 변경: 손님 답에도 바뀐 배식 시간 범위(기본 3시간 기준)를 한 줄로 알림 — 끝 시각이 이미 보이면 덧붙이지 않음
-      {
-        const lt = meta.tools.filter((t) => t.name === 'submit_lead' && !t.duplicate && t.input && t.input.serveTimeBasis === 'default3h' && /~/.test(t.input.serveTime || '')).pop();
-        if (lt) {
-          const end = lt.input.serveTime.split('~')[1], eh = Number(end.slice(0, 2));
-          if (!(reply.includes(end) || new RegExp('(^|\\D)' + eh + '\\s?시').test(reply))) {
-            reply += '\n\n' + (english ? `Requested serving time: ${lt.input.serveTime} (end time based on the standard 3 hours — tell us if it differs).` : `변경 요청하신 배식 시간: ${lt.input.serveTime} (끝 시각은 기본 제공 3시간 기준이에요. 다르면 말씀해 주세요.)`);
-            meta.changeTimeGuard = true;
-          }
-        }
-      }
-      // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
-      if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
-      if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
-      // 이번 요청에서 접수했으면 답 끝에 정해진 접수 표시 줄(다음 턴의 '이미 접수됨' 판단 근거 + 손님에게도 분명히)
-      reply = reply.replace(LEAD_MARK_ANY, '').replace(/\n{3,}/g, '\n\n').trim();   // 표시 줄은 서버만 붙임
-      // 모델이 쓴 "✅ 접수가 완료됐어요" 같은 줄은 ✅만 빼고 글은 남김 — 접수 표시(✅)는 서버 줄 하나만(운영 시험 11-23: ✅ 줄 두 개)
-      reply = reply.replace(/^([ \t]*)✅\s*/gm, '$1');
-      // 모델이 접수 표시 문장을 그대로 썼으면(✅만 빠진 같은 문장) 줄째 뺌 — 서버 줄과 같은 문장이 두 번 보이던 일(FC-FS-05)
-      const markTexts = LEAD_MARKS.map((t) => t.replace(/^✅\s*/, ''));
-      // 모델이 표시 줄을 흉내 낸 줄("변경 요청 접수 완료 — 담당자에게 전달됐어요")도 뺌 — 서버 줄과 같은 뜻이 두 줄로 보이던 일(12-01 테스터)
-      reply = reply.split('\n').filter((l) => { const b = l.replace(/^[\s*_\-•·>✅]+/, '').replace(/[\s*_]+$/, ''); return !markTexts.includes(b) && !/^[^.?!\n]{0,20}(접수|전달)\s?완료\s*[—–·-]/.test(b); /* "견적 변경 접수 완료 — …"처럼 모양이 조금 다른 흉내 줄도(4차 검수 TC-03: 완료 표시 2개) */ }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      // 접수 표시 줄이 붙는 답이면 "상담 신청이 접수되었습니다." 같은 접수 확인 한 줄도 뺌 — 같은 뜻이 두 줄로 보이던 일(테스터 G10-107-PWR)
-      if (leadKind) reply = reply.split('\n').filter((l) => !/^\s*((상담|견적)\s?(신청|요청|문의)?\s?(이|가)?\s?)?(접수|전달)(가|이)?\s?(완료\s?)?(되었습니다|됐습니다|됐어요|되었어요|했습니다|했어요)[.!]?\s*$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      // 접수 표시는 실제 상태대로: 알림이 갔으면 "전달됐어요", 알림은 실패했지만 시트에 남았으면 "확인 후 연락", 시트도 안 됐으면 아래에서 상담 기록 저장 결과로 정함
-      const lstate = leadKind ? leadState(leadDeliveries) : null;
-      // 위 장치들이 문장을 빼다 답이 통째로 비는 일 막기(예: 모델 답이 연락처 요청 한 문장뿐 — 11-27 시험에서 빈 답이 나감)
-      if (!reply.trim()) {
-        reply = hasPhone ? (english ? 'Got it. Is there anything else you would like to add or change?' : '확인했어요. 더 알려 주실 내용이나 바꿀 부분이 있으면 말씀해 주세요.')
-          : (english ? 'Got it. Please leave a phone number or email where we can send the quote.' : '확인했어요. 견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주시겠어요?');
-        meta.emptyReplyGuard = true;
-      }
-      if (leadKind && meta.tools.some((t) => t.name === 'submit_lead' && /^(submitted|received)$/.test(t.status) && !t.duplicate)) {
-        const REASK = /(번호|연락처|이메일)[^.?!\n]{0,40}(빠진|틀린|맞지\s?않|다시\s?(한\s?번\s?)?(알려|확인|적어|남겨)|확인해\s?주시)|한\s?자리[^.?!\n]{0,10}빠진/;
-        // 재요청 문장 바로 뒤의 "다시 알려 주시겠어요?"처럼 번호라는 말 없이 다시 묻는 질문도 함께 뺌
-        const AGAIN = /다시\s?(한\s?번\s?)?(알려|확인|적어|남겨)|확인\s?부탁/;
-        const cut = reply.split('\n').map((l) => { if (!REASK.test(l)) return l; let drop = false; return l.split(/(?<=[.?!])\s+/).filter((sn) => { if (REASK.test(sn)) { drop = true; return false; } if (drop && AGAIN.test(sn)) return false; drop = false; return true; }).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (cut !== reply) { reply = cut || reply; meta.reaskAfterLeadGuard = true; }
-      }
-      // 성함·회사명은 한 대화에 한 번만 물음 — 이미 물었으면(손님이 답하지 않았어도) 다시 묻는 문장을 뺌(3차 검수 #113·#87: 접수·변경 뒤마다 반복)
-      {
-        const NAME_ASK = /(성함|회사명|담당자\s?(분\s?)?(이름|성함)|이름\s?\(|이름을?\s?(알려|남겨))[^.?!\n]{0,60}(남겨|알려|주시|주세요|부탁|적어)/;
-        const askedName = messages.some((m) => m.role === 'assistant' && NAME_ASK.test(String(m.content || '')));
-        if (askedName && NAME_ASK.test(reply)) {
-          const cutN = reply.split('\n').map((l) => (!NAME_ASK.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !NAME_ASK.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          if (cutN) { reply = cutN; meta.nameAskOnce = true; }
-        }
-      }
-      // 이번 말에서 가짓수와 적은 음료 수가 어긋나면 손님에게 한 번 확인(이슈 #87 완료 기준 "불명확하면 확인 질문" — 테스터 G10-112E: 알림에만 표시되고 손님에게는 묻지 않음)
-      {
-        const dq = drinkRequest(allUserTexts);
-        if (!english && dq && dq.mismatch && dq.said === String((lastUser && lastUser.content) || '') && !/(가짓수|몇\s?(가지|종))[^.?!\n]{0,40}\?|\d+\s?(가지|종)[^.?!\n]{0,30}(맞으|할까요|확인해\s?주)/.test(reply)) {   // "가짓수라 금액을…"처럼 묻지 않고 말만 한 답은 건너뛰지 않음(테스터 G12-112E)
-          reply += `\n\n음료를 ${dq.count}종으로 말씀하셨는데 적어 주신 음료는 ${dq.names.length}가지(${dq.names.join(', ')})예요. ${dq.count > dq.names.length ? '나머지 음료도 알려 주시겠어요, 아니면 이 ' + dq.names.length + '가지로 할까요?' : '어떤 ' + dq.count + '가지로 할지 알려 주시겠어요?'}`;
-          meta.drinkMismatchAsk = true;
-        }
-      }
-      { const fixedW = fixWeekdays(reply); if (fixedW !== reply) { reply = fixedW; meta.weekdayGuard = true; } }
-      // 주소를 묻는 예시에 손님 장소 이름과 글자만 비슷한 다른 지역을 쓰면 예시를 뺌(5차 검수: 강남대학교 손님에게 "예: 서울 강남구 …")
-      {
-        const ua = allUserTexts.join(' ');
-        const fixedA = reply.split('\n').map((l) => (!/주소|위치/.test(l) ? l : l.replace(/\s?\((?:예|예시)\s?[:：)]?\s?([^)\n]{2,60})\)/g, (all, ex) => {
-          const bad = [...ex.matchAll(/([가-힣]{2,4})(구|시|군|동)(?![가-힣])/g)].some((m) => !ua.includes(m[0]) && new RegExp(m[1] + '(?!' + m[2] + ')[가-힣]').test(ua));
-          return bad ? '' : all;
-        }))).join('\n');
-        if (fixedA !== reply) { reply = fixedA; meta.addrExampleGuard = true; }
-      }
-      // 고객 안내 문구(4차 검수 P2)
-      {
-        const okLast = [...calcs].reverse().find((c) => c && c.status === 'ok');
-        // ① 금액이 바뀌었는데 "견적은 그대로"라고 한 문장 → 실제 바뀐 금액으로(TC-04: 좌우 맞춤 취소로 1,460,000 → 1,420,000인데 '그대로')
-        const prevTotals = []; for (const m of messages) if (m.role === 'assistant') for (const l of String(m.content || '').split('\n')) if (/\*\*(합계|Total)/.test(l)) prevTotals.push(amounts(l.replace(/\(.*$/, ''))[0]);
-        const prevT = prevTotals.filter(Boolean).pop();
-        if (okLast && prevT && okLast.subtotal !== prevT && !okLast._gate) {
-          const SAME = /(금액|견적|합계)[^.?!\n]{0,20}(그대로|변동\s?없|변함\s?없|바뀌지\s?않)/;
-          if (SAME.test(reply)) {
-            const won = (n) => Math.round(n).toLocaleString('ko-KR');
-            reply = reply.split('\n').map((l) => (!SAME.test(l) ? l : l.split(/(?<=[.?!])\s+/).map((sn) => (SAME.test(sn) ? `합계가 ${won(prevT)}원에서 ${won(okLast.subtotal)}원으로 바뀌었어요.` : sn)).join(' '))).join('\n');
-            meta.amountSameGuard = true;
-          }
-        }
-        // ② 전기 미정이면 계산 기준을 한 번 밝힘(TC-04: '전기 사용 가능 기준' 표현이 불분명)
-        const genFee = ((await getMenuData()).fees || {}).gen;
-        if (okLast && powerUnknownSaid && !okLast._gate && /\*\*(합계|Total)/.test(reply) && !/확인 전이라|연결 가능 기준/.test(reply)
-          && !messages.some((m) => m.role === 'assistant' && /전기는 확인 전이라/.test(String(m.content || '')))) {
-          reply += `\n\n※ 전기는 확인 전이라 220V 연결 가능 기준으로 계산했어요.${genFee ? ` 연결이 안 되면 자가발전기 ${Math.round(genFee).toLocaleString('ko-KR')}원이 더해져요.` : ''}`;
-          meta.powerBasisNote = true;
-        }
-        // ③ 짧은 장소 고지는 한 대화에 한 번만(필수 고지인 장소 미정·허가 필요의 긴 고지는 그대로) — TC-04 반복 고지
-        const VN1 = VENUE_NOTICE_SHORT.split('.')[0];   // 첫 문장으로 봄(모델이 고지를 잘라 쓰는 경우도)
-        if (reply.includes(VN1) && messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(VN1))) {
-          reply = reply.split('\n').filter((l) => !l.includes(VN1)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          meta.venueOnce = true;
-        }
-        // ④ 트럭 배치 조건(이슈 #136): 첫 항목별 견적에 한 번 — 규격(약)·평평한 공간·경사·진입 높이 확인. 실내 행사는 실내 체크리스트를 모델이 물음
-        if (!english && /\*\*(합계|Total)/.test(reply) && !reply.includes(SITE_MARK) && !messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(SITE_MARK))) {
-          reply += '\n\n' + SITE_LINE; meta.siteLine = true;
-        }
-      }
-      // 현수막 적용 예시 사진(이슈 #88): 서버가 붙이는 시점을 정함 — 처음 항목별 견적을 보여 줄 때 한 번, 손님이 현수막 디자인·종류를 물을 때.
-      // 이미 보여 준 대화에서 수량·시간만 바꾸면 다시 붙이지 않음(모델이 붙였어도 뺌). 케이터링 상담만, 한국어 손님만
-      {
-        const hadEx = messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(BANNER_EX_MARK));
-        // 손님이 예시·디자인을 보여 달라거나 묻는 말일 때만(3차 검수: "좌우는 기본 디자인으로 할게요"·"맞춤 현수막 취소" 같은 선택하는 말에도 사진 4장이 다시 붙음)
-        const SHOW = /보여|볼\s?수|예시|샘플|사진|시안|어떻게\s?(생|나와|붙|보여)|어떤\s?(거|것|모양|디자인|느낌)|무슨\s?디자인|디자인[은는이가]?\s?(뭐|어떤|어때)|종류[는가]?\s?(뭐|어떤|있)|\?/;
-        const CHOICE = /(으로|로)\s?(할게|해\s?주|갈게|하겠|부탁|진행|바꿔|변경)|빼\s?(주|줘|고|요)|취소|안\s?(해|할|만들)|필요\s?없|괜찮아요|됐어요/;
-        const asked = /현수막|배너|banner/i.test(lastUserText) && SHOW.test(lastUserText) && !CHOICE.test(lastUserText);
-        const firstQuote = /\*\*(합계|Total)/.test(reply) && !messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(String(m.content || '')));
-        const stripped = stripBannerEx(reply);
-        if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
-        if (inqType === 'catering' && !english && (asked || (firstQuote && !hadEx))) {
-          reply = reply.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
-          reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
-        }
-      }
-      if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
-      if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
-      if (lstate) meta.leadState = lstate;
+      const finished = await finishReply({ allUserTexts, calcs, english, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
+      const { lstate } = finished;
+      reply = finished.reply;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게
