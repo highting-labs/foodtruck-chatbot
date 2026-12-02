@@ -84,7 +84,9 @@ function quoteSpec(q) {
   const qtyOf = (re) => ex.filter((e) => re.test(String((e && e.name) || e))).reduce((s, e) => s + (Number(e.qty) || 1), 0);
   const L = (q.items || []).map((i) => `- ${i.name} ${won(i.unitPrice)}원 × ${i.servings}${itemUnit(i.name)} = ${won(i.amount)}원`);
   if (c.최소주문맞춤 > 0) L.push(`- 최소 주문 금액 맞춤: ${won(c.최소주문맞춤)}원`);
-  L.push(q.travelPending ? '- 출장비: 미포함(행사 지역 확인 전)' : `- 출장비${q.regionGroup ? `(${q.regionGroup}${q.trucks > 1 ? ` · ${q.trucks}대` : ''})` : ''}: ${won(c.출장비)}원`);
+  const travelLabel = q.regionGroup ? `출장비(${q.regionGroup}${q.trucks > 1 ? ` · ${q.trucks}대` : ''})` : '출장비';
+  const travelValue = q.travelPending ? (q.regionGroup ? '별도 확인(합계 미포함)' : '미포함(행사 지역 확인 전)') : `${won(c.출장비)}원`;
+  L.push(`- ${travelLabel}: ${travelValue}`);
   const sides = Array.isArray(ci.sideBanners) ? ci.sideBanners.length : 0;
   if (c.좌우현수막 > 0) L.push(`- 좌·우 현수막 따로 제작${sides ? ` ${sides * (q.trucks || 1)}장` : ''}: ${won(c.좌우현수막)}원`);
   if (c.자가발전기 > 0) L.push(`- 자가발전기 대여: ${won(c.자가발전기)}원`);
@@ -112,7 +114,10 @@ function quoteDiff(prev, now) {
   const ps = (prev._input || {}).sideBanners, ns = (now._input || {}).sideBanners;
   const SL = (a) => (!a.length ? '좌·우 기본 디자인' : a.length === 1 ? `${a[0]}측 따로 제작` : '좌·우 따로 제작');
   if (Array.isArray(ps) && Array.isArray(ns) && [...ps].sort().join() !== [...ns].sort().join()) out.push(`현수막: ${SL(ps)} → ${SL(ns)}`);
-  if (!!prev.travelPending !== !!now.travelPending || (prev.regionGroup && now.regionGroup && prev.regionGroup !== now.regionGroup)) out.push(`출장비: ${prev.travelPending ? '미포함(지역 확인 전)' : prev.regionGroup || '-'} → ${now.travelPending ? '미포함(지역 확인 전)' : now.regionGroup || '-'}`);
+  if (!!prev.travelPending !== !!now.travelPending || (prev.regionGroup && now.regionGroup && prev.regionGroup !== now.regionGroup)) {
+    const travelStatus = (q) => q.travelPending ? (q.regionGroup ? `${q.regionGroup} 별도 확인` : '미포함(지역 확인 전)') : q.regionGroup || '-';
+    out.push(`출장비: ${travelStatus(prev)} → ${travelStatus(now)}`);
+  }
   return out.join(' / ');
 }
 

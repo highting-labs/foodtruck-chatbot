@@ -73,7 +73,8 @@ test('앞서 시각을 말했다가 나중에 "시간은 아직 미정"이라고
 });
 
 // PR #126 코드 검수: 같은 요청의 여러 접수는 모아 합친 최종 내용으로 한 번만
-test('같은 요청에서 첫 접수 뒤 실제 조건(날짜)을 정정하면 정정된 최종 내용으로 한 번만 보냄', async () => {
+test('같은 요청에서 첫 접수 뒤 실제 조건(날짜)을 정정하면 정정된 최종 내용으로 한 번만 보냄', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));
   const r = await run({ messages: [U('베이직 200잔 강남구 14시 전기 돼요. 날짜는 26일이에요. 010-5555-0199')],
     script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2026-12-26', startTime: '14:00', powerAvailable: true }),
       tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', eventDate: '2026-12-24', menu: '베이직 200' }),

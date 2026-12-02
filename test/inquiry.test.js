@@ -250,6 +250,35 @@ test('모호한 문의: 목적을 한 번 정해진 질문으로 확인하고(�
   assert.equal(next.body.state.type, 'rental_event');
 });
 
+test('목적 질문은 한 번만(12-02 사용자 결정, 테스터 G24-7): 물은 뒤에도 분류가 모호면 다시 묻지 않고 이어서 진행', async () => {
+  const first = await run({ messages: [U('회사 행사로 차량만 하루 렌탈하고 싶어요')], script: [text('TYPE: unclear')] });
+  assert.match(first.reply, /어떤 목적으로 문의 주셨는지/);
+  const conv = [U('회사 행사로 차량만 하루 렌탈하고 싶어요'), A(first.reply), U('그냥 차량만 하루 쓰려고요')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), tool('note_inquiry', { purpose: '회사 행사 차량 렌탈' }), text('행사 일자와 장소를 알려 주시겠어요?')] });
+  assert.equal(r.body.state.type, 'rental_event');
+  assert.equal(r.meta.inquiry.afterAsk, 'rental_event');
+  assert.doesNotMatch(r.reply, /어떤 목적으로|목적을/);
+  // 회사·행사 근거가 없으면 null(모호 그대로) — 케이터링으로 바꾸지 않음(리뷰 #162)
+  assert.equal(inquiry.afterAskType(['차만 빌려서 저희 상품을 팔고 싶어요', '음 아직 잘 모르겠어요']), null);
+  assert.equal(inquiry.askedPurpose(['안녕하세요']), false);
+});
+
+test('목적 질문 뒤에도 근거가 없으면 케이터링으로 바꾸지 않고 모호 그대로 — 다시 묻지 않고 연락처 칸, 연락처를 주면 목적 확인 필요로 접수(리뷰 #162)', async () => {
+  const q = inquiry.ASK_PURPOSE.ko;
+  const conv = [U('차만 빌려서 저희 상품을 팔고 싶어요'), A(q), U('음 아직 잘 모르겠어요')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), text('알겠습니다. 담당자가 확인해서 맞는 방식으로 안내드릴게요.')] });
+  assert.equal(r.body.state.type, 'unclear');
+  assert.equal(r.meta.inquiry.afterAsk, 'unclear');
+  const sys = JSON.stringify(r.calls.model[1].system);
+  assert.match(sys, /목적을 다시 묻지 않습니다/);
+  assert.doesNotMatch(sys, /다시 확인합니다/);
+  assert.ok(!r.calls.model[1].tools || !r.calls.model[1].tools.some((t) => t.name === 'calculate_quote'));   // 케이터링 견적 도구 없음
+  assert.equal(r.body.card, 'ask');
+  const withPhone = await run({ messages: [...conv, A(r.reply), U('010-5555-0199')], state: { type: 'unclear' }, script: [text('TYPE: unclear'), text('감사합니다. 담당자가 확인 후 연락드릴게요.')] });
+  assert.equal(withPhone.calls.sms.length, 1);
+  assert.match(withPhone.calls.sms[0], /문의 목적 확인 필요/);
+});
+
 test('밥차: 가격을 만들지 않고 정보 수집 뒤 담당자 확인으로 연결', async () => {
   const r = await run({ messages: [U('밥차 문의드려요. 300명 점심이요')], script: [text('TYPE: meal'), tool('note_inquiry', { headcount: '300명', hours: '점심' }), text('밥차는 담당자가 조건을 확인해서 안내드려요. 행사 일자와 장소를 알려 주시겠어요?\n**합계 3,000,000원**')] });
   assert.equal(r.body.state.type, 'meal');
@@ -268,8 +297,12 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   const rental = inquiry.systemFor('rental_event');
   assert.match(rental, /1일 1,000,000원/);
   assert.match(rental, /랩핑 비용 3,500,000원이 따로/);
-  assert.match(rental, /최소 2주 전/);
+  assert.match(rental, /랩핑을 하려면 최소 2주 전/);
+  assert.match(rental, /랩핑 없는 렌탈에는 이 기한을 말하지 않음/);   // 12-02: 2주 전은 랩핑할 때만
+  assert.match(rental, /출장비가 붙지 않습니다/);   // 12-02: 렌탈 출장비 없음
   assert.match(rental, /합계는 계산하지 않습니다/);
+  assert.match(rental, /부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로/);   // 12-02 공통 부가세 정책 확정
+  assert.doesNotMatch(rental, /부가세·출장비/);   // 부가세는 더 이상 담당자 확인 항목이 아님
   assert.match(rental, /사례 사진은 아직 없으니/);
   for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /1,000,000원|3,500,000원/, t);
   assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /1,000,000원|3,500,000원/);
@@ -279,15 +312,17 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   assert.match(r.reply, /3,500,000원/);
 });
 
-test('기업 렌탈 비용을 안내한 답에 문의 기한이 없으면 서버가 한 줄 붙임(테스터 G22-rental 1턴), 있으면·다른 유형이면 그대로', async () => {
+test('랩핑 비용을 안내한 답에 문의 기한이 없으면 서버가 한 줄 붙임(테스터 G22-rental 1턴), 랩핑 없는 렌탈·기한 있음·다른 유형이면 그대로', async () => {
   const fee = '차량 렌탈은 1일 1,000,000원이고, 랩핑을 원하시면 랩핑 비용 3,500,000원이 따로 들어요.';
-  assert.match(inquiry.withRentalLeadTime(fee, 'rental_event', 'ko'), /최소 2주 전에 문의/);
-  const has = fee + ' 기업 렌탈은 최소 2주 전에 문의해 주세요.';
+  assert.match(inquiry.withRentalLeadTime(fee, 'rental_event', 'ko'), /랩핑을 하시려면 최소 2주 전에 연락/);
+  const dayOnly = '차량 렌탈은 1일 1,000,000원이에요(출장비는 따로 붙지 않아요).';   // 랩핑 이야기가 없으면 2주 기한을 붙이지 않음(12-02)
+  assert.equal(inquiry.withRentalLeadTime(dayOnly, 'rental_event', 'ko'), dayOnly);
+  const has = fee + ' 랩핑은 최소 2주 전에 연락 주세요.';
   assert.equal(inquiry.withRentalLeadTime(has, 'rental_event', 'ko'), has);
   assert.equal(inquiry.withRentalLeadTime('일자와 장소를 알려 주세요.', 'rental_event', 'ko'), '일자와 장소를 알려 주세요.');
   assert.equal(inquiry.withRentalLeadTime(fee, 'sales', 'ko'), fee);
   // handler 끝까지: 렌탈 상담 답에 기한 줄이 붙고 meta 표시
   const r = await run({ messages: [U('회사 홍보 팝업으로 푸드트럭 차량 렌탈 비용이 어떻게 되나요?')], state: { type: 'rental_event' }, script: [text(fee + '\n\n일자와 장소를 알려 주세요.')] });
-  assert.match(r.reply, /최소 2주 전에 문의해 주셔야 해요/);
+  assert.match(r.reply, /랩핑을 하시려면 최소 2주 전에 연락 주셔야 해요/);
   assert.equal((r.reply.match(/2주/g) || []).length, 1);
 });

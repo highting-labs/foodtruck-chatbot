@@ -3,7 +3,6 @@
 // AI가 견적 도구를 부르면 quote-engine으로 계산해 다시 넘긴 뒤, 최종 답변만 프론트로 돌려준다.
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
-const { SYSTEM_KNOWLEDGE } = require('../src/knowledge/knowledge.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
@@ -14,13 +13,14 @@ const { handleLead } = require('../src/notification/lead.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
+const { cateringInfo } = require('../src/chat/catering-info.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState } = require('../src/chat/lead-marks.js');
-const { drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange } = require('../src/chat/lead-marks.js');
+const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
@@ -28,7 +28,7 @@ const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
-const { PHONE_RE, EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
+const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -62,7 +62,7 @@ module.exports = async function handler(req, res) {
     const meta = { tools: [] };   // 이번 답에서 쓴 도구 요약 → 대화 기록에 같이 남김
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
-    const { lastUser, requestTime, urgentDays, urgentNote, menuText, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
+    const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
     let { leadSent } = conv;
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음
@@ -118,10 +118,22 @@ module.exports = async function handler(req, res) {
         if (t && !(t === 'unclear' && pl.keep && pl.keep !== 'unclear')) inqType = t;
       }
       if (pl.rule) meta.inquiry = { rule: pl.rule, before: stateType0 };
+      // 목적 질문을 이미 한 번 했으면 다시 묻지 않음(12-02 사용자 결정, 테스터 G24-7: 1·2턴 두 번 물음)
+      if (inqType === 'unclear' && inquiry.askedPurpose(messages.filter((m) => m.role === 'assistant').map((m) => m.content))) {
+        inqType = inquiry.afterAskType(allUserTexts) || 'unclear';   // 근거가 없으면 모호 그대로(모호 흐름은 다시 묻지 않음)
+        meta.inquiry = Object.assign({}, meta.inquiry, { afterAsk: inqType });
+      }
       if (inqType !== 'catering') meta.inquiryType = inqType;
     }
     if (inqType !== 'catering') {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
+    }
+    const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english }) : null;
+    if (info && !info.mixed) {
+      const { reply } = info;
+      await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
+      return res.status(200).json({ reply, usage, state: { type: 'catering', ...inState } });
     }
     // 도구 호출이 나오면 실행하고 다시 물어보는 루프 (최대 4회 — Haiku는 계산 2번 + 접수를 한 답에서 해 3회를 다 쓰는 일이 있었음)
     // 도구는 4번까지, 그래도 끝나지 않으면 마지막 한 번은 도구 없이 지금까지 결과로 답하게 함
@@ -142,7 +154,7 @@ module.exports = async function handler(req, res) {
           // 프롬프트 캐싱: 고정 지식(system)에 캐시 지점을 두면 tools+system이 함께 캐시된다.
           // 반복 요청 시 이 부분은 재계산하지 않고 캐시에서 읽어 비용·속도를 크게 줄인다(답변 품질은 동일).
           system: [
-            { type: 'text', text: SYSTEM_KNOWLEDGE },
+            { type: 'text', text: knowledge },
             { type: 'text', text: menuText, cache_control: { type: 'ephemeral' } },
             { type: 'text', text: todayText(requestTime) },   // 날짜는 캐시 지점 뒤에(매일 바뀜)
             ...urgentNote,
@@ -152,6 +164,7 @@ module.exports = async function handler(req, res) {
             ...setNote,
             ...regionNote,
             ...travelNote,
+            ...(info?.mixed ? [{ type: 'text', text: '[봇에게] 손님이 출장비와 다른 항목을 함께 물었어요. 출장비·요금표는 서버가 보드 데이터로 붙이니 나머지 질문에 각각 답하세요. 출장비만 묻는 부분 때문에 견적이나 접수를 새로 시작하지 마세요.' }] : []),
             ...siteNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
@@ -200,6 +213,10 @@ module.exports = async function handler(req, res) {
             const tried = cleanLead(tu.input), rejected = {};
             ['phone', 'email'].forEach((k) => { if (tried[k]) { rejected[k] = tried[k]; delete tried[k]; } });
             meta.tools.push(Object.assign({ name: 'submit_lead', input: tried, status: why }, Object.keys(rejected).length ? { rejected } : {}));
+          } else if (tu.name === 'submit_lead' && leadSent && !leadDraft && (milkAskPending(allUserTexts) || {}).now && !looksLikeChange(nonMilkPart((lastUser && lastUser.content) || ''))) {
+            // 접수된 대화에서 손님이 우유 음료를 묻기만 함("라떼도 되나요?") — 변경 요청으로 보내지 않음(12-02 사용자 결정). 다음 말에서 정하지 않으면 서버가 문의로 전달
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'skipped_milk_question' }); meta.milkQuestionGuard = true;
+            out = { status: 'not_sent', message: '[봇에게] 손님은 음료를 묻기만 했어요. 접수 변경으로 보내지 않았어요 — 질문에만 답하고 "접수"·"전달"이라는 말은 쓰지 마세요.' };
           } else if (tu.name === 'submit_lead') {
             const input = cleanLead(tu.input);   // 손님이 넣은 값 정리(문자·시트·보드 기록 모두 이 값)
             const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수
@@ -259,9 +276,10 @@ module.exports = async function handler(req, res) {
       }
 
       await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
-      const polished = await polishReply({ calcs, convo, data, english, gate, menuText, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
+      const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
+      if (info?.mixed && !calcs.length) reply = [reply, info.reply].filter(Boolean).join('\n\n');
       const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
       const { card } = followed;
       reply = followed.reply;

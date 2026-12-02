@@ -1,12 +1,14 @@
 // src/chat/conversation-state.js — 대화 상태 판정(손님 말·화면 상태 → 언어·접수·행사 조건·연락처 카드 단계·모델 안내문 재료)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { getMenuData, menuPromptText } = require('../menu/menu-source.js');
+const { knowledgeText } = require('../knowledge/knowledge.js');
 const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgent-event.js');
 const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
 const { endsWithLeadMark, endsWithSentMark, alreadyDelivered } = require('./lead-marks.js');
-const { INDOOR_SAID, BOOTH_N, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('./site-checks.js');
+const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked } = require('./site-checks.js');
+const { milkQuestion, milkWish } = require('./request-parsers.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
 // 바깥에 쓰는 것: 메뉴판 읽기(getMenuData)와 meta.setsOff 기록뿐. 요청별로 쌓는 값(계산 결과·접수 대기열)은 handler에 있다.
@@ -17,6 +19,7 @@ async function readConversation({ req, messages, meta }) {
   const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
   const menuData = await getMenuData();
   const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
+  const knowledge = knowledgeText(menuData);   // 지식 글(출력물 1장 가격은 메뉴판 값으로 채움)
   // 커피 세트 4종 중 지금 메뉴판(보드 견적 메뉴판의 '사용' 항목)에 없는 것이 있으면 모델에게 알림 — 없는 세트를 소개하거나 "가격이 없다"고 말하던 일(12-01: 실속세트가 보드에서 꺼져 있었음)
   // 가격·구성은 메뉴판에서만 읽는다(코드에 가격을 적지 않음). 메뉴판에 다시 켜지면 이 안내는 저절로 사라짐
   const SET_KEYS = [['실속', '실속세트(2종)'], ['간편', '간편세트(4종)'], ['베이직', '베이직세트(7종)'], ['클래식', '클래식세트(15종)']];
@@ -53,7 +56,8 @@ async function readConversation({ req, messages, meta }) {
   const knownRegion = regionHits.length ? regionHits[regionHits.length - 1] : '';
   const regionNote = knownRegion ? [{ type: 'text', text: `[봇에게] 이 대화에서 이미 받은 행사 지역: ${knownRegion} — 메뉴·인분을 바꿔도 지역은 다시 묻지 말고 이 지역으로 계산하세요(손님이 지역을 바꾸면 그때만 새 지역).` }] : [];
   // 앞선 견적이 행사 지역 없이(출장비 빠짐) 계산됐으면: 손님이 지역·장소를 알려 준 턴에는 수량이 같아도 다시 계산하게(이슈 #121: 강남대학교를 알려 줘도 출장비가 안 붙던 일)
-  const noRegionBefore = !!(inquiry.cleanState(req.body && req.body.state).cond || {}).noRegion
+  const prevTravel = inquiry.cleanState(req.body && req.body.state).cond;
+  const noRegionBefore = (prevTravel?.noRegion && !prevTravel.rg)
     || (!(req.body && req.body.state) && messages.some((m) => m.role === 'assistant' && /출장비는 행사 지역을 알려 주시면/.test(String(m.content || ''))));
   const travelNote = noRegionBefore ? [{ type: 'text', text: '[봇에게] 앞선 견적은 행사 지역 없이 계산돼 출장비가 빠져 있어요. 이번 말에 행사 장소·지역이 있으면 메뉴·수량이 같아도 그 지역을 region에 넣어 calculate_quote를 다시 부르고 출장비가 들어간 견적으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달). 학교·건물·행사장 이름만 있어도 그 이름을 region에 그대로 넣어 먼저 계산하세요(출장비 권역은 계산기가 정함). 계산 결과에 출장비가 없을 때만(권역을 못 정함) 시·구를 물어보세요 — 지역을 직접 추측해 바꿔 넣지 마세요.' }] : [];
   // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
@@ -61,13 +65,19 @@ async function readConversation({ req, messages, meta }) {
   // 실내 행사·차량 배치 조건(이슈 #134·#136): 손님 말에서 실내 진행·경사·진입 높이 이야기를 찾아 모델에게 확인할 것을 알리고, 실내면 실내부스 비용을 계산에 넣음
   const indoorSaid = INDOOR_SAID.test(userAll);
   const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
-  const boothQty = (() => { const m = [...userAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); const n = m ? Number(m[1]) : 1; return n >= 1 && n <= 20 ? n : 1; })();
-  const prevBooth = ((inquiry.cleanState(req.body && req.body.state).cond || {}).extras || []).find((e) => /부스/.test(String(e.name || '')));
-  const boothChanged = indoorSaid && !boothRefused && BOOTH_N.test(String((messages.filter((m) => m.role === 'user').pop() || {}).content || '')) && (!prevBooth || Number(prevBooth.qty) !== boothQty);
+  const boothQty = 1;   // 실내부스 세팅 비용은 행사 1건당 1회(12-02 실무 확정) — 손님이 부스 수를 말해도 1
   const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
   const boothFee = ((await getMenuData()).fees || {}).booth;
+  const truckN = trucksAsked(userAll);
+  const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
+  const milkQ = milkQuestion(lastUserText0), milkNow = milkWish([lastUserText0]);
   const siteNote = [
-    ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음).${boothChanged ? ` ★ 손님이 이번 말에서 부스 수를 ${boothQty}개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러(extras 실내부스 qty ${boothQty}) 바뀐 금액으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달).` : ''} 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
+    // 우유 음료(12-02): 묻기만 하면 추가 금액이 붙는 세트를 알려 주고 접수·변경 전달은 하지 않음 / 바꾸겠다고 하면 calculate_quote로 다시 계산(테스터 G26-3: 계산 없이 접수만 부름)
+    ...(milkQ ? [{ type: 'text', text: '[봇에게] 손님이 우유 들어간 음료를 묻기만 했어요. 세트별 추가 금액 안내 줄은 서버가 답 끝에 붙이니 금액을 직접 쓰지 말고, 바꿀 수 있는지와 바꾸려면 어떤 음료로 할지만 짧게 답하세요. 세트를 바꿔 넣지도 마세요. 바꿀지 손님이 정하기 전에는 다시 계산하지 말고, submit_lead도 부르지 마세요.' }] : []),
+    ...(!milkQ && milkNow.length ? [{ type: 'text', text: `[봇에게] 손님이 세트 음료를 우유 들어간 음료(${milkNow.join(', ')})로 바꾸고 싶어 해요. 다른 조건은 그대로 두고 calculate_quote를 다시 불러, 그 결과(notes)대로 답하세요. 접수된 대화면 바뀐 견적을 submit_lead로 전달하세요.` }] : []),
+    // 트럭 여러 대 요청(12-02 실무 확정): 견적은 1대 기준, 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내 — 접수 알림에 '매니저 확인'으로 남음
+    ...(truckN !== null ? [{ type: 'text', text: `[봇에게] 손님이 트럭 ${truckN ? truckN + '대' : '여러 대'}를 원해요. 견적은 지금처럼 1대 기준으로 계산하고, "트럭 대수는 행사 규모에 맞춰 운영 매니저가 확인해서 안내드려요"를 한 문장으로 덧붙이세요. 대수만큼 곱한 금액, 대수별 최소 주문 금액, 증차 기준은 만들어 말하지 마세요. 접수할 때 submit_lead의 note에 "트럭 ${truckN ? truckN + '대' : '여러 대'} 요청"을 적으세요.` }] : []),
+    ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음). 실내부스 세팅 비용은 부스 수·일수와 상관없이 행사 1건당 한 번이에요(12-02 실무 확정) — 손님이 부스를 여러 개 말해도 1회(qty 1)로 계산하고, 물으면 그대로 안내하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
     ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳에서는 진행할 수 없고, 경사가 있으면 현장 확인이 필요하다고 하세요(12-02 실무 확정). 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
   ];
   // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
@@ -149,7 +159,7 @@ async function readConversation({ req, messages, meta }) {
   const prevQuote = inquiry.cleanState(req.body && req.body.state).quote;
   const cardNote = hasContact && (cardShown || cardSkipped || prevQuote === 'ok' || prevQuote === 'wait') && !quoteBefore && !leadSent
     ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
-  return { lastUser, requestTime, urgentDays, urgentNote, menuText, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
+  return { lastUser, requestTime, urgentDays, urgentNote, menuData, menuText, knowledge, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
 }
 
 module.exports = { readConversation };

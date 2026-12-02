@@ -1,8 +1,7 @@
 // src/chat/quote-tool.js — calculate_quote 도구 실행 — 모델 입력 보정(현수막·허가·음료 기준 세트·시간·옵션·실내부스·전기·발전기) 뒤 계산, 연락처 카드 단계별로 모델에게 넘길 결과 정하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
-const { drinkRequest, STD_DRINK_COUNTS } = require('./request-parsers.js');
-const { BOOTH_N } = require('./site-checks.js');
+const { drinkRequest, STD_DRINK_COUNTS, milkWish } = require('./request-parsers.js');
 const { calculateQuote } = require('../quote/quote-engine.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
 
@@ -74,12 +73,12 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
     }
   }
   // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
-  // 실내 행사면 실내부스 세팅 비용(메뉴판 '실내부스' 1회 단가)을 계산에 넣음 — 모델이 옵션을 빠뜨려도(이슈 #134). 부스 수를 말했으면 그 수, 아니면 1(여러 부스·여러 날 적용 단위는 담당자 확인)
+  // 실내 행사면 실내부스 세팅 비용(메뉴판 '실내부스' 1회 단가)을 계산에 넣음 — 모델이 옵션을 빠뜨려도(이슈 #134). 행사 1건당 1회(12-02 실무 확정 — 부스 수·일수와 상관없음)
   if (indoorSaid && !boothRefused) {
     const isB = (e) => /부스|팝업|pop\s?up/i.test(String((e && e.name) || e));
     const hasB = (cin.extras || []).find(isB);
-    // 손님이 부스 수를 말했으면 그 수로(모델이 1로 두거나 직전 견적 수를 이어 쓴 경우 — 테스터 G20 "부스는 2개로")
-    if (!hasB || (BOOTH_N.test(userAll) && Number(hasB.qty) !== boothQty)) { cin.extras = [...(cin.extras || []).filter((e) => !isB(e)), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty; }
+    // 모델이 부스 수만큼 qty를 넣었어도 1회로(손님이 "부스는 2개로"라고 해도 — 테스터 G20)
+    if (!hasB || Number(hasB.qty) !== boothQty) { cin.extras = [...(cin.extras || []).filter((e) => !isB(e)), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty; }
   }
   // 손님이 전기를 말하지 않았는데 모델이 '가능'으로 넣은 값은 뺌 — 그대로 두면 연락처 카드 조건을 통과해 전기를 묻지 않음(테스터 G20: 실내 강당 1턴에 카드)
   if (!powerState && !ownGenSaid && cin.powerAvailable === true) { delete cin.powerAvailable; meta.powerGuessGuard = true; }
@@ -93,6 +92,17 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   // 불가: 모델이 '가능'으로 넣은 경우만 바로잡음. 비워 둔 경우는 강제하지 않음("발전기는 빼 주세요"처럼 손님이 따로 정한 경우)
   else if (powerState === 'no' && cin.powerAvailable === true) { cin.powerAvailable = false; meta.powerStateGuard = 'no'; }
   else if (powerState === 'yes' && cin.powerAvailable === false) { cin.powerAvailable = true; meta.powerStateGuard = 'yes'; }
+  // 세트 기본 구성에 없는 우유 음료(12-02 실무 확정): 손님 말에서 서버가 찾아 넘김 — 모델이 넣은 값은 쓰지 않음. 가격 적용은 계산기가 세트 구성을 보고 정함
+  // 5종·6종처럼 메뉴판에 없는 가짓수 요청(drinkBasis)은 이미 담당자 확인·임시 견적(12-01 실무 검수)이라 여기서 가격을 올리지 않음 — 그 구성 전체를 담당자가 정함
+  { const milk = drinkBasis ? [] : milkWish(allUserTexts); if (milk.length && (cin.items || []).some((it) => isSet(it.name))) cin.milkDrinks = milk; else delete cin.milkDrinks;
+    // 모델이 우유 음료 때문에 세트를 한 단계 위(간편→베이직 등)로 바꿔 넣으면 직전 견적의 세트로 되돌림 — 세트 이름·가짓수는 그대로, 가격은 엔진이 위 세트 가격으로(테스터 G27-2-add)
+    const UP = { 실속: '간편', 간편: '베이직' }, prev = ((inState.cond && inState.cond.items) || []).filter((it) => isSet(it.name));
+    if (cin.milkDrinks) cin.items = cin.items.map((it) => {
+      const from = prev.find((p) => { const k = Object.keys(UP).find((x) => String(p.name).startsWith(x)); return k && String(it.name).startsWith(UP[k]) && !cin.items.some((c) => c.name === p.name); });
+      if (!from) return it;
+      meta.milkSetRevert = { from: it.name, to: from.name };
+      return Object.assign({}, it, { name: from.name });
+    }); }
   out = await calculateQuote(cin);
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)
   if (meta.startKeepGuard && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), `[봇에게] 배식 시작 시각은 손님이 앞서 정한 ${cin.startTime} 그대로예요(이번 말에 시간 이야기가 없음). 시간을 바꾸거나 되돌린다고 말하지 말고, 배식 시간은 이 견적의 범위만 쓰세요. submit_lead의 changes에도 시간 변경을 넣지 마세요.`] });

@@ -10,6 +10,7 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK } = require('./banner-examples.js');
+const { alignQuotedTravel } = require('./catering-info.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -128,6 +129,7 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
       reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
     }
   }
+  reply = alignQuotedTravel(reply, calcs, english);
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;

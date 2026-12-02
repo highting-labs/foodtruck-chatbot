@@ -4,21 +4,13 @@
 // ★ 가격·출장비·기타비용은 보드 견적 메뉴판(src/menu/menu-source.js)에서. 여기에 금액을 적지 않는다.
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
-const { getMenuData, findMenu, findExtra, suggest } = require('../menu/menu-source.js');
+const { getMenuData, findMenu, findExtra, suggest, seasonNote } = require('../menu/menu-source.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
 const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
 
-// 메뉴판 비고(구성)에서 지금 계절 것만 — 예 "하절기: A / 동절기: B" → 11월이면 B (5~9월 하절기)
-function seasonNote(note) {
-  const t = String(note || '').trim(); if (!t) return '';
-  const kst = new Date(Date.now() + 9 * 3600 * 1000), mo = kst.getUTCMonth() + 1, summer = mo >= 5 && mo <= 9;
-  const m = t.match(/하절기\s*[:：]\s*([^/]+?)\s*(?:\/|$)/), w = t.match(/동절기\s*[:：]\s*([^/]+?)\s*(?:\/|$)/);
-  if (m || w) return ((summer ? m : w) || m || w)[1].trim();
-  return t;
-}
-
 // 도시/키워드 → 출장비 지역(메뉴판 '출장비' 이름과 같아야 함)
+const ISLANDS = '제주·섬지역권';
 const REGION_KEYWORDS = {
   "서울·경기남부": ["서울","수원","성남","용인","화성","안양","평택","광명","과천","의왕","군포","안산","오산","시흥","부천","안성","하남","이천","여주","분당","판교","강남","서초","송파","강동","마포","영등포","여의도","용산","종로","중구","성동","성수","광진","동대문","성북","강북","도봉","노원","은평","서대문","양천","강서","구로","금천","관악","동작","잠실","광교","동탄","위례"],
   "경기북부·외곽": ["고양","일산","파주","의정부","남양주","구리","양주","동두천","포천","연천","가평","양평","김포","인천","송도","청라","영종","부평","계양","검단"],
@@ -29,19 +21,44 @@ const REGION_KEYWORDS = {
   "전라남도권": ["전남","광주","목포","여수","순천","나주","광양","무안"],
   "경상북도권": ["경북","대구","포항","경주","구미","안동","김천","영주","경산","칠곡"],
   "경상남도권": ["경남","부산","울산","창원","김해","진주","양산","거제","통영","밀양","마산"],
-  "제주·섬지역권": ["제주","서귀포","섬","울릉","독도"],
+  [ISLANDS]: ["제주","서귀포","울릉","독도"],
 };
 // 이름에 다른 지역 글자가 섞여 키워드로 잘못 잡힐 수 있는 행사장 → 실제 소재 시(근거 있는 매핑만, 4차 검수 TC-03). 키워드보다 먼저 봄
 // 예: 강남대학교는 서울 강남이 아니라 경기 용인시 기흥구에 있음
 const VENUE_CITY = { '강남대학교': '용인', '강남대': '용인' };
+const SHARED_DISTRICTS = new Set(['중구', '강서']);
+const PROVINCE_WORDS = new Set(['충청', '충남', '충북', '강원', '전북', '전남', '경북', '경남']);   // 도 이름 — 도시 이름보다 뒤로   // 서울·부산·인천 등에서 겹치는 이름으로 권역을 정하지 않는다.
 function resolveRegion(travel, input) {
   if (!input) return null;
-  let s = String(input).trim();
-  if (Object.prototype.hasOwnProperty.call(travel, s)) return s;
-  const venue = Object.keys(VENUE_CITY).find((v) => s.replace(/\s+/g, '').includes(v));
-  if (venue) s = VENUE_CITY[venue];
-  for (const group in REGION_KEYWORDS) if (REGION_KEYWORDS[group].some((kw) => s.includes(kw))) return group;
-  return null;
+  const text = String(input).trim();
+  if (REGION_KEYWORDS[ISLANDS].some((word) => text.includes(word)) || /도서\s*지역|(?:^|[^가-힣])섬(?:\s|지역|에서|으로|에|은|도|이요|출장|$)/.test(text)) return ISLANDS;
+  const groups = [...new Set([...Object.keys(REGION_KEYWORDS), ...Object.keys(travel)])];
+  const named = groups.find((group) => text.includes(group));
+  if (named) return named;
+
+  const compact = text.replace(/\s+/g, '');
+  // 경기 광주는 서울·경기남부(12-02 사용자 확정) — '광주' 키워드가 전라남도권(광주광역시)으로 잡히지 않게. "광주"만 말하면 그대로 전라남도권
+  if (/경기도?광주|오포|곤지암|초월읍|퇴촌|남종면|도척면/.test(compact)) return '서울·경기남부';
+  const venue = Object.keys(VENUE_CITY).find((name) => compact.includes(name));
+  const place = venue ? VENUE_CITY[venue] : text;
+  // 도 이름(충남·충청 등)은 도시 이름이 하나도 없을 때만 씀 — "충남 천안시"가 앞에 나온 '충남'으로 충청도권이 되던 일(리뷰 #166: 천안·아산 전용 출장비)
+  let best = null, bestProv = null;
+  for (const [group, words] of Object.entries(REGION_KEYWORDS)) for (const word of words) {
+    if (SHARED_DISTRICTS.has(word)) continue;
+    const index = place.indexOf(word);
+    if (index < 0) continue;
+    const cur = PROVINCE_WORDS.has(word) ? bestProv : best;
+    if (!cur || index < cur.index || (index === cur.index && word.length > cur.length)) {
+      if (PROVINCE_WORDS.has(word)) bestProv = { group, index, length: word.length };
+      else best = { group, index, length: word.length };
+    }
+  }
+  return (best || bestProv)?.group ?? null;
+}
+
+function travelFee(travel, group) {
+  const amount = travel[group];
+  return group && group !== ISLANDS && Number.isSafeInteger(amount) && amount >= 0 ? amount : null;
 }
 
 // extras 글자 → 계산 칸
@@ -60,8 +77,9 @@ const EXTRA_KEY = [
  *  sideBanners: ['좌','우'] 중 원하는 쪽 (상단·중앙은 항상 무료)
  *  extras: [{name, qty}]  발전기 / X배너 / 스티커(1,000장 단위) / 섹터이동 / 모니터 / 실내부스
  *  offMenu: 메뉴판에 없는 요청(있으면)
+ *  milkDrinks: 손님이 원한 우유 들어간 음료 이름(서버가 손님 말에서 찾음) — 세트 기본 구성에 없으면 한 단계 위 세트 가격
  */
-async function calculateQuote({ items = [], region = "", eventDate = "", startTime = "", endTime = "", serviceHours: hoursIn, powerAvailable, venueStatus, sideBanners, extras = [], offMenu = "", topUpAgreed = false, ownGenerator = false }) {
+async function calculateQuote({ milkDrinks = [], items = [], region = "", eventDate = "", startTime = "", endTime = "", serviceHours: hoursIn, powerAvailable, venueStatus, sideBanners, extras = [], offMenu = "", topUpAgreed = false, ownGenerator = false }) {
   const data = await getMenuData();
   // 배식 시간 길이: 손님이 끝 시각을 말했으면 시작~끝이 우선(10~19시 = 9시간, 자정 넘김 포함), 아니면 말한 길이, 둘 다 없으면 기본 3시간(이슈 #86)
   const spanHours = startTime && endTime ? hoursBetween(startTime, endTime) : 0;
@@ -87,6 +105,21 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
     return { status: "unknown_menu", unknown, message: "메뉴가 하나로 정해지지 않았어요. ★후보 중 하나를 임의로 고르지 말고, 후보를 보여 드리며 어떤 것인지 고객에게 먼저 여쭤보세요(크기·종류가 다르면 가격도 달라요). 고객이 고른 뒤 그 메뉴판 이름으로 다시 계산하세요. 후보가 없으면 메뉴판에 없는 메뉴로 안내하세요." };
   }
 
+  // 1-2) 세트 기본 구성에 없는 우유 음료로 바꾸면(12-02 실무 확정): 실속(2종)은 간편(4종), 간편(4종)은 베이직(7종) 1잔 가격. 베이직·클래식은 운영 매니저 확인(금액 그대로 두고 알림)
+  //      음료 가짓수·이름은 그대로, 가격만 위 세트 것 — 위 세트 가격도 메뉴판에서
+  const SET_UP = { 실속: '간편', 간편: '베이직' };
+  const milkUpgrade = [], milkCheck = [];
+  for (const p of (Array.isArray(milkDrinks) && milkDrinks.length ? priced : [])) {
+    const k = (p.name.match(/^(실속|간편|베이직|클래식)세트/) || [])[1];
+    if (!k) continue;
+    const base = String(p.contents || '').replace(/\s|\(아이스\)/g, '');
+    const want = milkDrinks.map((d) => String(d).replace(/\s|\(아이스\)/g, '')).filter((d) => d && !base.includes(d));
+    if (!want.length) continue;
+    const up = SET_UP[k] && data.menus.find((m) => m.name.startsWith(SET_UP[k] + '세트'));
+    if (up) { milkUpgrade.push({ set: p.name, to: up.name, drinks: want, fromPrice: p.price, price: up.price }); p.price = up.price; }
+    else milkCheck.push({ set: p.name, drinks: want });
+  }
+
   // 2) 메뉴별 최소 인분 (간식 등 50 / 식사 100 / 뷔페 200) — 빠른 견적은 자동으로 올리지만, 대화에서는 먼저 여쭤봄
   const short = priced.filter(p => p.qty < p.min);
   if (short.length) {
@@ -106,11 +139,12 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
     ex[key] += qty;
   }
   const group = resolveRegion(data.travel, region);
+  const fee = travelFee(data.travel, group);
   const sides = {}; (Array.isArray(sideBanners) ? sideBanners : []).forEach(k => { if (k === '좌' || k === '우') sides[k] = true; });   // 좌·우는 1장당 출력물 가격 × 차량 대수
 
   // 4) 빠른 견적과 같은 계산
   const R = calc({
-    items: priced, region: group || '', travel: data.travel,
+    items: priced, region: group || '', travel: group ? { [group]: fee } : {},
     // 손님이 발전기를 직접 준비하면 전기가 없어도 자가발전기 대여료를 붙이지 않음(사용자 결정 12-01)
     loc: venueStatus || '확정', elecOk: ownGenerator === true || !(powerAvailable === false || ex.gen > 0), hours: Number(serviceHours) || RULES.BASE_HOURS,
     sides, xbannerQty: ex.print, stickerBundles: ex.sticker, sectorQty: ex.sector, monitorQty: ex.monitor, boothQty: ex.booth,
@@ -159,9 +193,13 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
   const guide = capacityGuide(capacity); if (guide) notes.push(guide);
   // 기본 메뉴와 추가 요청 메뉴를 같이 말한 경우: 기본 메뉴만 계산하고 추가 메뉴는 담당자 확인(견적에 넣지 않음)
   if (extraAsked.length) notes.push(EXTRA_MSG(extraAsked) + ' 이 견적에는 들어가지 않았어요 — 견적 아래에 그 한 줄을 적으세요.');
-  // 출장비 권역을 정할 지역이 없으면 출장비가 빠진 금액 — 출장비가 포함된 총액처럼 보이지 않게(이슈 #121)
-  const travelPending = !group;
-  if (travelPending) notes.push('[봇에게] 행사 지역을 아직 몰라 출장비가 빠진 금액이에요. 합계 줄 바로 아래에 "출장비는 행사 지역을 알려 주시면 더해 드려요(지금 합계에는 출장비가 없어요)." 한 줄을 쓰세요. 지역을 추측해 넣지 마세요.');
+  for (const u of milkUpgrade) notes.push(`[봇에게] 손님이 ${u.set} 기본 구성에 없는 우유 들어간 음료(${u.drinks.join(', ')})를 원해서, 실무 기준대로 ${u.to} 1잔 가격(${won0(u.price)}원)으로 계산했어요. 세트 줄은 "${u.set} — 우유 음료 변경으로 ${u.to.replace(/\(.*$/, '')} 가격 적용"처럼 쓰고(1잔 ${won0(u.price)}원), └ 구성 줄은 기본 구성 그대로 두고, 그 바로 아래에 "└ 바꿀 음료: ${u.drinks.join(', ')} (담당자 확인 후 확정)" 한 줄을 쓰세요. 견적 아래에 "기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요. 바꿀 음료 구성은 담당자가 확인해서 확정해요." 한 줄을 쓰세요. 음료 가짓수는 그대로예요(위 세트처럼 늘지 않음).`);
+  for (const c of milkCheck) notes.push(`[봇에게] 손님이 ${c.set} 기본 구성에 없는 우유 들어간 음료(${c.drinks.join(', ')})를 원해요. 이 세트에서 우유 음료로 바꿀 때 가격은 운영 매니저가 확인해서 안내드려요 — 견적은 기본 가격 그대로 보여 주고, 견적 아래에 "${c.drinks.join('·')} 변경 시 가격은 운영 매니저가 확인해서 안내드려요." 한 줄을 쓰세요. "금액은 그대로예요"라고 말하거나 추가 금액을 만들어 말하지 마세요.`);
+  // 지역이나 요금이 미정이면 합계에 포함하지 않았음을 알린다.
+  const travelPending = fee === null;
+  if (!group) notes.push('[봇에게] 행사 지역을 아직 몰라 출장비가 빠진 금액이에요. 합계 줄 바로 아래에 "출장비는 행사 지역을 알려 주시면 더해 드려요(지금 합계에는 출장비가 없어요)." 한 줄을 쓰세요. 지역을 추측해 넣지 마세요.');
+  else if (travelPending) notes.push('[봇에게] 이 지역의 출장비는 담당자 별도 확인이며 예상 합계에 미포함이에요. 0원이나 무료로 안내하지 마세요.');
+  const travelSummary = !group ? '출장비는 지역 확인 후 더해져요, ' : travelPending ? '출장비 별도 확인·합계 미포함, ' : '';
 
   // 합계 줄은 여기서 글로 만들어 넘김 — 모델이 total(부가세 포함)을 합계로 쓰거나 범위로 안내하던 일 막기
   const mode = "fixed";   // 대표 결정(11-26): 범위 없이 정가 한 금액만(보드는 fixed면 subtotal을 씀)
@@ -169,7 +207,8 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
   return {
     status: "ok", capacity: capacity ? capacity.level : undefined,
     ...(extraAsked.length ? { extraMenus: extraAsked } : {}),
-    ...(travelPending ? { travelPending: true } : {}),   // 출장비 미포함(지역 확인 전)
+    ...(milkUpgrade.length ? { milkUpgrade } : {}), ...(milkCheck.length ? { milkCheck } : {}),   // 우유 음료 변경(위 세트 가격 적용 / 운영 매니저 확인)
+    ...(travelPending ? { travelPending: true } : {}),   // 출장비 미포함(지역 또는 요금 확인 전)
     ...(ownGenerator === true ? { ownGenerator: true } : {}),   // 손님이 발전기 직접 준비(대여료 없음)
     mode,
     large: R.large,
@@ -183,7 +222,7 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
     banners: R.bannerRows, sideBannersWanted: (Array.isArray(sideBanners) ? sideBanners : []),
     subtotal: R.subtotal,
     serveTime, serveHours: serviceHours, serveHoursDefault: !hoursSaid,   // 배식 시간 범위(시작 시각을 알 때)·길이·기본 3시간 적용 여부 — 접수 데이터와 맞춤
-    summaryLine: `**합계 ${won(R.subtotal)}원** (${group ? '' : '출장비는 지역 확인 후 더해져요, '}확정 전 예상 금액)`,   // 사무실 답(11-20): 첫 견적부터 "확정 전 예상 금액"
+    summaryLine: `**합계 ${won(R.subtotal)}원** (${travelSummary}확정 전 예상 금액)`,   // 사무실 답(11-20): 첫 견적부터 "확정 전 예상 금액"
     consultReasons: reasons, benefits, notes,
     venueNotice: R.venueNotice,
     venueNoticeEn: R.venueNotice === VENUE_NOTICE_FULL ? VENUE_NOTICE_EN_FULL : VENUE_NOTICE_EN_SHORT,   // 외국어 대화용(정해 둔 영어 문구)
@@ -193,4 +232,4 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
   };
 }
 
-module.exports = { calculateQuote };
+module.exports = { calculateQuote, resolveRegion, travelFee, REGION_KEYWORDS };

@@ -155,7 +155,8 @@ test('#121: 강남대학교 손님에게 "예: 서울 강남구 …" 주소 예�
 });
 
 // ── 4. 요일·전달 실패 문장 ──
-test('#87: 접수 메모의 "12/24 수요일"은 달력대로 목요일(2026-12-24)', async () => {
+test('#87: 접수 메모의 "12/24 수요일"은 달력대로 목요일(2026-12-24)', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));
   const r = await run({ messages: [U(`베이직세트 200잔 12월 24일 강남구 14시 시작 전기 돼요. ${PHONE}`)], state: { type: 'catering' },
     script: [tool('calculate_quote', BASIC), tool('submit_lead', { contactName: '미기재', phone: PHONE, note: '12/24 수요일 행사, 사내 송년회' }), text('**합계 900,000원** (확정 전 예상 금액)')] });
   assert.match(r.calls.sms[0], /12\/24 목요일/);

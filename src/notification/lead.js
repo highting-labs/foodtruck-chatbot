@@ -6,8 +6,8 @@ const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { endsWithLeadMark } = require('../chat/lead-marks.js');
-const { INDOOR_SAID, BOOTH_N, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('../chat/site-checks.js');
-const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid } = require('../chat/request-parsers.js');
+const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('../chat/site-checks.js');
+const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
@@ -140,7 +140,7 @@ async function handleLead(input, ctx = {}) {
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
   if (p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
   const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
-  const tags = [auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
+  const tags = [auto && /^손님이 우유 음료/.test(p.note || '') ? '음료 문의(자동 전달)' : auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
   if (p.contactName === '미기재' && !org) tags.push('이름 미확인');
   // 간편세트 음료 변경 요청, 5종·6종 같은 문의 — 챗봇은 "담당자가 확인해서 알려 드린다"고만 답했으므로 담당자가 답해야 함(사용자 결정 11-27)
   if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');
@@ -163,11 +163,11 @@ async function handleLead(input, ctx = {}) {
     // 손님이 세트를 견적 기준으로 직접 골랐으면(예: "베이직세트 가격 기준으로") 음료를 빼거나 바꿔도 그 세트 기준 임시 견적이 그대로(4차 검수 #87 TC-05: 6→5종 삭제에 '아직 견적 전'이 함께 표시)
     const chosenSet = (() => { let s = null; for (const t of ctx.userTexts || []) { const m = String(t).match(/(실속|간편|베이직|클래식)\s?(세트)?[^.?!\n]{0,12}(기준|가격으로|으로\s?(계산|해|할))/); if (m) s = m[1]; } return s; })();
     drinkWarn = quotedNow ? `⚠ 음료 구성 확인 필요 — ${wish} · 견적은 기존 세트 기준 임시 계산(제공 여부·금액 미확정)` : (chosenSet && quotedBefore) ? `⚠ 음료 구성 확인 필요 — ${wish} · 손님이 고른 ${chosenSet}세트 기준 임시 견적 그대로(제공 여부·금액 미확정)` : sameBasis ? `⚠ 음료 구성 확인 필요 — ${wish} · 가짓수는 같고 음료만 바뀜 — 앞서 안내한 세트 기준 임시 견적 그대로(제공 여부·금액 미확정)` : quotedBefore ? `⚠ 음료 구성 확인 필요 — ${wish} · 이 구성으로는 아직 견적 전(앞서 안내한 견적은 이전 구성 기준)` : `⚠ 음료 구성 확인 필요 — ${wish} · 임시 견적 없음(가격 기준 미정 — 담당자가 금액과 함께 안내하기로 함)`;
-  } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸) · 견적은 기존 세트 기준';   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
+  } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸)' + (lc0 && lc0.milkUpgrade ? ' · 견적은 우유 음료 변경으로 위 세트 가격 적용(아래 ⚠ 우유 음료 변경)' : lc0 && lc0.milkCheck ? ' · 견적은 기존 세트 가격, 우유 음료 변경 가격은 운영 매니저 확인' : ' · 견적은 기존 세트 기준');   // 우유 음료 재계산과 어긋나 보이던 문구(테스터 G25)   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
   const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
   if (xSaid.length) { tags.push('추가 요청 메뉴 — 담당자 확인'); warnTop.push(`⚠ 추가 요청 메뉴 문의: ${xSaid.join(', ')} — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인`); }
-  if (/최소 금액 미달/.test(quote)) tags.push('최소 금액 미달');
+  if (/최소 금액 미달(?!\s?(아님|아니))/.test(quote)) tags.push('최소 금액 미달');   // 모델이 "최소 금액 미달 아님"이라고 쓴 것은 빼기(테스터 G24-1 #2)
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
   // 사무실 답(11-20 질문 9): "그냥 전화 주세요" 손님은 정보와 함께 담당자에게 → 상태 줄에 표시
   // 모델이 메모를 "전화 연락을 원함"·"손님이 전화 요청"처럼 여러 모양으로 써서 단어 조합으로 봄(11-23 시험에서 두 번 빠짐)
@@ -185,8 +185,11 @@ async function handleLead(input, ctx = {}) {
   else if (/견적 확인 필요/.test(quote)) warn.push('⚠ 챗봇이 적은 금액과 계산 결과가 다름 — 견적 확인');
   // 추가 접수에서 견적이 바뀌었으면 이전 → 지금
   const lc = [...calcs].reverse().find((c) => c && c.status === 'ok');
-  // 행사 지역을 몰라 출장비 없이 계산한 견적은 그렇다고 표시(출장비가 포함된 총액처럼 보이지 않게 — 이슈 #121)
-  if (lc && lc.travelPending && quote) { quote += ' · 출장비 미포함(행사 지역 확인 전)'; warn.push('⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함'); }
+  // 미확정 출장비는 0원으로 보이지 않게 합계 미포함 사유를 표시한다.
+  if (lc && lc.travelPending && quote) {
+    quote += lc.regionGroup ? ' · 출장비 별도 확인(합계 미포함)' : ' · 출장비 미포함(행사 지역 확인 전)';
+    warn.push(lc.regionGroup ? '⚠ 출장비 별도 확인 — 담당자 확인 후 견적에 반영' : '⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함');
+  }
   // 음식값이 60만 원보다 적어 모자란 금액을 더한 견적 → 담당자가 견적서에 같은 줄로 옮기게(대표 확정 11-25)
   if (lc && lc.costs && lc.costs.최소주문맞춤 > 0) tags.push(`최소 주문 금액 맞춤 +${won(lc.costs.최소주문맞춤)}원(음식값 ${won(lc.foodValue || 0)}원, 손님 동의)`);
   // 최소 주문 금액에 못 미쳤는데 손님이 맞춤/수량 늘리기를 고르기 전에 접수된 건 → 담당자가 첫 연락에서 물어보게(11-27)
@@ -236,14 +239,29 @@ async function handleLead(input, ctx = {}) {
   const venueOnly = !!p.address && !inqT && !String(p.address).match(DETAIL);
   // 실내 행사·배치 조건(이슈 #134·#136): 담당자가 진행 가능 여부와 현장 조건을 확인하게 표시(챗봇은 확약하지 않음)
   const uAll = (ctx.userTexts || []).join(' ');
-  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 ${(() => { const m = [...uAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); return m ? Number(m[1]) : 1; })()}회 기준으로 반영(부스 수·여러 날 적용 단위 확인) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
+  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 행사 1건당 1회 반영(부스 수·일수와 상관없음) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
   if (!inqT && (SLOPE_SAID.test(uAll) || ENTRY_SAID.test(uAll))) warn.push(`⚠ 배치 조건 언급(${[SLOPE_SAID.test(uAll) && '경사', ENTRY_SAID.test(uAll) && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`);
+  // 트럭 여러 대 요청(12-02 실무 확정): 챗봇은 1대 기준 견적만 — 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내
+  { const tn = inqT ? null : trucksAsked(uAll); if (tn !== null) warn.push(`⚠ 트럭 ${tn ? tn + '대' : '여러 대'} 요청(손님 말) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내`); }
+  // 우유 음료 변경(12-02 실무 확정): 실속·간편은 위 세트 가격으로 계산, 베이직·클래식은 가격을 운영 매니저가 정함
+  if (lc && !inqT) for (const u of lc.milkUpgrade || []) warn.push(`⚠ 우유 음료 변경(${u.drinks.join(', ')}) — ${u.set}를 ${u.to} 1잔 가격으로 계산 · 바꿀 음료 구성 확인`);
+  if (!inqT && !dr && !(lc && (lc.milkUpgrade || lc.milkCheck))) {   // 5종·6종 등 비표준 구성(dr)은 구성 전체를 담당자 확인(위 ⚠ 음료 구성 줄) — 우유 음료 줄을 따로 붙이지 않음
+    // 이번 요청에 계산 없이 접수됐는데 손님이 우유 음료로 바꾸겠다고 함(테스터 G26-3) / 우유 음료를 묻기만 하고 정하지 않음(12-02 사용자 결정)
+    const mw = lc ? [] : milkWish(ctx.userTexts || []), ma = milkAskPending(ctx.userTexts || []);
+    // 앞선 답에서 우유 음료 견적을 이미 보여 줌(다음 턴에 연락처만 받아 접수한 경우) — 가장 최근 견적 답(합계 줄)의 "바꿀 음료" 줄이 지금 원하는 음료를 모두 담을 때만(리뷰 #161: 예전 답·다른 음료로 반영됨 표시)
+    const lastQ = [...(ctx.botTexts || [])].reverse().find((t) => /합계/.test(String(t || '')));
+    const shownLine = lastQ ? (String(lastQ).match(/바꿀 음료:\s*([^\n(]+)/) || [])[1] : null;
+    const shown = !!shownLine && mw.every((d) => shownLine.includes(d));
+    if (mw.length) warn.push(shown ? `⚠ 우유 음료 변경(${mw.join(', ')}) — 앞서 보여 준 견적에 반영됨 · 바꿀 음료 구성 확인` : `⚠ 우유 음료 변경 요청(${mw.join(', ')}) — 이번 접수 견적에 반영 안 됨 · 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
+    else if (ma) warn.push(`⚠ 우유 음료 문의(${ma.word}) — 손님이 묻기만 하고 바꿀지는 말하지 않음 · 바꾸면 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
+  }
+  if (lc && !inqT) for (const c of lc.milkCheck || []) warn.push(`⚠ 우유 음료 변경 요청(${c.drinks.join(', ')}) — ${c.set} 변경 가격은 운영 매니저 확인(견적은 기본 가격)`);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
   if (!p.eventDate && !p.datetime) missing.push('날짜');
   if (!p.serveTime) missing.push('시간');
-  if (!p.address || venueOnly) missing.push(lc && lc.travelPending ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
+  if (!p.address || venueOnly) missing.push(lc && lc.travelPending && !lc.regionGroup ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
   if (!p.payMethod) missing.push('결제방식');
   if (!p.menu && !lc) missing.push('메뉴·인분');
   if (!power || power.startsWith('확인')) missing.push('전기');

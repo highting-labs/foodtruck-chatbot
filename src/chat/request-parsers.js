@@ -74,6 +74,8 @@ function extrasSaid(extras, userTexts) {
   const out = [];
   const texts = (userTexts || []).map((t) => String(t || ''));
   for (const x of extras || []) {
+    // 세트 음료와 이름이 같은 추가 메뉴(보드 '기타 메뉴'의 아메리카노 등)는 세트 음료 이야기로 봄 — "아메리카노 대신 카페라떼"가 추가 요청 메뉴로 잡히던 일(테스터 G24-1 #2)
+    if (DRINK_SET.has(x.name.replace(/\s+/g, ''))) continue;
     const full = x.name.replace(/\s+/g, ''), base = full.replace(/\(.*$/, ''), inner = (full.match(/\(([^)]*)\)/) || [])[1];
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
@@ -101,4 +103,66 @@ function drinkPicker(reply) {
   return { kind: 'drinks', count, defaults: defaults.slice(0, count), options };
 }
 
-module.exports = { STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };
+// 손님이 원한 우유 들어간 음료(12-02 실무 확정: 세트 기본 구성에 없는 우유 음료로 바꾸면 실속→간편, 간편→베이직 가격, 베이직·클래식은 운영 매니저 확인)
+// 기본 구성에 있는지는 계산기가 세트 구성으로 봄. 여기서는 손님이 넣고 싶다고 한 우유 음료 이름만 모음 — 묻기만 한 말·빼 달라는 말은 넣지 않음
+const MILK = /라떼|마끼아또|마키아토|모카|초코|밀크|우유|카푸치노|아인슈페너|쉐이크|셰이크|코코아/;
+function milkWish(userTexts) {
+  let out = [];
+  const ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/, WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+  const DROP = /빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/, DROP_CMD = /빼\s?(고|주|줘)|빼요|제외해\s?(주|줘)|제외하고|빼시고/;
+  for (const t of (userTexts || []).map((x) => String(x || ''))) {
+    // 세트 기본 구성으로 돌아오면("기본 구성으로 해 주세요") 앞서 원한 우유 음료를 지움 — drinkRequest의 DRINK_RESET과 같은 기준(Codex 리뷰 #156)
+    if (DRINK_RESET.test(t) && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t)) { out = []; continue; }
+    // 문장별로 봄 — "바닐라라떼는 빼 주세요. 전기는 필요한가요?"처럼 다른 질문이 붙어도 빼기는 반영(Codex 리뷰 #160)
+    for (const sn of t.split(/(?<=[.?!])\s+|\n+/)) {
+    if (!drinkTokens(sn).some((d) => MILK.test(d))) continue;
+    if (ASK.test(sn) && !WANT.test(sn) && !DROP_CMD.test(sn)) continue;   // 묻기만 함("아메리카노 대신 카페라떼도 되나요?" 포함 — Codex 리뷰 #156)
+    // "카페라떼는 빼고 바닐라라떼 넣어 주세요"처럼 빼기와 넣기가 한 말에 있으면 마디별로(Codex 리뷰 #156)
+    for (const c of sn.split(/(?<=빼고|빼시고|제외하고|없이)\s+/)) {
+      if (ASK.test(c) && !WANT.test(c) && !DROP.test(c)) continue;   // "카페라떼는 빼고 바닐라라떼도 되나요?"의 뒷마디는 질문
+      const found = drinkTokens(c).filter((d) => MILK.test(d));
+      const swap = c.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || c.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+      if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
+        const from = drinkTokens(swap[1])[0], to = drinkTokens(swap[2])[0];
+        if (from) out = out.filter((d) => d !== from);
+        if (to && MILK.test(to) && !out.includes(to)) out.push(to);
+        continue;
+      }
+      if (!found.length) continue;
+      if (DROP.test(c)) { out = out.filter((d) => !found.includes(d)); continue; }
+      found.forEach((d) => { if (!out.includes(d)) out.push(d); });
+    }
+    }
+  }
+  return out;
+}
+
+// 우유 음료를 묻기만 한 말("라떼도 되나요?")(12-02 사용자 결정): 그 턴에는 변경 알림을 보내지 않고, 답에 추가 금액이 붙는 세트를 보여 줌.
+// 손님이 그다음 말에서 바꾸겠다·말겠다를 하지 않으면(별말 없으면) 담당자에게 전달 — milkAskPending.now: 질문이 이번 말 / next: 질문 바로 다음 말(한 번만 전달)
+const MILK_WORD = /[가-힣]*라떼|밀크티|우유|카페모카|모카|카푸치노|핫초코|초코/;
+const MILK_ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤|가능할까요|될까요/;
+const MILK_WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+function milkQuestion(t) {
+  t = String(t || '');
+  if (milkWish([t]).length || /빼\s?(주|줘)|빼요|제외해\s?(주|줘)/.test(t)) return null;   // 바꾸거나 빼 달라고 정한 말은 질문이 아님(milkWish와 같은 기준)
+  const s = t.split(/(?<=[.?!])\s+|\n+/).find((x) => MILK_WORD.test(x) && MILK_ASK.test(x) && !MILK_WANT.test(x));
+  if (!s) return null;
+  const ws = s.match(new RegExp(MILK_WORD.source, 'g'));
+  return ws[ws.length - 1];
+}
+// 우유 음료를 묻는 마디를 뺀 나머지(같은 말에 날짜·인분 등 다른 변경이 있는지 볼 때 — 리뷰 #161: 숫자만 있으면 질문 차단을 건너뛰던 일)
+function nonMilkPart(t) {
+  return String(t || '').split(/(?<=[.?!,])\s+|\n+|(?<=고|며|는데|구요)\s+/).filter((c) => !MILK_WORD.test(c)).join(' ').trim();
+}
+function milkAskPending(userTexts) {
+  const ts = (userTexts || []).map((x) => String(x || ''));
+  let q = -1, word = null;
+  ts.forEach((t, i) => { const w = milkQuestion(t); if (w) { q = i; word = w; } });
+  if (q < 0) return null;
+  const later = ts.slice(q + 1);
+  // 질문 뒤에 우유 음료를 다시 말했거나(넣기·빼기·괜찮다) 기본 구성으로 정했으면 손님이 정한 것 — 전달하지 않음
+  if (later.some((t) => MILK_WORD.test(t) || DRINK_RESET.test(t))) return null;
+  return { word, now: later.length === 0, next: later.length === 1 };
+}
+
+module.exports = { milkQuestion, nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };

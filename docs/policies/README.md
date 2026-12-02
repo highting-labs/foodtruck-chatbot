@@ -22,8 +22,8 @@
 | 호출 제한 | `src/utils/rate-limit.js`, 환경변수 `RL_*`·`CHAT_MAX_TURNS` | 챗봇·접수 | 환경변수 |
 
 ## 알려진 중복(정리 대상 — `docs/architecture/restructure-plan.md` §5)
-- `src/knowledge/knowledge.js`·`api/chat.js` 안의 금액 직접 표기(안내 문구용). 보드 값과 어긋날 수 있어 줄마다 확인 필요.
-- `seasonNote()`가 `src/quote/quote-engine.js`·`src/menu/menu-source.js` 두 곳.
+- 금액 직접 표기: 12-02 정리. 최소 주문·할인 기준은 `RULES`에서, 출력물 1장 가격은 보드 메뉴판에서 받아 `knowledgeText()`가 채움. 남은 숫자는 답 모양을 보여 주는 예시("츄러스 3,000원 × 50인분" 등)와 손님 말 예시뿐이고, 기업 렌탈 비용은 `WRAP_RENTAL` 한 곳(위 표).
+- `seasonNote()`(계절 구성 고르기): 서버는 `src/menu/menu-source.js` 한 곳(12-02 정리). 브라우저 빠른 견적은 `index.html`에 같은 규칙의 사본이 있음(브라우저는 서버 모듈을 못 읽음) — 하절기 기간을 바꾸면 두 곳 같이.
 
 ## 확인 대기 운영 정책(값을 만들지 않은 것)
 - 목록은 [status.md](status.md) "확인 대기"·"자료 대기". 그 밖에 차종별 규격, 경사 각도·진입 높이 기준 — PR #138
