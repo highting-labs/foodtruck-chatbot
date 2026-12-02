@@ -185,8 +185,11 @@ async function handleLead(input, ctx = {}) {
   else if (/견적 확인 필요/.test(quote)) warn.push('⚠ 챗봇이 적은 금액과 계산 결과가 다름 — 견적 확인');
   // 추가 접수에서 견적이 바뀌었으면 이전 → 지금
   const lc = [...calcs].reverse().find((c) => c && c.status === 'ok');
-  // 행사 지역을 몰라 출장비 없이 계산한 견적은 그렇다고 표시(출장비가 포함된 총액처럼 보이지 않게 — 이슈 #121)
-  if (lc && lc.travelPending && quote) { quote += ' · 출장비 미포함(행사 지역 확인 전)'; warn.push('⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함'); }
+  // 미확정 출장비는 0원으로 보이지 않게 합계 미포함 사유를 표시한다.
+  if (lc && lc.travelPending && quote) {
+    quote += lc.regionGroup ? ' · 출장비 별도 확인(합계 미포함)' : ' · 출장비 미포함(행사 지역 확인 전)';
+    warn.push(lc.regionGroup ? '⚠ 출장비 별도 확인 — 담당자 확인 후 견적에 반영' : '⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함');
+  }
   // 음식값이 60만 원보다 적어 모자란 금액을 더한 견적 → 담당자가 견적서에 같은 줄로 옮기게(대표 확정 11-25)
   if (lc && lc.costs && lc.costs.최소주문맞춤 > 0) tags.push(`최소 주문 금액 맞춤 +${won(lc.costs.최소주문맞춤)}원(음식값 ${won(lc.foodValue || 0)}원, 손님 동의)`);
   // 최소 주문 금액에 못 미쳤는데 손님이 맞춤/수량 늘리기를 고르기 전에 접수된 건 → 담당자가 첫 연락에서 물어보게(11-27)
@@ -255,7 +258,7 @@ async function handleLead(input, ctx = {}) {
   if (!p.email) missing.push('이메일');
   if (!p.eventDate && !p.datetime) missing.push('날짜');
   if (!p.serveTime) missing.push('시간');
-  if (!p.address || venueOnly) missing.push(lc && lc.travelPending ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
+  if (!p.address || venueOnly) missing.push(lc && lc.travelPending && !lc.regionGroup ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
   if (!p.payMethod) missing.push('결제방식');
   if (!p.menu && !lc) missing.push('메뉴·인분');
   if (!power || power.startsWith('확인')) missing.push('전기');

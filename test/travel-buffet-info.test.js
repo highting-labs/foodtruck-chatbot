@@ -24,7 +24,12 @@ async function run(t, messages, { state, script = [modelText('담당자에게 �
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     if (url.startsWith('https://sb.test/rest/v1/site_menus?')) return json(rows);
-    if (url === 'https://api.anthropic.com/v1/messages') { calls.model.push(body); assert.ok(script.length); return json(script.shift()); }
+    if (url === 'https://api.anthropic.com/v1/messages') {
+      calls.model.push(body);
+      assert.ok(script.length);
+      const next = script.shift();
+      return json(typeof next === 'function' ? next(body) : next);
+    }
     if (url === 'https://sb.test/rest/v1/rpc/chat_log_add') { calls.logs.push(body); return json({}); }
     if (url === 'https://slack.test/lead' || url === 'https://sheet.test/lead') { calls.leads.push(body); return json({}); }
     throw new Error(`예상하지 않은 외부 호출: ${url}`);
@@ -100,4 +105,62 @@ test('렌탈 상담 중 출장비를 물으면 기존 렌탈 도구와 안내를
   assert.ok(r.calls.model[0].tools.some((tool) => tool.name === 'note_inquiry'));
   assert.match(r.reply, /렌탈 출장비는 담당자가 확인/);
   assert.ok(!r.reply.includes(won(busanFee)));
+});
+
+test('같은 행사 주소의 출장비 안내·계산·Slack 명세가 같은 권역과 값을 사용', async (t) => {
+  for (const [place, group] of [['부산 중구', '경상남도권'], ['부산광역시중구', '경상남도권'], ['부산 강서구', '경상남도권'], ['인천 중구', '경기북부·외곽'],
+    ['대구 중구', '경상북도권'], ['목포 인근 섬', '제주·섬지역권'], ['제주 서귀포', '제주·섬지역권'], ['강릉', '강원도권']]) {
+    await t.test(place, async (st) => {
+      const guide = await run(st, [user(`${place} 행사 출장비는 얼마예요?`)]);
+      assert.ok(guide.reply.includes(group), guide.reply);
+      const pending = group === '제주·섬지역권' || group === '강원도권';
+      const fee = pending ? 0 : rows.find((row) => row.name === group).unit_price;
+      const phone = '010-0000-0199';
+      const calculate = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: place, startTime: '14:00', powerAvailable: true };
+      const tool = (name, input) => ({ content: [{ type: 'tool_use', id: name, name, input }], stop_reason: 'tool_use' });
+      const quote = await run(st, [user(`${place} 행사, 베이직세트 200잔 견적, 14시 시작, 전기 있어요. ${phone}`)], {
+        script: [tool('calculate_quote', calculate), tool('submit_lead', { contactName: '미기재', phone, region: place }), (req) => {
+          const results = req.messages.flatMap((m) => Array.isArray(m.content) ? m.content : []);
+          const value = JSON.parse(results.find((r) => r.type === 'tool_result' && r.tool_use_id === 'calculate_quote').content);
+          assert.equal(value.regionGroup, group);
+          assert.equal(value.costs.출장비, fee);
+          assert.equal(Boolean(value.travelPending), pending);
+          const modelFee = pending ? 0 : place === '부산 중구' ? rows.find((row) => row.name === '서울·경기남부').unit_price : fee;
+          return modelText(`${value.summaryLine}\n출장비(${place}) — ${won(modelFee)}`);
+        }],
+      });
+      const notice = quote.calls.leads.find((call) => call.text)?.text;
+      assert.equal(quote.state.cond.rg, group);
+      assert.ok(notice.includes(`출장비(${group})`), notice);
+      if (pending) {
+        assert.match(guide.reply, /별도 문의/);
+        assert.match(quote.reply, /출장비.*별도/);
+        assert.match(notice, /출장비\([^\n]+\): 별도 확인.*미포함/);
+        assert.doesNotMatch(notice, /출장비\([^\n]+\): 0원/);
+      } else {
+        assert.ok(guide.reply.includes(won(fee)));
+        assert.ok(quote.reply.includes(`출장비(${place}) — ${won(fee)}`));
+        assert.ok(notice.includes(`출장비(${group}): ${won(fee)}`));
+      }
+    });
+  }
+});
+
+test('두 번째 질문이 출장비 앞 또는 뒤에 있어도 모델 답과 출장비 안내가 함께 나옴', async (t) => {
+  const printFee = rows.find((row) => row.category === '기타비용' && row.name.includes('출력물')).unit_price;
+  for (const message of ['부산 출장비랑 X배너 가격도 알려주세요', 'X배너 가격이랑 부산 출장비 알려주세요', 'X배너 가격, 부산 출장비 알려주세요', '부산 출장비는요? X배너 가격도 궁금해요.']) {
+    await t.test(message, async (st) => {
+      const r = await run(st, [user(message)], { script: [modelText(`X배너는 1장당 ${won(printFee)}이에요.`)] });
+      assert.equal(r.calls.model.length, 1);
+      assert.match(r.reply, /X배너는 1장당/);
+      assert.ok(r.reply.includes(`경상남도권** — ${won(busanFee)}`));
+      assert.equal(r.calls.leads.length, 0);
+    });
+  }
+});
+
+test('중복되는 구 이름만 있으면 권역이나 금액을 추측하지 않음', async (t) => {
+  const r = await run(t, [user('중구 출장비는 얼마예요?')]);
+  assert.match(r.reply, /행사 지역의 시·군/);
+  assert.doesNotMatch(r.reply, /\d[\d,]*원/);
 });

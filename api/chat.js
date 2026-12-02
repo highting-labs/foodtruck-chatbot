@@ -123,12 +123,12 @@ module.exports = async function handler(req, res) {
     if (inqType !== 'catering') {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
-    if (lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)) {
-      const reply = cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english });
-      if (reply) {
-        await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
-        return res.status(200).json({ reply, usage, state: { type: 'catering', ...inState } });
-      }
+    const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english }) : null;
+    if (info && !info.mixed) {
+      const { reply } = info;
+      await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
+      return res.status(200).json({ reply, usage, state: { type: 'catering', ...inState } });
     }
     // 도구 호출이 나오면 실행하고 다시 물어보는 루프 (최대 4회 — Haiku는 계산 2번 + 접수를 한 답에서 해 3회를 다 쓰는 일이 있었음)
     // 도구는 4번까지, 그래도 끝나지 않으면 마지막 한 번은 도구 없이 지금까지 결과로 답하게 함
@@ -159,6 +159,7 @@ module.exports = async function handler(req, res) {
             ...setNote,
             ...regionNote,
             ...travelNote,
+            ...(info?.mixed ? [{ type: 'text', text: '[봇에게] 손님이 출장비와 다른 항목을 함께 물었어요. 출장비·요금표는 서버가 보드 데이터로 붙이니 나머지 질문에 각각 답하세요. 출장비만 묻는 부분 때문에 견적이나 접수를 새로 시작하지 마세요.' }] : []),
             ...siteNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
@@ -273,6 +274,7 @@ module.exports = async function handler(req, res) {
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
+      if (info?.mixed && !calcs.length) reply = [reply, info.reply].filter(Boolean).join('\n\n');
       const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
       const { card } = followed;
       reply = followed.reply;
