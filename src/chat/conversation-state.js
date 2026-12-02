@@ -7,7 +7,7 @@ const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
 const { endsWithLeadMark, endsWithSentMark, alreadyDelivered } = require('./lead-marks.js');
-const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked } = require('./site-checks.js');
+const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
@@ -66,14 +66,14 @@ async function readConversation({ req, messages, meta }) {
   const indoorSaid = INDOOR_SAID.test(userAll);
   const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
   const boothQty = 1;   // 실내부스 세팅 비용은 행사 1건당 1회(12-02 실무 확정) — 손님이 부스 수를 말해도 1
-  const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
+  const slopeSaid = siteSaid(SLOPE_SAID, userAll), entrySaid = siteSaid(ENTRY_SAID, userAll);   // "없어요"라고 한 말은 빼고
   const boothFee = ((await getMenuData()).fees || {}).booth;
   const truckN = trucksAsked(userAll);
   const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
   const milkQ = milkQuestion(lastUserText0), milkNow = milkWish([lastUserText0]);
   const siteNote = [
     // 우유 음료(12-02): 묻기만 하면 추가 금액이 붙는 세트를 알려 주고 접수·변경 전달은 하지 않음 / 바꾸겠다고 하면 calculate_quote로 다시 계산(테스터 G26-3: 계산 없이 접수만 부름)
-    ...(milkQ ? [{ type: 'text', text: '[봇에게] 손님이 우유 들어간 음료를 묻기만 했어요. 세트별 추가 금액 안내 줄은 서버가 답 끝에 붙이니 금액을 직접 쓰지 말고, 바꿀 수 있는지와 바꾸려면 어떤 음료로 할지만 짧게 답하세요. 세트를 바꿔 넣지도 마세요. 바꿀지 손님이 정하기 전에는 다시 계산하지 말고, submit_lead도 부르지 마세요.' }] : []),
+    ...(milkQ ? [{ type: 'text', text: '[봇에게] 손님이 우유 들어간 음료를 묻기만 했어요. 세트별 추가 금액 안내 줄은 서버가 답 끝에 붙이니 금액을 직접 쓰지 말고, 바꿀 수 있는지와 바꾸려면 어떤 음료로 할지만 짧게 답하세요. 세트를 바꿔 넣지도, 다른 세트로 바꾸라고 권하지도 마세요(세트 가짓수는 그대로, 1잔 가격만 위 세트 가격). 바꿀지 손님이 정하기 전에는 다시 계산하지 말고, submit_lead도 부르지 마세요.' }] : []),
     ...(!milkQ && milkNow.length ? [{ type: 'text', text: `[봇에게] 손님이 세트 음료를 우유 들어간 음료(${milkNow.join(', ')})로 바꾸고 싶어 해요. 다른 조건은 그대로 두고 calculate_quote를 다시 불러, 그 결과(notes)대로 답하세요. 접수된 대화면 바뀐 견적을 submit_lead로 전달하세요.` }] : []),
     // 트럭 여러 대 요청(12-02 실무 확정): 견적은 1대 기준, 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내 — 접수 알림에 '매니저 확인'으로 남음
     ...(truckN !== null ? [{ type: 'text', text: `[봇에게] 손님이 트럭 ${truckN ? truckN + '대' : '여러 대'}를 원해요. 견적은 지금처럼 1대 기준으로 계산하고, "트럭 대수는 행사 규모에 맞춰 운영 매니저가 확인해서 안내드려요"를 한 문장으로 덧붙이세요. 대수만큼 곱한 금액, 대수별 최소 주문 금액, 증차 기준은 만들어 말하지 마세요. 접수할 때 submit_lead의 note에 "트럭 ${truckN ? truckN + '대' : '여러 대'} 요청"을 적으세요.` }] : []),

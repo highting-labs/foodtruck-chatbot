@@ -230,3 +230,28 @@ test('알림의 "앞서 보여 준 견적에 반영됨"은 가장 최근 견적 
   const diff = await run({ messages: [...base, A(q('바닐라라떼')), U(`바닐라라떼 대신 카페라떼로 바꿔 주세요 ${PHONE}`)], state: { type: 'catering' }, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('접수했어요.')] });
   assert.match(diff.calls.sms[0], /⚠ 우유 음료 변경 요청\(카페라떼\) — 이번 접수 견적에 반영 안 됨/);
 });
+
+// ── 릴리스 #168 통합 확인 사소 건(테스터 G31-2 실제 답으로 재현) ──
+test('우유 음료 질문 턴: 15종·간식 메뉴판을 붙이지 않고, 다른 세트로 바꾸라는 문장은 빼되 가격 적용 문장은 남김', async () => {
+  const model = '네, 라떼류도 가능해요. 다만 간편세트 기본 구성에는 우유가 들어간 음료가 없어서, 라떼로 바꾸시면 베이직세트(커피음료 7종) 1잔 가격이 적용돼요. 라떼류로 바꾸시려면 베이직세트(7종)로 바꾸시는 방법도 있어요.\n\n그대로 간편세트로 진행하실지 알려 주세요.';
+  const r = await run({ messages: [...FIRST, U('라떼도 되나요?')], state: { type: 'catering' }, script: [text(model)] });
+  assert.doesNotMatch(r.reply, /menu-coffee-classic-chat|menu-snack-chat|간식도 같이/);
+  assert.match(r.reply, /베이직세트\(커피음료 7종\) 1잔 가격이 적용돼요/);
+  assert.doesNotMatch(r.reply, /베이직세트\(7종\)로 바꾸시는 방법/);
+  assert.equal(r.meta.milkSetSwitchGuard, true);
+  assert.match(r.reply, /실속세트 → 간편세트 가격\(1잔 3,300원\)/);
+  assert.match(r.sys + JSON.stringify(r.calls.model.map((b) => b.messages)), /다른 세트로 바꾸라고 권하지도 마세요/);
+});
+
+test('바꿀 음료 줄을 모델이 제목 아래에 써도 품목 줄 아래 한 번만 남김(테스터 #168: 두 번 나옴)', async () => {
+  const model = '**12월 24일 강남구 · 간편세트 200잔**\n└ 바꿀 음료: 바닐라라떼 (담당자 확인 후 확정)\n\n간편세트(커피음료 4종) — 3,500원 × 200잔 — 700,000원\n└ 아메리카노·애플캐모마일·유자차·핫초코\n출장비(강남구) — 100,000원\n**합계 800,000원** (확정 전 예상 금액)';
+  const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼 넣어 주세요 ${PHONE}`)], state: { type: 'catering' }, script: [CALC('간편세트(커피음료 4종)'), LEAD, text(model)] });
+  const ls = r.reply.split('\n');
+  assert.equal(ls.filter((l) => /바꿀 음료:/.test(l)).length, 1);
+  assert.match(ls[ls.findIndex((l) => /^└ 아메리카노/.test(l)) + 1], /^└ 바꿀 음료: 바닐라라떼/);
+  // 제자리와 다른 자리에 둘 다 있으면 제자리 것만 남김
+  const both = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼 넣어 주세요 ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), LEAD, text(model.replace('핫초코', '핫초코\n└ 바꿀 음료: 바닐라라떼 (담당자 확인 후 확정)'))] });
+  assert.equal(both.reply.split('\n').filter((l) => /바꿀 음료:/.test(l)).length, 1);
+  assert.match(both.reply, /핫초코\n└ 바꿀 음료: 바닐라라떼/);
+});

@@ -2,7 +2,7 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
-const { milkQuestion } = require('./request-parsers.js');
+const { milkQuestion, milkWish } = require('./request-parsers.js');
 
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
 // 걸린 보정은 meta에 표시(상담 기록에서 찾을 수 있게). 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -184,7 +184,11 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   {
     const mc = calcs.filter((c) => c && c.status === 'ok' && !c._gate && (c.milkUpgrade || c.milkCheck)).pop();
     if (mc && !english) for (const u of [...(mc.milkUpgrade || []), ...(mc.milkCheck || [])]) {
-      const ls = reply.split('\n'), key = u.set.replace(/\(.*$/, '');
+      const has = (l) => /^\s*└\s*바꿀 음료:/.test(l) && u.drinks.every((d) => l.replace(/\s/g, '').includes(d));
+      let ls = reply.split('\n'); const key = u.set.replace(/\(.*$/, '');
+      { // 같은 '바꿀 음료' 줄이 품목 줄 아래(세 줄 안)가 아닌 곳에 있으면 지움 — 제자리에 없으면 아래에서 한 번 넣음
+        const i0 = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
+        if (i0 >= 0) { const keep = ls.slice(i0, i0 + 3).findIndex(has); const n0 = ls.length; ls = ls.filter((l, i) => !has(l) || (keep >= 0 && i === i0 + keep)); if (ls.length !== n0) { reply = ls.join('\n'); meta.milkWishLineGuard = true; } } }
       let at = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
       if (at < 0 || u.drinks.every((d) => ls.slice(at, at + 3).join(' ').replace(/\s/g, '').includes(d))) continue;
       if (/^\s*└/.test(ls[at + 1] || '')) at++;
@@ -201,6 +205,14 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       meta.milkPriceLineGuard = true;
     }
   }
+  {
+    const lu2 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
+    if (!english && (milkQuestion(lu2) || milkWish([lu2]).length)) {
+      const SWITCH_SET = /(실속|간편|베이직|클래식)\s?세트(?:\s?\([^)]*\))?\s?(?:으로|로)\s?(?:바꾸|바꿔|변경|올리|올려|업그레이드|하시는\s?방법)|(?:세트를|세트도)\s?(?:바꾸|바꿔|변경)/;
+      const out = reply.split('\n').map((l) => (SWITCH_SET.test(l) && !/^\s*[-└*]|×|합계/.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !SWITCH_SET.test(sn)).join(' ').trim() : l)).join('\n').replace(/\n{3,}/g, '\n\n');
+      if (out !== reply) { reply = out; meta.milkSetSwitchGuard = true; }
+    }
+  }
   // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)
   if (/출력물|인쇄물|현수막|배너/.test(lastUserText) && !english && !/상단·?\s?중앙/.test(reply.split('\n').filter((l) => l.trim()).slice(0, 3).join('\n'))) reply = '상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n' + reply;   // 첫 세 줄 안에 없으면(아래쪽에만 있어도) 맨 앞에
   // 커피 세트를 고르라고 나열한 답에 세트 메뉴판 사진 보장(11-27 사용자 대화 — 매뉴얼만으로는 6번 중 1번만 붙음). 한 대화에서 한 번만
@@ -210,7 +222,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   }
   // 커피 세트를 소개하는 답(간편·베이직·클래식을 나열, 아직 견적 전)에서 실속(2종)이 빠지면 메뉴판 값으로 채우고, 간식도 함께 주문할 수 있다는 안내와 간식 메뉴판을 한 대화에 한 번 붙임(이슈 #84)
   // 세트를 이미 정해 견적을 받은 답에는 붙이지 않음(선택 질문을 반복하지 않게). 간식은 권하기만 하고 견적에 넣지 않음
-  if (!english && /간편/.test(reply) && /베이직/.test(reply) && /클래식/.test(reply) && !calcs.some((c) => c && c.status === 'ok')) {
+  if (!english && /간편/.test(reply) && /베이직/.test(reply) && /클래식/.test(reply) && !calcs.some((c) => c && c.status === 'ok') && !milkQuestion(String((messages.filter((m) => m.role === 'user').pop() || {}).content || ''))) {
     if (!/실속/.test(reply)) {
       const vs = ((await getMenuData()).menus || []).find((m) => /^실속세트/.test(m.name));
       const ls = reply.split('\n'), at = ls.findIndex((l) => /간편/.test(l));

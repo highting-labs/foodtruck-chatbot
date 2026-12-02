@@ -24,4 +24,12 @@ function trucksAsked(text) {
 const SITE_MARK = '🚚 트럭 배치:';
 const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}까지 올라가요. 이 크기가 들어갈 평평한 공간이 필요해요. 경사가 심한 곳에서는 진행할 수 없어요. 경사나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
 
-module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked };
+// 손님이 경사·진입 조건을 '있다'고 말했는지 — "진입 제한 없어요"·"경사는 없고 평지예요"처럼 없다고 한 마디는 빼고 봄(테스터 #168 통합 확인)
+// "있는지 모르겠어요"처럼 확인이 필요한 말은 그대로 언급으로 봄
+const SITE_NEG = /없어|없고|없습|없음|없는|없다|없이|없을|아니|아녜|괜찮|평평|평지|상관\s?없|문제\s?없/;
+const SITE_UNSURE = /몰라|모르|확인|있는지|있을지|있을\s?수/;
+function siteSaid(re, text) {
+  return String(text || '').split(/[.?!\n]+|(?<=고|며|는데|지만|,)\s+/).some((c) => re.test(c) && (!SITE_NEG.test(c) || SITE_UNSURE.test(c)));
+}
+
+module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid };
