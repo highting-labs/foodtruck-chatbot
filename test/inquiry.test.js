@@ -250,6 +250,35 @@ test('모호한 문의: 목적을 한 번 정해진 질문으로 확인하고(�
   assert.equal(next.body.state.type, 'rental_event');
 });
 
+test('목적 질문은 한 번만(12-02 사용자 결정, 테스터 G24-7): 물은 뒤에도 분류가 모호면 다시 묻지 않고 이어서 진행', async () => {
+  const first = await run({ messages: [U('회사 행사로 차량만 하루 렌탈하고 싶어요')], script: [text('TYPE: unclear')] });
+  assert.match(first.reply, /어떤 목적으로 문의 주셨는지/);
+  const conv = [U('회사 행사로 차량만 하루 렌탈하고 싶어요'), A(first.reply), U('그냥 차량만 하루 쓰려고요')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), tool('note_inquiry', { purpose: '회사 행사 차량 렌탈' }), text('행사 일자와 장소를 알려 주시겠어요?')] });
+  assert.equal(r.body.state.type, 'rental_event');
+  assert.equal(r.meta.inquiry.afterAsk, 'rental_event');
+  assert.doesNotMatch(r.reply, /어떤 목적으로|목적을/);
+  // 회사·행사 근거가 없으면 null(모호 그대로) — 케이터링으로 바꾸지 않음(리뷰 #162)
+  assert.equal(inquiry.afterAskType(['차만 빌려서 저희 상품을 팔고 싶어요', '음 아직 잘 모르겠어요']), null);
+  assert.equal(inquiry.askedPurpose(['안녕하세요']), false);
+});
+
+test('목적 질문 뒤에도 근거가 없으면 케이터링으로 바꾸지 않고 모호 그대로 — 다시 묻지 않고 연락처 칸, 연락처를 주면 목적 확인 필요로 접수(리뷰 #162)', async () => {
+  const q = inquiry.ASK_PURPOSE.ko;
+  const conv = [U('차만 빌려서 저희 상품을 팔고 싶어요'), A(q), U('음 아직 잘 모르겠어요')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), text('알겠습니다. 담당자가 확인해서 맞는 방식으로 안내드릴게요.')] });
+  assert.equal(r.body.state.type, 'unclear');
+  assert.equal(r.meta.inquiry.afterAsk, 'unclear');
+  const sys = JSON.stringify(r.calls.model[1].system);
+  assert.match(sys, /목적을 다시 묻지 않습니다/);
+  assert.doesNotMatch(sys, /다시 확인합니다/);
+  assert.ok(!r.calls.model[1].tools || !r.calls.model[1].tools.some((t) => t.name === 'calculate_quote'));   // 케이터링 견적 도구 없음
+  assert.equal(r.body.card, 'ask');
+  const withPhone = await run({ messages: [...conv, A(r.reply), U('010-5555-0199')], state: { type: 'unclear' }, script: [text('TYPE: unclear'), text('감사합니다. 담당자가 확인 후 연락드릴게요.')] });
+  assert.equal(withPhone.calls.sms.length, 1);
+  assert.match(withPhone.calls.sms[0], /문의 목적 확인 필요/);
+});
+
 test('밥차: 가격을 만들지 않고 정보 수집 뒤 담당자 확인으로 연결', async () => {
   const r = await run({ messages: [U('밥차 문의드려요. 300명 점심이요')], script: [text('TYPE: meal'), tool('note_inquiry', { headcount: '300명', hours: '점심' }), text('밥차는 담당자가 조건을 확인해서 안내드려요. 행사 일자와 장소를 알려 주시겠어요?\n**합계 3,000,000원**')] });
   assert.equal(r.body.state.type, 'meal');
