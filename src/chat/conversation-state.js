@@ -1,6 +1,7 @@
 // src/chat/conversation-state.js — 대화 상태 판정(손님 말·화면 상태 → 언어·접수·행사 조건·연락처 카드 단계·모델 안내문 재료)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { getMenuData, menuPromptText } = require('../menu/menu-source.js');
+const { knowledgeText } = require('../knowledge/knowledge.js');
 const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgent-event.js');
 const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
@@ -17,6 +18,7 @@ async function readConversation({ req, messages, meta }) {
   const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
   const menuData = await getMenuData();
   const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
+  const knowledge = knowledgeText(menuData);   // 지식 글(출력물 1장 가격은 메뉴판 값으로 채움)
   // 커피 세트 4종 중 지금 메뉴판(보드 견적 메뉴판의 '사용' 항목)에 없는 것이 있으면 모델에게 알림 — 없는 세트를 소개하거나 "가격이 없다"고 말하던 일(12-01: 실속세트가 보드에서 꺼져 있었음)
   // 가격·구성은 메뉴판에서만 읽는다(코드에 가격을 적지 않음). 메뉴판에 다시 켜지면 이 안내는 저절로 사라짐
   const SET_KEYS = [['실속', '실속세트(2종)'], ['간편', '간편세트(4종)'], ['베이직', '베이직세트(7종)'], ['클래식', '클래식세트(15종)']];
@@ -149,7 +151,7 @@ async function readConversation({ req, messages, meta }) {
   const prevQuote = inquiry.cleanState(req.body && req.body.state).quote;
   const cardNote = hasContact && (cardShown || cardSkipped || prevQuote === 'ok' || prevQuote === 'wait') && !quoteBefore && !leadSent
     ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
-  return { lastUser, requestTime, urgentDays, urgentNote, menuText, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
+  return { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
 }
 
 module.exports = { readConversation };

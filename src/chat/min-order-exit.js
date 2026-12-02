@@ -20,7 +20,7 @@ async function minOrderExit({ allUserTexts, english, lastUser, leadBefore, messa
     const pickedOption = /①|②|1번|2번|맞춤으로|더해서|더해\s?주|늘릴게|늘려|\d+\s?(인분|잔|명|개)/.test(lastText);
     if (askedMin && ANYWAY.test(lastText) && !pickedOption) {
       const reply = english
-        ? 'Sorry, we cannot run an event below the minimum order (food total of 600,000 KRW, VAT and travel fee separate). You can either add the shortfall as a "minimum order adjustment" or increase the menu/quantity — tell me which and I will continue the quote right away.'
+        ? `Sorry, we cannot run an event below the minimum order (food total of ${QRULES.MIN_FOOD.toLocaleString('en-US')} KRW, VAT and travel fee separate). You can either add the shortfall as a "minimum order adjustment" or increase the menu/quantity — tell me which and I will continue the quote right away.`
         : `최소 주문 금액(음식값 ${QRULES.MIN_FOOD.toLocaleString('ko-KR')}원, 부가세 별도·출장비 따로)에 못 미치면 행사 진행이 어려워요.\n모자란 금액을 '최소 주문 금액 맞춤'으로 더하시거나 메뉴·수량을 늘리시면 바로 견적을 이어서 안내해 드릴게요. 어느 쪽으로 할까요?`;
       meta.minProceedBlock = true;
       await logChat({ sessionId, page, userText: lastText, reply, meta }).catch(() => {});
