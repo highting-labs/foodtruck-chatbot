@@ -268,7 +268,9 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   const rental = inquiry.systemFor('rental_event');
   assert.match(rental, /1일 1,000,000원/);
   assert.match(rental, /랩핑 비용 3,500,000원이 따로/);
-  assert.match(rental, /최소 2주 전/);
+  assert.match(rental, /랩핑을 하려면 최소 2주 전/);
+  assert.match(rental, /랩핑 없는 렌탈에는 이 기한을 말하지 않음/);   // 12-02: 2주 전은 랩핑할 때만
+  assert.match(rental, /출장비가 붙지 않습니다/);   // 12-02: 렌탈 출장비 없음
   assert.match(rental, /합계는 계산하지 않습니다/);
   assert.match(rental, /부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로/);   // 12-02 공통 부가세 정책 확정
   assert.doesNotMatch(rental, /부가세·출장비/);   // 부가세는 더 이상 담당자 확인 항목이 아님
@@ -281,15 +283,17 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   assert.match(r.reply, /3,500,000원/);
 });
 
-test('기업 렌탈 비용을 안내한 답에 문의 기한이 없으면 서버가 한 줄 붙임(테스터 G22-rental 1턴), 있으면·다른 유형이면 그대로', async () => {
+test('랩핑 비용을 안내한 답에 문의 기한이 없으면 서버가 한 줄 붙임(테스터 G22-rental 1턴), 랩핑 없는 렌탈·기한 있음·다른 유형이면 그대로', async () => {
   const fee = '차량 렌탈은 1일 1,000,000원이고, 랩핑을 원하시면 랩핑 비용 3,500,000원이 따로 들어요.';
-  assert.match(inquiry.withRentalLeadTime(fee, 'rental_event', 'ko'), /최소 2주 전에 문의/);
-  const has = fee + ' 기업 렌탈은 최소 2주 전에 문의해 주세요.';
+  assert.match(inquiry.withRentalLeadTime(fee, 'rental_event', 'ko'), /랩핑을 하시려면 최소 2주 전에 연락/);
+  const dayOnly = '차량 렌탈은 1일 1,000,000원이에요(출장비는 따로 붙지 않아요).';   // 랩핑 이야기가 없으면 2주 기한을 붙이지 않음(12-02)
+  assert.equal(inquiry.withRentalLeadTime(dayOnly, 'rental_event', 'ko'), dayOnly);
+  const has = fee + ' 랩핑은 최소 2주 전에 연락 주세요.';
   assert.equal(inquiry.withRentalLeadTime(has, 'rental_event', 'ko'), has);
   assert.equal(inquiry.withRentalLeadTime('일자와 장소를 알려 주세요.', 'rental_event', 'ko'), '일자와 장소를 알려 주세요.');
   assert.equal(inquiry.withRentalLeadTime(fee, 'sales', 'ko'), fee);
   // handler 끝까지: 렌탈 상담 답에 기한 줄이 붙고 meta 표시
   const r = await run({ messages: [U('회사 홍보 팝업으로 푸드트럭 차량 렌탈 비용이 어떻게 되나요?')], state: { type: 'rental_event' }, script: [text(fee + '\n\n일자와 장소를 알려 주세요.')] });
-  assert.match(r.reply, /최소 2주 전에 문의해 주셔야 해요/);
+  assert.match(r.reply, /랩핑을 하시려면 최소 2주 전에 연락 주셔야 해요/);
   assert.equal((r.reply.match(/2주/g) || []).length, 1);
 });

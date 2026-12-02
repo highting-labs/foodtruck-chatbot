@@ -101,4 +101,26 @@ function drinkPicker(reply) {
   return { kind: 'drinks', count, defaults: defaults.slice(0, count), options };
 }
 
-module.exports = { STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };
+// 손님이 원한 우유 들어간 음료(12-02 실무 확정: 세트 기본 구성에 없는 우유 음료로 바꾸면 실속→간편, 간편→베이직 가격, 베이직·클래식은 운영 매니저 확인)
+// 기본 구성에 있는지는 계산기가 세트 구성으로 봄. 여기서는 손님이 넣고 싶다고 한 우유 음료 이름만 모음 — 묻기만 한 말·빼 달라는 말은 넣지 않음
+const MILK = /라떼|마끼아또|마키아토|모카|초코|밀크|우유|카푸치노|아인슈페너|쉐이크|셰이크|코코아/;
+function milkWish(userTexts) {
+  let out = [];
+  for (const t of (userTexts || []).map((x) => String(x || ''))) {
+    const found = drinkTokens(t).filter((d) => MILK.test(d));
+    if (!found.length) continue;
+    const swap = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+    if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
+      const from = drinkTokens(swap[1])[0], to = drinkTokens(swap[2])[0];
+      if (from) out = out.filter((d) => d !== from);
+      if (to && MILK.test(to) && !out.includes(to)) out.push(to);
+      continue;
+    }
+    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { out = out.filter((d) => !found.includes(d)); continue; }
+    if (/\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/.test(t) && !/넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/.test(t)) continue;   // 묻기만 함
+    found.forEach((d) => { if (!out.includes(d)) out.push(d); });
+  }
+  return out;
+}
+
+module.exports = { milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };

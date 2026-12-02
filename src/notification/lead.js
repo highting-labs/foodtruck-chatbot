@@ -6,7 +6,7 @@ const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { endsWithLeadMark } = require('../chat/lead-marks.js');
-const { INDOOR_SAID, BOOTH_N, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('../chat/site-checks.js');
+const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff } = require('./quote-spec.js');
@@ -236,8 +236,13 @@ async function handleLead(input, ctx = {}) {
   const venueOnly = !!p.address && !inqT && !String(p.address).match(DETAIL);
   // 실내 행사·배치 조건(이슈 #134·#136): 담당자가 진행 가능 여부와 현장 조건을 확인하게 표시(챗봇은 확약하지 않음)
   const uAll = (ctx.userTexts || []).join(' ');
-  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 ${(() => { const m = [...uAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); return m ? Number(m[1]) : 1; })()}회 기준으로 반영(부스 수·여러 날 적용 단위 확인) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
+  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 행사 1건당 1회 반영(부스 수·일수와 상관없음) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
   if (!inqT && (SLOPE_SAID.test(uAll) || ENTRY_SAID.test(uAll))) warn.push(`⚠ 배치 조건 언급(${[SLOPE_SAID.test(uAll) && '경사', ENTRY_SAID.test(uAll) && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`);
+  // 트럭 여러 대 요청(12-02 실무 확정): 챗봇은 1대 기준 견적만 — 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내
+  { const tn = inqT ? null : trucksAsked(uAll); if (tn !== null) warn.push(`⚠ 트럭 ${tn ? tn + '대' : '여러 대'} 요청(손님 말) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내`); }
+  // 우유 음료 변경(12-02 실무 확정): 실속·간편은 위 세트 가격으로 계산, 베이직·클래식은 가격을 운영 매니저가 정함
+  if (lc && !inqT) for (const u of lc.milkUpgrade || []) warn.push(`⚠ 우유 음료 변경(${u.drinks.join(', ')}) — ${u.set}를 ${u.to} 1잔 가격으로 계산 · 바꿀 음료 구성 확인`);
+  if (lc && !inqT) for (const c of lc.milkCheck || []) warn.push(`⚠ 우유 음료 변경 요청(${c.drinks.join(', ')}) — ${c.set} 변경 가격은 운영 매니저 확인(견적은 기본 가격)`);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
