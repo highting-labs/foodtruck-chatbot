@@ -20,7 +20,7 @@ const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
 const { LEAD_FAIL, leadMark, leadState } = require('../src/chat/lead-marks.js');
-const { drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
+const { drinkRequest, extrasSaid, drinkPicker, milkAskPending } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
@@ -207,6 +207,10 @@ module.exports = async function handler(req, res) {
             const tried = cleanLead(tu.input), rejected = {};
             ['phone', 'email'].forEach((k) => { if (tried[k]) { rejected[k] = tried[k]; delete tried[k]; } });
             meta.tools.push(Object.assign({ name: 'submit_lead', input: tried, status: why }, Object.keys(rejected).length ? { rejected } : {}));
+          } else if (tu.name === 'submit_lead' && leadSent && !leadDraft && (milkAskPending(allUserTexts) || {}).now && !/\d/.test(String((lastUser && lastUser.content) || ''))) {
+            // 접수된 대화에서 손님이 우유 음료를 묻기만 함("라떼도 되나요?") — 변경 요청으로 보내지 않음(12-02 사용자 결정). 다음 말에서 정하지 않으면 서버가 문의로 전달
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'skipped_milk_question' }); meta.milkQuestionGuard = true;
+            out = { status: 'not_sent', message: '[봇에게] 손님은 음료를 묻기만 했어요. 접수 변경으로 보내지 않았어요 — 질문에만 답하고 "접수"·"전달"이라는 말은 쓰지 마세요.' };
           } else if (tu.name === 'submit_lead') {
             const input = cleanLead(tu.input);   // 손님이 넣은 값 정리(문자·시트·보드 기록 모두 이 값)
             const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수

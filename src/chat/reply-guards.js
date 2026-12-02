@@ -3,6 +3,7 @@
 const { amounts } = require('../notification/quote-spec.js');
 const { knowledgeText } = require('../knowledge/knowledge.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
+const { milkQuestion } = require('./request-parsers.js');
 
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
 // 걸린 보정은 meta에 표시(상담 기록에서 찾을 수 있게). 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -177,6 +178,27 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, messag
       const ls = reply.split('\n'), at = ls.findIndex((l) => /\*\*(합계|Total)/i.test(l));
       ls.splice(at, 0, wishLine);
       reply = ls.join('\n'); meta.drinkWishGuard = true;
+    }
+  }
+  // 우유 음료 변경 견적: 세트 구성 줄 아래에 손님이 원한 우유 음료를 한 줄로(테스터 G25 — 구성 줄에 기본 구성만 보여 손님 요청이 빠진 것처럼 보임)
+  {
+    const mc = calcs.filter((c) => c && c.status === 'ok' && !c._gate && (c.milkUpgrade || c.milkCheck)).pop();
+    if (mc && !english) for (const u of [...(mc.milkUpgrade || []), ...(mc.milkCheck || [])]) {
+      const ls = reply.split('\n'), key = u.set.replace(/\(.*$/, '');
+      let at = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
+      if (at < 0 || u.drinks.every((d) => ls.slice(at, at + 3).join(' ').replace(/\s/g, '').includes(d))) continue;
+      if (/^\s*└/.test(ls[at + 1] || '')) at++;
+      ls.splice(at + 1, 0, `└ 바꿀 음료: ${u.drinks.join(', ')} (담당자 확인 후 확정)`);
+      reply = ls.join('\n'); meta.milkWishLineGuard = true;
+    }
+  }
+  // 우유 음료를 묻기만 한 턴(12-02 사용자 결정): 추가 금액이 붙는 세트를 한 줄로 — 모델이 빠뜨려도
+  {
+    const lu = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
+    if (!english && milkQuestion(lu) && !/한 단계 위|위 세트|간편세트\s?(1잔\s?)?가격|베이직세트\s?(1잔\s?)?가격/.test(reply)) {
+      const ms = (await getMenuData()).menus || [], p = (k) => { const m = ms.find((x) => x.name.startsWith(k + '세트')); return m ? ` 1잔 ${Number(m.price).toLocaleString('ko-KR')}원` : ''; };
+      reply = reply.replace(/\s*$/, '') + `\n\n기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요: 실속세트 → 간편세트 가격(${p('간편').trim() || '메뉴판 가격'}), 간편세트 → 베이직세트 가격(${p('베이직').trim() || '메뉴판 가격'}). 베이직·클래식 세트는 운영 매니저가 확인해서 안내드려요.`;
+      meta.milkPriceLineGuard = true;
     }
   }
   // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)

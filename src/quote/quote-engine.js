@@ -166,7 +166,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   const guide = capacityGuide(capacity); if (guide) notes.push(guide);
   // 기본 메뉴와 추가 요청 메뉴를 같이 말한 경우: 기본 메뉴만 계산하고 추가 메뉴는 담당자 확인(견적에 넣지 않음)
   if (extraAsked.length) notes.push(EXTRA_MSG(extraAsked) + ' 이 견적에는 들어가지 않았어요 — 견적 아래에 그 한 줄을 적으세요.');
-  for (const u of milkUpgrade) notes.push(`[봇에게] 손님이 ${u.set} 기본 구성에 없는 우유 들어간 음료(${u.drinks.join(', ')})를 원해서, 실무 기준대로 ${u.to} 1잔 가격(${won0(u.price)}원)으로 계산했어요. 세트 줄은 "${u.set} — 우유 음료 변경으로 ${u.to.replace(/\(.*$/, '')} 가격 적용"처럼 쓰고(1잔 ${won0(u.price)}원), └ 구성 줄은 기본 구성 그대로 두세요. 견적 아래에 "기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요. 바꿀 음료 구성은 담당자가 확인해서 확정해요." 한 줄을 쓰세요. 음료 가짓수는 그대로예요(위 세트처럼 늘지 않음).`);
+  for (const u of milkUpgrade) notes.push(`[봇에게] 손님이 ${u.set} 기본 구성에 없는 우유 들어간 음료(${u.drinks.join(', ')})를 원해서, 실무 기준대로 ${u.to} 1잔 가격(${won0(u.price)}원)으로 계산했어요. 세트 줄은 "${u.set} — 우유 음료 변경으로 ${u.to.replace(/\(.*$/, '')} 가격 적용"처럼 쓰고(1잔 ${won0(u.price)}원), └ 구성 줄은 기본 구성 그대로 두고, 그 바로 아래에 "└ 바꿀 음료: ${u.drinks.join(', ')} (담당자 확인 후 확정)" 한 줄을 쓰세요. 견적 아래에 "기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요. 바꿀 음료 구성은 담당자가 확인해서 확정해요." 한 줄을 쓰세요. 음료 가짓수는 그대로예요(위 세트처럼 늘지 않음).`);
   for (const c of milkCheck) notes.push(`[봇에게] 손님이 ${c.set} 기본 구성에 없는 우유 들어간 음료(${c.drinks.join(', ')})를 원해요. 이 세트에서 우유 음료로 바꿀 때 가격은 운영 매니저가 확인해서 안내드려요 — 견적은 기본 가격 그대로 보여 주고, 견적 아래에 "${c.drinks.join('·')} 변경 시 가격은 운영 매니저가 확인해서 안내드려요." 한 줄을 쓰세요. "금액은 그대로예요"라고 말하거나 추가 금액을 만들어 말하지 마세요.`);
   // 출장비 권역을 정할 지역이 없으면 출장비가 빠진 금액 — 출장비가 포함된 총액처럼 보이지 않게(이슈 #121)
   const travelPending = !group;

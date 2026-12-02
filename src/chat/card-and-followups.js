@@ -5,6 +5,7 @@ const { endsWithLeadMark, looksLikeChange, optionDecided } = require('./lead-mar
 const { cleanLeadValue } = require('./text-fixes.js');
 const { handleLead } = require('../notification/lead.js');
 const inquiry = require('../inquiry/inquiry.js');
+const { milkAskPending } = require('./request-parsers.js');
 
 // 모델 답을 다듬은 뒤: 연락처 카드를 띄울지(card)·최소 미달 상태(minBlock)를 정하고 그에 맞게 답을 고치며,
 // 모델이 빠뜨린 접수·변경 전달을 서버가 대신 보낸다(handleLead). 답(reply)과 접수 종류(leadKind)는 고친 값을 돌려준다.
@@ -142,6 +143,23 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     meta.lead = true;
     leadKind = leadKind || 'change';
   }
+  // 접수 뒤 손님이 우유 음료를 묻기만 하고(앞 말) 이번 말에서 바꾸겠다·말겠다가 없으면 문의로 한 번 전달(12-02 사용자 결정 — 별말 없으면 담당자에게)
+  { const ma = leadBefore && !meta.lead && !resent ? milkAskPending(allUserTexts) : null;
+    if (ma && ma.next) {
+      const input = {
+        contactName: '(앞 접수와 같은 손님)',
+        phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
+        email: own.emails[0] || '',
+        note: `손님이 우유 음료(${ma.word})를 물었고 그 뒤 바꿀지 말하지 않음 — 담당자 확인(실속→간편, 간편→베이직 가격, 베이직·클래식은 운영 매니저 확인)`,
+        isUpdate: true,
+      };
+      const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+      const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
+      leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
+      meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+      meta.lead = true; meta.milkAskLead = true;
+      leadKind = leadKind || 'update';
+    } }
   // 접수 뒤 손님의 전기 답이 바뀌었는데(있음 → 모름 등) 전달이 없으면 서버가 바뀐 값으로 전달(이슈 #113: "전기 아직 모르겠어요"에 변경 알림이 없던 일)
   const prevPower = inState.cond && inState.cond.power;
   if (leadBefore && !meta.lead && !resent && prevPower && powerState && powerState !== prevPower && /전기|220\s?V|콘센트/.test(lastUserText)) {
