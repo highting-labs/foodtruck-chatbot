@@ -1,4 +1,4 @@
-// lib/sheet-log.js
+// src/integrations/sheet-log.js
 // 리드(상담·견적 신청)를 구글시트(Google Apps Script 웹앱)에 한 줄로 저장한다.
 // 문자 알림과 별개로 '영구 기록'을 남겨, 문자를 놓쳐도 리드를 잃지 않기 위함.
 //

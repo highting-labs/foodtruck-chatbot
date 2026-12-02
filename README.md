@@ -27,16 +27,16 @@ api/
   chat.js         대화 상담 (Claude 호출, 견적 계산 · 상담 접수 도구 실행)
   menu.js         간편 견적 화면용 메뉴판
   notify.js       간편 견적 상담 신청 알림
-lib/
-  quote-calc.js   견적 계산 (간편 견적 · 챗봇 공통)
-  quote-engine.js 챗봇용 견적 도구
-  menu-source.js  메뉴판 읽기 (5분 캐시, 실패 시 menu-snapshot.json)
-  knowledge.js    챗봇 응대 규칙 · 자주 묻는 질문 · 말투
-  capacity.js     날짜별 차량 여유 확인
-  chat-log.js     대화 기록 저장
-  rate-limit.js   호출 횟수 제한
-  lead-notify.js  상담 접수 문자
-  sheet-log.js    구글시트 기록
+src/
+  quote/          quote-calc.js(견적 계산 — 간편 견적 · 챗봇 공통, 브라우저도 읽음) · quote-engine.js(챗봇용 견적 도구)
+  inquiry/        inquiry.js(문의 유형 · 상담 상태) · contact.js(연락처 판정)
+  menu/           menu-source.js(메뉴판 읽기, 5분 캐시, 실패 시 menu-snapshot.json) · basic-menu.js(기본 메뉴 목록)
+  knowledge/      knowledge.js(챗봇 응대 규칙 · 자주 묻는 질문 · 말투)
+  notification/   lead-notify.js(상담 접수 알림) · slack-alert.js(장애 알림)
+  integrations/   capacity.js(날짜별 차량 여유) · chat-log.js(대화 기록) · sheet-log.js(구글시트 기록)
+  utils/          rate-limit.js(호출 횟수 제한) · urgent-event.js(급건 행사 날짜)
+test/             node --test test/
+docs/             architecture · policies · guides · research
 ```
 
 ## 시작하기
@@ -74,7 +74,7 @@ vercel dev             # http://localhost:3000
 
 ## 주의사항
 
-- 가격은 AI가 만들지 않습니다. 모든 금액은 `lib/quote-calc.js`에서만 계산합니다.
+- 가격은 AI가 만들지 않습니다. 모든 금액은 `src/quote/quote-calc.js`에서만 계산합니다.
 - 가격은 이 저장소에 적지 않습니다. 행사 보드의 견적 메뉴판에서만 고칩니다.
 
 ## 관련 문서

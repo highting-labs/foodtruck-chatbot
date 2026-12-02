@@ -1,4 +1,4 @@
-// lib/slack-alert.js
+// src/notification/slack-alert.js
 // 운영 장애를 슬랙으로 바로 알림: 접수 문자 발송 실패, 손님에게 오류 답이 나간 경우.
 // (11-23: 솔라피 잔액 0원으로 접수 문자가 몇 주간 안 나간 걸 아무도 몰랐음 — 주간 점검만으로는 늦음)
 // 환경변수 SLACK_WEBHOOK_QUOTE(슬랙 Incoming Webhook)가 없으면 건너뜀. 실패·지연(3초)해도 예외를 던지지 않음.

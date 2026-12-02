@@ -1,13 +1,13 @@
-// lib/quote-engine.js
+// src/quote/quote-engine.js
 // 대화 상담(챗봇)의 calculate_quote 도구.
-// ★ 계산 규칙은 빠른 견적과 같은 lib/quote-calc.js 하나를 쓴다 → 두 화면 금액·안내가 항상 같음.
-// ★ 가격·출장비·기타비용은 보드 견적 메뉴판(lib/menu-source.js)에서. 여기에 금액을 적지 않는다.
+// ★ 계산 규칙은 빠른 견적과 같은 src/quote/quote-calc.js 하나를 쓴다 → 두 화면 금액·안내가 항상 같음.
+// ★ 가격·출장비·기타비용은 보드 견적 메뉴판(src/menu/menu-source.js)에서. 여기에 금액을 적지 않는다.
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
-const { getMenuData, findMenu, findExtra, suggest } = require('./menu-source.js');
+const { getMenuData, findMenu, findExtra, suggest } = require('../menu/menu-source.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
-const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('./knowledge.js');
-const { capacityCheck, capacityGuide } = require('./capacity.js');
+const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
+const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
 
 // 메뉴판 비고(구성)에서 지금 계절 것만 — 예 "하절기: A / 동절기: B" → 11월이면 B (5~9월 하절기)
 function seasonNote(note) {
@@ -72,7 +72,7 @@ async function calculateQuote({ items = [], region = "", eventDate = "", startTi
   // 1) 메뉴 이름 → 메뉴판 단가. 못 찾으면 계산하지 않고 되묻게 함
   const priced = [], unknown = [], extraAsked = [];
   for (const it of items) {
-    // 보드에만 있는 추가 요청 메뉴: 계산하지 않고 담당자 확인으로(기본 메뉴판 밖 — lib/basic-menu.js). 기본 메뉴의 비슷한 이름으로 잘못 잡히지 않게 먼저 봄
+    // 보드에만 있는 추가 요청 메뉴: 계산하지 않고 담당자 확인으로(기본 메뉴판 밖 — src/menu/basic-menu.js). 기본 메뉴의 비슷한 이름으로 잘못 잡히지 않게 먼저 봄
     const x = findExtra(data, it.name);
     if (x && !data.menus.some((mm) => mm.name === it.name)) { extraAsked.push(x.name); continue; }
     const m = findMenu(data, it.name);

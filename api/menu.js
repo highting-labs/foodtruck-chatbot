@@ -1,7 +1,7 @@
 // api/menu.js
 // 빠른 견적 화면(index.html)이 메뉴·가격·출장비·기타비용을 받아 가는 곳.
-// 원본은 보드 견적 메뉴판(lib/menu-source.js). 원가는 애초에 받지 않는다.
-const { getMenuData } = require('../lib/menu-source.js');
+// 원본은 보드 견적 메뉴판(src/menu/menu-source.js). 원가는 애초에 받지 않는다.
+const { getMenuData } = require('../src/menu/menu-source.js');
 
 module.exports = async function handler(req, res) {
   try {

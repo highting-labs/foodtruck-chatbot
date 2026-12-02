@@ -3,18 +3,18 @@
 // AI가 견적 도구를 부르면 quote-engine으로 계산해 다시 넘긴 뒤, 최종 답변만 프론트로 돌려준다.
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
-const { calculateQuote } = require('../lib/quote-engine.js');
-const { getMenuData, menuPromptText, seasonNote } = require('../lib/menu-source.js');
-const { BASIC_MENU } = require('../lib/basic-menu.js');
-const { SYSTEM_KNOWLEDGE, CLASSIC_DRINKS, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../lib/knowledge.js');
-const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, serveRange, RULES: QRULES } = require('../lib/quote-calc.js');
-const { sendLeadAlert } = require('../lib/lead-notify.js');
-const { logLead } = require('../lib/sheet-log.js');
-const { logChat } = require('../lib/chat-log.js');
-const { capacityCheck, capacityGuide } = require('../lib/capacity.js');
-const { checkRate, limitMessage } = require('../lib/rate-limit.js');
-const { alertFailure } = require('../lib/slack-alert.js');
-const { koreaDay, urgentEventDays, withUrgentEventGuidance, PROMPT: URGENT_EVENT_PROMPT } = require('../lib/urgent-event.js');
+const { calculateQuote } = require('../src/quote/quote-engine.js');
+const { getMenuData, menuPromptText, seasonNote } = require('../src/menu/menu-source.js');
+const { BASIC_MENU } = require('../src/menu/basic-menu.js');
+const { SYSTEM_KNOWLEDGE, CLASSIC_DRINKS, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../src/knowledge/knowledge.js');
+const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, serveRange, RULES: QRULES } = require('../src/quote/quote-calc.js');
+const { sendLeadAlert } = require('../src/notification/lead-notify.js');
+const { logLead } = require('../src/integrations/sheet-log.js');
+const { logChat } = require('../src/integrations/chat-log.js');
+const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
+const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
+const { alertFailure } = require('../src/notification/slack-alert.js');
+const { koreaDay, urgentEventDays, withUrgentEventGuidance, PROMPT: URGENT_EVENT_PROMPT } = require('../src/utils/urgent-event.js');
 
 // 대화 크기 제한 (비용·악용 방지): 손님 말 40번 넘으면 전화 안내, 한 말은 2,000자까지
 const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
@@ -116,8 +116,8 @@ function stripCondAsk(text, conds) {
 const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
 const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|나중에|다음에|이따|있다가|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
-const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../lib/contact.js');
-const inquiry = require('../lib/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
+const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../src/inquiry/contact.js');
+const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];
@@ -971,7 +971,7 @@ module.exports = async function handler(req, res) {
     const cardShown = messages.some(isCard);
     // 직접 친 거절 말은 카드를 한 번 본 뒤에만 건너뛰기로 봄("금액만 알려 주세요"로 시작한 손님도 카드는 한 번 보게)
     const cardSkipped = messages.some((m, i) => m.role === 'user' && (SKIP_TEXT.test(m.content) || (SKIP_SAID.test(m.content) && messages.slice(0, i).some(isCard))));
-    // 남의 번호로 말한 것(관리실·친구 번호 등)은 손님 연락처로 보지 않음(11-27) — lib/contact.js
+    // 남의 번호로 말한 것(관리실·친구 번호 등)은 손님 연락처로 보지 않음(11-27) — src/inquiry/contact.js
     const own = ownContacts(messages);
     const hasContact = own.phones.length > 0 || own.emails.length > 0 || leadSent;
     const emailOnly = own.emails.length > 0 && !own.phones.length;

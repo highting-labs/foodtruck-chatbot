@@ -1,4 +1,4 @@
-// lib/chat-log.js
+// src/integrations/chat-log.js
 // 대화 상담 기록을 보드 DB(chat_logs)에 한 줄씩 넣는다 — 직원이 보드에서 다시 보고 연락하기 위함.
 // ★ 넣기는 열쇠(CHAT_LOG_KEY, Vercel 환경변수)가 있어야만 됨 — 보드 DB의 chat_log_add 함수가 확인.
 //   열쇠가 없으면 기록하지 않고 넘어감. 실패해도 손님 대화에는 영향 없음. 읽기는 보드에 로그인한 직원만.

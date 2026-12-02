@@ -1,4 +1,4 @@
-// lib/capacity.js
+// src/integrations/capacity.js
 // 손님이 말한 날짜에 우리 차·집기 여유가 있는지 보드에 물어봄 (보드 DB 함수 capacity_check — 단계만 돌려주고 행사·고객 정보는 안 줌)
 //   open  = 직영 여유 → 보통 응대(전화로 넘기지 않음)
 //   tight = 빠듯 → 보통 응대
