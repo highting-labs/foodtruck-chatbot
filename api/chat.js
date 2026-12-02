@@ -4,18 +4,19 @@
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
 const { calculateQuote } = require('../src/quote/quote-engine.js');
-const { getMenuData, menuPromptText, seasonNote } = require('../src/menu/menu-source.js');
+const { getMenuData, seasonNote } = require('../src/menu/menu-source.js');
 const { SYSTEM_KNOWLEDGE, VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../src/knowledge/knowledge.js');
 const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL, RULES: QRULES } = require('../src/quote/quote-calc.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
-const { urgentEventDays, withUrgentEventGuidance, PROMPT: URGENT_EVENT_PROMPT } = require('../src/utils/urgent-event.js');
+const { withUrgentEventGuidance } = require('../src/utils/urgent-event.js');
 const { handleLead } = require('../src/notification/lead.js');
-const { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, roughAmount } = require('../src/chat/contact-card.js');
-const { LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, fixDeliveredClaim, looksLikeChange, optionDecided, alreadyDelivered } = require('../src/chat/lead-marks.js');
-const { INDOOR_SAID, BOOTH_N, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE } = require('../src/chat/site-checks.js');
+const { readConversation } = require('../src/chat/conversation-state.js');
+const { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, roughAmount } = require('../src/chat/contact-card.js');
+const { LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, LEAD_MARK_ANY, fixDeliveredClaim, looksLikeChange, optionDecided } = require('../src/chat/lead-marks.js');
+const { BOOTH_N, SITE_MARK, SITE_LINE } = require('../src/chat/site-checks.js');
 const { STD_DRINK_COUNTS, drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
 const { cleanLeadValue, cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { BANNER_EX_MARK, BANNER_EX_BLOCK, stripBannerEx } = require('../src/chat/banner-examples.js');
@@ -104,7 +105,7 @@ const tools = [
   },
 ];
 
-const { PHONE_RE, EMAIL_RE, ownContacts, vetContact } = require('../src/inquiry/contact.js');
+const { PHONE_RE, EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -135,145 +136,16 @@ module.exports = async function handler(req, res) {
     }
 
     const convo = [...messages];
-    const lastUser = [...messages].reverse().find(m => m && m.role === 'user' && typeof m.content === 'string');
-    const requestTime = Date.now();
-    const urgentDays = urgentEventDays(lastUser && lastUser.content, requestTime);
-    const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
     const meta = { tools: [] };   // 이번 답에서 쓴 도구 요약 → 대화 기록에 같이 남김
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
-    const menuData = await getMenuData();
-    const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
-    // 커피 세트 4종 중 지금 메뉴판(보드 견적 메뉴판의 '사용' 항목)에 없는 것이 있으면 모델에게 알림 — 없는 세트를 소개하거나 "가격이 없다"고 말하던 일(12-01: 실속세트가 보드에서 꺼져 있었음)
-    // 가격·구성은 메뉴판에서만 읽는다(코드에 가격을 적지 않음). 메뉴판에 다시 켜지면 이 안내는 저절로 사라짐
-    const SET_KEYS = [['실속', '실속세트(2종)'], ['간편', '간편세트(4종)'], ['베이직', '베이직세트(7종)'], ['클래식', '클래식세트(15종)']];
-    const setsOff = SET_KEYS.filter(([k]) => !(menuData.menus || []).some((m) => new RegExp('^' + k + '세트').test(m.name))).map(([, l]) => l);
-    const setsOn = SET_KEYS.filter(([k]) => (menuData.menus || []).some((m) => new RegExp('^' + k + '세트').test(m.name))).map(([, l]) => l);
-    const setNote = setsOff.length ? [{ type: 'text', text: `[봇에게] 지금 메뉴판에 있는 커피 세트는 ${setsOn.join(' · ') || '없음'}뿐이에요. ${setsOff.join(' · ')}는 지금 메뉴판에 없으니 세트를 소개할 때 넣지 말고, 손님이 그 세트를 원하면 "${setsOff[0].replace(/\(.*$/, '')}는 지금 진행 여부를 담당자가 확인해서 안내드려요"라고 답한 뒤 메뉴판에 있는 세트로 견적을 이어 가세요. "가격이 없다"·"메뉴판에 없다"는 말은 손님에게 쓰지 않습니다.` }] : [];
-    if (setsOff.length) meta.setsOff = setsOff;
+    const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
+    const { lastUser, requestTime, urgentDays, urgentNote, menuText, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
+    let { leadSent } = conv;
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음
     const calcs = [];   // 이번 요청에서 돌린 calculate_quote 결과(차례대로)
     const askedNow = [];   // 이번 답에서 서버가 손님에게 물으라고 한 행사 조건(상태로 돌려줌)
     let leadKind = null;   // 이번 요청에서 접수했으면 'new'(새 접수) / 'update'(추가 정보)
-    // 글자가 있는 가장 최근 손님 말이 외국어(영어·일본어·중국어 등)면 외국어 손님("300"처럼 숫자만 있는 말은 건너뜀)
-    // 장소 안내·접수 표시 줄은 정해 둔 영어 문구를 씀(일본어·중국어 문구는 따로 없어 영어로)
-    // 메뉴명·이름·지명만 한글로 섞어 쓰는 외국 손님이 있어 "한글이 없을 때만"이 아니라 양으로 판단:
-    // 일본어 가나가 한 글자라도 있으면 외국어 / 아니면 한자 수 + 영문자 수÷2(한글 1글자≈영문 2글자) ≥ 한글 수이면 외국어
-    const FOREIGN = /[A-Za-z]{2,}|[぀-ヿ一-鿿]/;
-    // 이메일 주소의 영문자는 언어 판단에서 뺌(연락처 카드로 이메일만 남긴 한국 손님에게 영어 안내가 나가던 일)
-    const langText = (s) => String(s).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, ' ');
-    const lastWords = [...messages].reverse().map((m) => ({ role: m.role, content: langText(m.content) })).find((m) => m.role === 'user' && (/[가-힣]/.test(m.content) || FOREIGN.test(m.content)));
-    const count = (s, re) => (String(s).match(re) || []).length;
-    const english = !!lastWords && FOREIGN.test(lastWords.content) && (/[぀-ヿ]/.test(lastWords.content)
-      || count(lastWords.content, /[一-鿿]/g) + count(lastWords.content, /[A-Za-z]/g) / 2 >= count(lastWords.content, /[가-힣]/g));
-    // 이 대화에서 현수막 위치를 이미 물었으면(앞선 챗봇 답에 그 질문) 계산기의 "현수막 한 번 물어보세요" 안내를 빼고 넘김 — 매번 다시 묻던 일
-    const askedBanner = messages.some((m) => m.role === 'assistant' && /좌·우 옆면|X배너에도/.test(m.content));
-    let leadSent = messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content));   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
-    const leadBefore = leadSent;   // 이번 요청 전에 이미 접수된 대화인지(견적 변경 자동 전달 판단용)
-    // 가장 최근 접수가 기록에만 남고 담당자 알림은 실패했으면 이번 턴에 다시 전달(테스터 G18: 실패 뒤 같은 말을 다시 보내도 알림 0)
-    const lastMarked = [...messages].reverse().find((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
-    const alertPending = !!lastMarked && !endsWithSentMark(lastMarked.content);
-    // 알림이 한 번도 안 갔으면 다시 보낼 때도 '신규 상담 신청'으로(담당자는 아직 이 손님을 모름)
-    const retryAsNew = alertPending && !messages.some((m) => m.role === 'assistant' && endsWithSentMark(m.content));
-    // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
-    const leadNote = alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
-    const resent = leadSent && alreadyDelivered(messages);   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음
-    // 앞서 견적에 쓴 지역(출장비 줄)을 알려 줌 — 메뉴를 바꾸면 이미 받은 지역을 다시 묻던 일(운영 시험 11-23: 커피 → 핫도그로 바꾸자 "수원"을 다시 물음)
-    const regionHits = [...messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n')
-      .matchAll(/(?:출장비|Travel fee)\s?\(([^),]+)/gi)].map((m) => m[1].trim());
-    const knownRegion = regionHits.length ? regionHits[regionHits.length - 1] : '';
-    const regionNote = knownRegion ? [{ type: 'text', text: `[봇에게] 이 대화에서 이미 받은 행사 지역: ${knownRegion} — 메뉴·인분을 바꿔도 지역은 다시 묻지 말고 이 지역으로 계산하세요(손님이 지역을 바꾸면 그때만 새 지역).` }] : [];
-    // 앞선 견적이 행사 지역 없이(출장비 빠짐) 계산됐으면: 손님이 지역·장소를 알려 준 턴에는 수량이 같아도 다시 계산하게(이슈 #121: 강남대학교를 알려 줘도 출장비가 안 붙던 일)
-    const noRegionBefore = !!(inquiry.cleanState(req.body && req.body.state).cond || {}).noRegion
-      || (!(req.body && req.body.state) && messages.some((m) => m.role === 'assistant' && /출장비는 행사 지역을 알려 주시면/.test(String(m.content || ''))));
-    const travelNote = noRegionBefore ? [{ type: 'text', text: '[봇에게] 앞선 견적은 행사 지역 없이 계산돼 출장비가 빠져 있어요. 이번 말에 행사 장소·지역이 있으면 메뉴·수량이 같아도 그 지역을 region에 넣어 calculate_quote를 다시 부르고 출장비가 들어간 견적으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달). 학교·건물·행사장 이름만 있어도 그 이름을 region에 그대로 넣어 먼저 계산하세요(출장비 권역은 계산기가 정함). 계산 결과에 출장비가 없을 때만(권역을 못 정함) 시·구를 물어보세요 — 지역을 직접 추측해 바꿔 넣지 마세요.' }] : [];
-    // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
-    const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
-    // 실내 행사·차량 배치 조건(이슈 #134·#136): 손님 말에서 실내 진행·경사·진입 높이 이야기를 찾아 모델에게 확인할 것을 알리고, 실내면 실내부스 비용을 계산에 넣음
-    const indoorSaid = INDOOR_SAID.test(userAll);
-    const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
-    const boothQty = (() => { const m = [...userAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); const n = m ? Number(m[1]) : 1; return n >= 1 && n <= 20 ? n : 1; })();
-    const prevBooth = ((inquiry.cleanState(req.body && req.body.state).cond || {}).extras || []).find((e) => /부스/.test(String(e.name || '')));
-    const boothChanged = indoorSaid && !boothRefused && BOOTH_N.test(String((messages.filter((m) => m.role === 'user').pop() || {}).content || '')) && (!prevBooth || Number(prevBooth.qty) !== boothQty);
-    const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
-    const boothFee = ((await getMenuData()).fees || {}).booth;
-    const siteNote = [
-      ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음).${boothChanged ? ` ★ 손님이 이번 말에서 부스 수를 ${boothQty}개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러(extras 실내부스 qty ${boothQty}) 바뀐 금액으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달).` : ''} 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
-      ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳은 배치가 어려울 수 있어 현장 확인이 필요하다고 하세요. 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
-    ];
-    // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
-    const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
-    // 전기 상태는 손님이 전기에 대해 마지막으로 분명히 한 말 기준(가능 → 몰라요면 미정, 몰라요 → 가능하면 가능, 가능 → 없어요면 불가 — 리뷰 #107-1)
-    // "전기 가능 여부는 확인 중"처럼 '가능 여부'는 가능으로 보지 않음
-    let powerState = (() => {
-      let st = null;
-      for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
-        if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
-        const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
-        if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
-        else if (/없|안\s?(돼|되|들어|나와)|불가|못\s?(써|쓰)|no power|not available/i.test(s2)) st = 'no';
-        else if (/가능|됩니다|돼요|되요|돼\b|있어요|있습니다|있음|쓸\s?수\s?있|ok|available/i.test(s2)) st = 'yes';
-      }
-      return st;
-    })();
-    // 배식 시간에 대해 손님이 마지막으로 한 말: 시각을 말함(given) / 모른다·미정(unknown) — 앞서 시각을 말했다가 나중에 미정이라고 하면 미정(PR #126 코드 검수)
-    const timeState = (() => {
-      let st = null;
-      for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*/)) {
-        if (!/시간|시각|몇\s?시|\d\s?시|:\d{2}|오전|오후/.test(sn)) continue;
-        if (/몰라|모르|모름|미정|아직|정해지지|안\s?정해|확인\s?(중|전)/.test(sn)) st = 'unknown';
-        else if (/\d\s?시|:\d{2}|정오|자정/.test(sn)) st = 'given';
-      }
-      return st;
-    })();
-    // 손님이 발전기를 직접 준비한다고 했는지(가장 최근에 발전기를 말한 문장 기준 — 나중에 "발전기 빌려 주세요"면 취소)
-    const ownGenSaid = (() => {
-      let st = false;
-      for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n/)) {
-        if (!/발전기/.test(sn)) continue;
-        if (/(저희|우리|자체|직접|회사|따로|가져|챙겨|준비할|준비해\s?(갈|올)|있어서|있어요|있습니다|보유)/.test(sn) && !/(빌려|대여|필요해요|넣어\s?주|추가해)/.test(sn)) st = true;
-        else if (/(빌려|대여|넣어\s?주|추가해|필요해요)/.test(sn)) st = false;
-      }
-      return st;
-    })();
-    // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
-    const sidesSaid = (() => {
-      const t = String((messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop() || {}).content || '');
-      if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
-      if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
-      if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌/.test(t) ? ['좌'] : /우/.test(t) ? ['우'] : undefined;
-      return undefined;
-    })();
-    // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
-    // 물어본 사실만으로는 답한 것으로 보지 않음 — 메뉴만 말한 손님에게 첫 안내의 질문 목록 때문에 카드가 뜨던 일
-    const condUnknown = (() => {
-      const UNKNOWN = /몰라|모르|모름|미정|아직|정해지지|안\s?정해|못\s?정|확인\s?(중|해\s?봐|전|이\s?필요)|미확정/;
-      const out = new Set();
-      messages.forEach((m, i) => {
-        if (m.role !== 'user' || typeof m.content !== 'string' || !UNKNOWN.test(m.content)) return;
-        const prevBot = String(((messages.slice(0, i).reverse().find((x) => x.role === 'assistant')) || {}).content || '');
-        for (const sn of m.content.split(/(?<=[.?!])\s+|\n|,\s*/)) {
-          if (!UNKNOWN.test(sn)) continue;
-          const named = Object.keys(COND_KW).filter((k) => COND_KW[k].test(sn.replace(/가능\s?(여부|한지|할지)/g, '')));
-          if (named.length) named.forEach((k) => out.add(k));
-          else Object.keys(COND_ASKED).forEach((k) => { if (COND_ASKED[k].test(prevBot)) out.add(k); });   // "둘 다 몰라요" — 바로 앞에서 물은 조건
-        }
-      });
-      if (powerState === 'unknown') out.add('전기(220V) 연결 가능 여부');
-      return out;
-    })();
-    // 전기를 따로 말한 적은 없지만 전기를 묻는 질문에 "둘 다 몰라"처럼 답했으면 전기도 미정(테스터 G14-TC03: '전기'라는 말이 없어 전기 '있음'으로 접수)
-    if (!powerState && condUnknown.has('전기(220V) 연결 가능 여부')) powerState = 'unknown';
-    const powerUnknownSaid = powerState === 'unknown';
-    const allUserTexts = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);   // 접수 알림에서 손님이 원한 음료 구성을 찾는 데 씀
-    const isCard = (m) => m.role === 'assistant' && (m.content.includes(CARD_LINE.ko) || m.content.includes(CARD_LINE.en));
-    const cardShown = messages.some(isCard);
-    // 직접 친 거절 말은 카드를 한 번 본 뒤에만 건너뛰기로 봄("금액만 알려 주세요"로 시작한 손님도 카드는 한 번 보게)
-    const cardSkipped = messages.some((m, i) => m.role === 'user' && (SKIP_TEXT.test(m.content) || (SKIP_SAID.test(m.content) && messages.slice(0, i).some(isCard))));
-    // 남의 번호로 말한 것(관리실·친구 번호 등)은 손님 연락처로 보지 않음(11-27) — src/inquiry/contact.js
-    const own = ownContacts(messages);
-    const hasContact = own.phones.length > 0 || own.emails.length > 0 || leadSent;
-    const emailOnly = own.emails.length > 0 && !own.phones.length;
     const leadDeliveries = [];   // 이번 요청에서 보낸 접수들의 전달·기록 결과
     // 모델이 부른 접수(submit_lead)는 바로 보내지 않고 이번 요청 안에서 모아 합친 뒤, 답을 마칠 때 최종 내용으로 한 번만 보냄(PR #126 코드 검수)
     // — 첫 접수를 바로 보내고 뒤의 정정을 막으면 같은 요청에서 바로잡은 실제 조건(메뉴·날짜·시간·옵션)이 사라짐
@@ -298,12 +170,6 @@ module.exports = async function handler(req, res) {
       return full;
     };
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
-    const gate = hasContact ? null : cardSkipped ? 'range' : 'ask';
-    const quoteBefore = messages.some((m) => m.role === 'assistant' && /\*\*(합계|Total)/.test(m.content));
-    // 카드 없이 번호를 먼저 준 손님도 앞 턴 계산이 유효(ok·wait)했으면 다시 계산해 금액을 보여 줌(테스터 G10-107-PWR: 번호를 줘도 금액 안 나오고 알림 '아직 금액 안 봄')
-    const prevQuote = inquiry.cleanState(req.body && req.body.state).quote;
-    const cardNote = hasContact && (cardShown || cardSkipped || prevQuote === 'ok' || prevQuote === 'wait') && !quoteBefore && !leadSent
-      ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
     // ── 최소 주문 기준을 안내받은 손님이 맞추지 않겠다고 하면 더 묻지 않고 정해진 글로 정중히 마무리(이슈 #85 실무 검수) — 모델 호출 없음 ──
     {
       const lastBot = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
