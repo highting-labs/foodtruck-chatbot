@@ -4,19 +4,10 @@
 // ★ 가격·출장비·기타비용은 보드 견적 메뉴판(src/menu/menu-source.js)에서. 여기에 금액을 적지 않는다.
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
-const { getMenuData, findMenu, findExtra, suggest } = require('../menu/menu-source.js');
+const { getMenuData, findMenu, findExtra, suggest, seasonNote } = require('../menu/menu-source.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
 const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
-
-// 메뉴판 비고(구성)에서 지금 계절 것만 — 예 "하절기: A / 동절기: B" → 11월이면 B (5~9월 하절기)
-function seasonNote(note) {
-  const t = String(note || '').trim(); if (!t) return '';
-  const kst = new Date(Date.now() + 9 * 3600 * 1000), mo = kst.getUTCMonth() + 1, summer = mo >= 5 && mo <= 9;
-  const m = t.match(/하절기\s*[:：]\s*([^/]+?)\s*(?:\/|$)/), w = t.match(/동절기\s*[:：]\s*([^/]+?)\s*(?:\/|$)/);
-  if (m || w) return ((summer ? m : w) || m || w)[1].trim();
-  return t;
-}
 
 // 도시/키워드 → 출장비 지역(메뉴판 '출장비' 이름과 같아야 함)
 const REGION_KEYWORDS = {
