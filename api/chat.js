@@ -139,6 +139,15 @@ const endsWithLeadMark = (s) => { const ls = String(s || '').trim().split('\n');
 const endsWithSentMark = (s) => { const ls = String(s || '').trim().split('\n'); return Object.values(LEAD_MARK).includes(ls[ls.length - 1].trim()); };
 const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|변경 요청 전달 완료|변경 요청 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
 
+// 실내 행사·차량 배치 조건(이슈 #134·#136 — 실무 수정 요청 표 기준). 규격은 1톤 트럭 기준 '약' 값이고 차종별 적용은 담당자 확인, 경사 각도·안전 기준은 만들지 않음
+const INDOOR_SAID = /실내\s?(에서|로|행사|부스|배식|진행|공간)|건물\s?(안|내부)|로비|강당|지하\s?\d\s?층|지하\s?(공간|행사장|광장)|팝업|pop\s?-?up|실내부스/i;
+const SLOPE_SAID = /경사|비탈|언덕|오르막|내리막/;
+const ENTRY_SAID = /지하\s?주차장|높이\s?제한|진입\s?(높이|제한|어려|안\s?돼|불가)|층고|천장\s?높이/;
+const TRUCK_SPEC = '1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙(옆면)을 열면 약 5m';
+const INDOOR_CHECK = ['행사장에서 트럭 세울 곳(주차장)까지 거리', '엘리베이터·카트(구르마)로 짐을 옮길 수 있는지', '높이 약 3m 탑차가 들어가 주차할 수 있는지(주차 지원 여부)', '실내 220V 전기 사용 가능 여부(실내에서는 발전기 소음·매연 때문에 발전기 사용이 어려움)'];
+const SITE_MARK = '🚚 트럭 배치:';
+const SITE_LINE = `${SITE_MARK} ${TRUCK_SPEC}이 들어갈 평평한 공간이 필요해요. 경사가 심하거나 진입 높이 제한(지하 주차장 등)이 있으면 미리 알려 주세요 — 현장 확인 후 안내드려요.`;
+
 // 담당자 알림이 실제로 가지 않았는데 모델이 "담당자에게 전달했어요"라고 쓴 부분 → 기록에 남은 사실대로(5차 검수: 실제 전달 여부와 손님 답 일치)
 const DELIVERED_CLAIM = /담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|잘\s?|모두\s?)?(?:전달|전송)(?:했|됐|드렸|되었|해\s?드렸|해\s?두었|해\s?뒀)(?:어요|습니다|어|다)?/g;
 const fixDeliveredClaim = (s) => String(s).replace(DELIVERED_CLAIM, '담당자가 확인할 수 있게 접수해 두었어요');
@@ -400,7 +409,7 @@ function quoteSpec(q) {
   if (c.좌우현수막 > 0) L.push(`- 좌·우 현수막 따로 제작${sides ? ` ${sides * (q.trucks || 1)}장` : ''}: ${won(c.좌우현수막)}원`);
   if (c.자가발전기 > 0) L.push(`- 자가발전기 대여: ${won(c.자가발전기)}원`);
   if (c.추가시간 > 0) L.push(`- 추가 시간: ${won(c.추가시간)}원`);
-  const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /실내\s?부스/, '곳']];
+  const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /부스|팝업|pop\s?up/i, '회']];
   for (const [k, re, u] of OPT) if (c[k] > 0) { const n = qtyOf(re); L.push(`- ${k}${n ? ` ${n}${u}` : ''}: ${won(c[k])}원`); }
   const sub = Number(q.subtotal) || 0;
   L.push(`- 합계 ${won(sub)}원(부가세 별도) · 부가세 포함 ${won(sub + Math.round(sub * 0.1))}원`);
@@ -649,6 +658,10 @@ async function handleLead(input, ctx = {}) {
     if (toks.some((t) => !said.includes(t.replace(/\s/g, '')))) { p.address = ''; warn.push('⚠ 챗봇이 적은 상세 주소가 손님 말에 없어 뺌 — 상세 주소 확인'); }
   }
   const venueOnly = !!p.address && !inqT && !String(p.address).match(DETAIL);
+  // 실내 행사·배치 조건(이슈 #134·#136): 담당자가 진행 가능 여부와 현장 조건을 확인하게 표시(챗봇은 확약하지 않음)
+  const uAll = (ctx.userTexts || []).join(' ');
+  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 1회 기준으로 반영(부스 수·여러 날 적용 단위 확인) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
+  if (!inqT && (SLOPE_SAID.test(uAll) || ENTRY_SAID.test(uAll))) warn.push(`⚠ 배치 조건 언급(${[SLOPE_SAID.test(uAll) && '경사', ENTRY_SAID.test(uAll) && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
   if (!p.email) missing.push('이메일');
@@ -660,6 +673,7 @@ async function handleLead(input, ctx = {}) {
   if (!power || power.startsWith('확인')) missing.push('전기');
   if (!banner || banner.startsWith('확인')) missing.push('출력물(현수막)');
   if (drinkWarn) missing.push('음료 구성');
+  if (!inqT) missing.push('배치 공간(경사·진입 높이)');   // 챗봇이 확인하지 않는 현장 조건 — 담당자 확인(이슈 #136)
   if (inqT) { missing.length = 0; missing.push(...inquiry.missingSlots(inqT, p.inquirySlots)); }
 
   const lines = [
@@ -871,6 +885,16 @@ module.exports = async function handler(req, res) {
     const travelNote = noRegionBefore ? [{ type: 'text', text: '[봇에게] 앞선 견적은 행사 지역 없이 계산돼 출장비가 빠져 있어요. 이번 말에 행사 장소·지역이 있으면 메뉴·수량이 같아도 그 지역을 region에 넣어 calculate_quote를 다시 부르고 출장비가 들어간 견적으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달). 학교·건물·행사장 이름만 있어도 그 이름을 region에 그대로 넣어 먼저 계산하세요(출장비 권역은 계산기가 정함). 계산 결과에 출장비가 없을 때만(권역을 못 정함) 시·구를 물어보세요 — 지역을 직접 추측해 바꿔 넣지 마세요.' }] : [];
     // 연락처 카드: 연락처(번호·이메일)를 받기 전에는 금액을 주지 않음(ask), 손님이 카드를 건너뛰었으면 대략 금액만(range)
     const userAll = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    // 실내 행사·차량 배치 조건(이슈 #134·#136): 손님 말에서 실내 진행·경사·진입 높이 이야기를 찾아 모델에게 확인할 것을 알리고, 실내면 실내부스 비용을 계산에 넣음
+    const indoorSaid = INDOOR_SAID.test(userAll);
+    const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
+    const boothQty = (() => { const m = [...userAll.matchAll(/부스\s?(\d{1,2})\s?(개|곳|동|대)/g)].pop(); const n = m ? Number(m[1]) : 1; return n >= 1 && n <= 20 ? n : 1; })();
+    const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
+    const boothFee = ((await getMenuData()).fees || {}).booth;
+    const siteNote = [
+      ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음). 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
+      ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳은 배치가 어려울 수 있어 현장 확인이 필요하다고 하세요. 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
+    ];
     // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
     const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
     // 전기 상태는 손님이 전기에 대해 마지막으로 분명히 한 말 기준(가능 → 몰라요면 미정, 몰라요 → 가능하면 가능, 가능 → 없어요면 불가 — 리뷰 #107-1)
@@ -1190,6 +1214,7 @@ module.exports = async function handler(req, res) {
             ...setNote,
             ...regionNote,
             ...travelNote,
+            ...siteNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
           ],
@@ -1282,6 +1307,10 @@ module.exports = async function handler(req, res) {
               }
             }
             // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
+            // 실내 행사면 실내부스 세팅 비용(메뉴판 '실내부스' 1회 단가)을 계산에 넣음 — 모델이 옵션을 빠뜨려도(이슈 #134). 부스 수를 말했으면 그 수, 아니면 1(여러 부스·여러 날 적용 단위는 담당자 확인)
+            if (indoorSaid && !boothRefused && !(cin.extras || []).some((e) => /부스|팝업|pop\s?up/i.test(String((e && e.name) || e)))) {
+              cin.extras = [...(cin.extras || []), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty;
+            }
             if (ownGenSaid) { cin.ownGenerator = true; if (cin.powerAvailable !== true) cin.powerAvailable = false; cin.extras = (cin.extras || []).filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.ownGenGuard = true; }
             else if (cin.ownGenerator) { delete cin.ownGenerator; }   // 손님이 말하지 않았는데 모델이 넣은 값은 뺌
             // 전기가 '없음'이 아닌데 손님이 이번 말에서 발전기를 말하지 않았으면 모델이 넣은 발전기 옵션은 뺌(테스터 G14-113 #7: "전기 아직 모르겠어요"에 발전기 50,000원을 붙여 1,470,000원)
@@ -1896,6 +1925,10 @@ module.exports = async function handler(req, res) {
         if (reply.includes(VN1) && messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(VN1))) {
           reply = reply.split('\n').filter((l) => !l.includes(VN1)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
           meta.venueOnce = true;
+        }
+        // ④ 트럭 배치 조건(이슈 #136): 첫 항목별 견적에 한 번 — 규격(약)·평평한 공간·경사·진입 높이 확인. 실내 행사는 실내 체크리스트를 모델이 물음
+        if (!english && /\*\*(합계|Total)/.test(reply) && !reply.includes(SITE_MARK) && !messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(SITE_MARK))) {
+          reply += '\n\n' + SITE_LINE; meta.siteLine = true;
         }
       }
       // 현수막 적용 예시 사진(이슈 #88): 서버가 붙이는 시점을 정함 — 처음 항목별 견적을 보여 줄 때 한 번, 손님이 현수막 디자인·종류를 물을 때.
