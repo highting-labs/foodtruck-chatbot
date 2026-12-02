@@ -54,7 +54,7 @@ function resolveRegion(travel, input) {
       else best = { group, index, length: word.length };
     }
   }
-  return (best || bestProv)?.group ?? (/경기(?:도|권)(?![가-힣])/.test(text) ? GYEONGGI_ESTIMATE : null);
+  return (best || bestProv)?.group ?? (/경기(?:도|권)(?=$|[^가-힣]|은|는|이|가|을|를|에|에서|으로|내|쪽|지역)/.test(text) ? GYEONGGI_ESTIMATE : null);
 }
 
 function travelFee(travel, group) {
