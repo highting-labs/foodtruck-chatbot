@@ -212,6 +212,12 @@ test('커피차 소개: 실속(2종)이 빠지면 메뉴판 값으로 채우고,
   assert.match(r.reply, /menu-snack-chat\.jpg/);
   assert.match(r.reply, /menu-coffee-set-chat\.jpg/);
   assert.equal(r.calls.model, 1);   // 간식을 견적에 넣는 계산은 없음
+  // 메뉴판 사진 사이에 글이 끼지 않음 — 간식 추천 문장은 사진들 위에, 사진은 세트 → 15종 → 간식 순서로 이어서(사용자 검수 12-02: 사진 사이 문장은 모르고 지나감)
+  const paras = r.reply.split(/\n{2,}/), isImg = (p) => /^!\[[^\]]*\]\([^)]+\)$/.test(p.trim());
+  const first = paras.findIndex(isImg), last = paras.length - 1 - [...paras].reverse().findIndex(isImg);
+  assert.ok(paras.slice(first, last + 1).every(isImg), r.reply);
+  assert.ok(paras.findIndex((p) => /커피와 함께 간식도/.test(p)) < first);
+  assert.deepEqual(paras.filter(isImg).map((p) => p.match(/menu-[a-z-]+-chat/)[0]), ['menu-coffee-set-chat', 'menu-coffee-classic-chat', 'menu-snack-chat']);
   // 이미 간식 메뉴판을 보여 준 대화면 다시 붙이지 않음
   const again = await run({ messages: [{ role: 'user', content: '커피차 문의드려요' }, { role: 'assistant', content: r.reply }, { role: 'user', content: '세트 다시 알려 주세요' }], script: [text(intro)] });
   assert.equal((again.reply.match(/menu-snack-chat\.jpg/g) || []).length, 0);
