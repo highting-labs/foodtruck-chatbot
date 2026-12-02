@@ -141,6 +141,7 @@ const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료
 
 // 실내 행사·차량 배치 조건(이슈 #134·#136 — 실무 수정 요청 표 기준). 규격은 1톤 트럭 기준 '약' 값이고 차종별 적용은 담당자 확인, 경사 각도·안전 기준은 만들지 않음
 const INDOOR_SAID = /실내\s?(에서|로|행사|부스|배식|진행|공간)|건물\s?(안|내부)|로비|강당|지하\s?\d\s?층|지하\s?(공간|행사장|광장)|팝업|pop\s?-?up|실내부스/i;
+const BOOTH_N = /부스\s?(?:는|은|를|도|가|이)?\s?(\d{1,2})\s?(개|곳|동|대)/;
 const SLOPE_SAID = /경사|비탈|언덕|오르막|내리막/;
 const ENTRY_SAID = /지하\s?주차장|높이\s?제한|진입\s?(높이|제한|어려|안\s?돼|불가)|층고|천장\s?높이/;
 const TRUCK_SPEC = '1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙(옆면)을 열면 약 5m';
@@ -888,11 +889,13 @@ module.exports = async function handler(req, res) {
     // 실내 행사·차량 배치 조건(이슈 #134·#136): 손님 말에서 실내 진행·경사·진입 높이 이야기를 찾아 모델에게 확인할 것을 알리고, 실내면 실내부스 비용을 계산에 넣음
     const indoorSaid = INDOOR_SAID.test(userAll);
     const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
-    const boothQty = (() => { const m = [...userAll.matchAll(/부스\s?(\d{1,2})\s?(개|곳|동|대)/g)].pop(); const n = m ? Number(m[1]) : 1; return n >= 1 && n <= 20 ? n : 1; })();
+    const boothQty = (() => { const m = [...userAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); const n = m ? Number(m[1]) : 1; return n >= 1 && n <= 20 ? n : 1; })();
+    const prevBooth = ((inquiry.cleanState(req.body && req.body.state).cond || {}).extras || []).find((e) => /부스/.test(String(e.name || '')));
+    const boothChanged = indoorSaid && !boothRefused && BOOTH_N.test(String((messages.filter((m) => m.role === 'user').pop() || {}).content || '')) && (!prevBooth || Number(prevBooth.qty) !== boothQty);
     const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
     const boothFee = ((await getMenuData()).fees || {}).booth;
     const siteNote = [
-      ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음). 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
+      ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음).${boothChanged ? ` ★ 손님이 이번 말에서 부스 수를 ${boothQty}개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러(extras 실내부스 qty ${boothQty}) 바뀐 금액으로 답하세요(접수된 대화면 바뀐 견적을 submit_lead로 전달).` : ''} 부스가 여러 개거나 여러 날이면 비용 적용 단위는 담당자가 확인한다고 하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
       ...(slopeSaid || entrySaid ? [{ type: 'text', text: `[봇에게] 손님이 ${[slopeSaid && '경사', entrySaid && '진입 높이·지하'].filter(Boolean).join('·')} 이야기를 했어요(이슈 #136). 트럭 규격은 "${TRUCK_SPEC}(차종에 따라 다를 수 있어 담당자 확인)"로만 안내하고, 경사가 심한 곳은 배치가 어려울 수 있어 현장 확인이 필요하다고 하세요. 경사 각도·높이 기준이나 "가능해요" 같은 안전 확약은 만들지 마세요.` }] : []),
     ];
     // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
@@ -1308,9 +1311,14 @@ module.exports = async function handler(req, res) {
             }
             // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
             // 실내 행사면 실내부스 세팅 비용(메뉴판 '실내부스' 1회 단가)을 계산에 넣음 — 모델이 옵션을 빠뜨려도(이슈 #134). 부스 수를 말했으면 그 수, 아니면 1(여러 부스·여러 날 적용 단위는 담당자 확인)
-            if (indoorSaid && !boothRefused && !(cin.extras || []).some((e) => /부스|팝업|pop\s?up/i.test(String((e && e.name) || e)))) {
-              cin.extras = [...(cin.extras || []), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty;
+            if (indoorSaid && !boothRefused) {
+              const isB = (e) => /부스|팝업|pop\s?up/i.test(String((e && e.name) || e));
+              const hasB = (cin.extras || []).find(isB);
+              // 손님이 부스 수를 말했으면 그 수로(모델이 1로 두거나 직전 견적 수를 이어 쓴 경우 — 테스터 G20 "부스는 2개로")
+              if (!hasB || (BOOTH_N.test(userAll) && Number(hasB.qty) !== boothQty)) { cin.extras = [...(cin.extras || []).filter((e) => !isB(e)), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty; }
             }
+            // 손님이 전기를 말하지 않았는데 모델이 '가능'으로 넣은 값은 뺌 — 그대로 두면 연락처 카드 조건을 통과해 전기를 묻지 않음(테스터 G20: 실내 강당 1턴에 카드)
+            if (!powerState && !ownGenSaid && cin.powerAvailable === true) { delete cin.powerAvailable; meta.powerGuessGuard = true; }
             if (ownGenSaid) { cin.ownGenerator = true; if (cin.powerAvailable !== true) cin.powerAvailable = false; cin.extras = (cin.extras || []).filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.ownGenGuard = true; }
             else if (cin.ownGenerator) { delete cin.ownGenerator; }   // 손님이 말하지 않았는데 모델이 넣은 값은 뺌
             // 전기가 '없음'이 아닌데 손님이 이번 말에서 발전기를 말하지 않았으면 모델이 넣은 발전기 옵션은 뺌(테스터 G14-113 #7: "전기 아직 모르겠어요"에 발전기 50,000원을 붙여 1,470,000원)

@@ -96,3 +96,22 @@ test('#136: 경사·지하 주차장 이야기를 하면 모델에게 규격(약
   assert.match(r.calls.sms[0], /⚠ 배치 조건 언급\(경사·진입 높이·지하\) — 현장 확인 필요/);
   assert.match(r.calls.sms[0], /빈 칸:[^\n]*배치 공간\(경사·진입 높이\)/);
 });
+
+// ── 테스터 G20 재현 ──
+test('G20 ②: 접수 뒤 "부스는 2개로" — 모델이 직전 1개를 이어 써도 2회로 계산, 모델에게 재계산 안내', async () => {
+  const first = `12월 24일 강남구 회사 강당에서 실내 행사 해요. 간편세트 200잔, 14시 시작, 전기 돼요. ${PHONE}`;
+  const state = { type: 'catering', cond: { power: 'yes', start: '14:00', extras: [{ name: '실내부스', qty: 1 }] } };
+  const r = await run({ messages: [U(first), A('**합계 910,000원** (확정 전 예상 금액)'), U('부스는 2개로 해 주세요.')], state,
+    script: [CALC({ extras: [{ name: '실내부스', qty: 1 }] }), text('**합계 1,060,000원** (확정 전 예상 금액)')] });
+  assert.match(r.sys, /부스 수를 2개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러/);
+  assert.deepEqual(calcIn(r).extras, [{ name: '실내부스', qty: 2 }]);
+  assert.equal(r.meta.indoorBoothGuard, 2);
+});
+
+test('G20 ①⑦: 손님이 전기를 말하지 않았는데 모델이 전기 가능으로 넣으면 빼고, 카드 대신 전기부터 물음', async () => {
+  const r = await run({ messages: [U('12월 24일 강남구 회사 강당에서 실내 행사 해요. 간편세트 200잔, 14시 시작이에요.')], state: { type: 'catering' },
+    script: [CALC(), text('전기(220V) 연결이 가능한지 알려 주시겠어요?')] });
+  assert.equal(r.meta.powerGuessGuard, true);
+  assert.equal(calcIn(r).powerAvailable, undefined);
+  assert.ok(r.meta.tools.find((t) => t.name === 'calculate_quote').waitConditions.includes('전기(220V) 연결 가능 여부'));
+});
