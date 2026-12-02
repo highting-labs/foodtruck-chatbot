@@ -30,10 +30,21 @@ function travelInfo(text, travel, previousRegion, english) {
   return [english ? '**Travel fees per truck**' : '**출장비(차량 1대 기준)**', ...rows].join('\n');
 }
 
+// 출장비를 묻던 흐름의 후속 질문 — "출장비"라는 말 없이 지역만 바꿔 물음("광주광역시는 얼마인가요?")(6차 검수 P1-4).
+// 직전 답이 출장비 안내(견적 합계 없음)이고, 이번 말이 지역 + 짧은 물음뿐일 때만. 권역 판정은 계산기와 같은 resolveRegion
+const FOLLOW_ASK = /얼마|어때요|어떻게\s?(?:돼요|되나요)|요\s*[?？]?$|[?？]$/;
+function travelFollowUp(text, travel, prevBot) {
+  const prev = String(prevBot || '');
+  if (!/출장비/.test(prev) || /\*\*(?:합계|Total)/i.test(prev)) return false;
+  const t = String(text || '').trim();
+  return t.length <= 40 && FOLLOW_ASK.test(t) && !!resolveRegion(travel, t);
+}
+
 // 문의만 답하는 경로. 견적·접수 및 다른 상담 유형은 기존 흐름으로 처리한다.
-function cateringInfo({ text, travel, previousRegion, english }) {
+function cateringInfo({ text, travel, previousRegion, english, prevBot }) {
   if (QUOTE_OR_ORDER.test(text)) return null;
-  const travelAsked = text.match(TRAVEL);
+  const named = text.match(TRAVEL), follow = !named && travelFollowUp(text, travel, prevBot);
+  const travelAsked = named || follow;
   // 구성 목록은 한국어 상담 지식의 원문을 사용한다.
   const buffetAsked = !english && BUFFET.test(text) && BUFFET_QUESTION.test(text);
   if (!travelAsked && !buffetAsked) return null;
@@ -44,7 +55,17 @@ function cateringInfo({ text, travel, previousRegion, english }) {
     blocks.push(`**출장뷔페 구성**\n${BUFFET_OVERVIEW}`);
     if (/가격|얼마|비용|금액|단가/.test(text.replace(TRAVEL, ''))) blocks.push('출장뷔페 금액은 담당자가 확인해 드려요.');
   }
-  return { reply: blocks.join('\n\n'), mixed: Boolean(travelAsked && !isTravelOnly(text, travelAsked)) };
+  return { reply: blocks.join('\n\n'), mixed: Boolean(named && !isTravelOnly(text, named)) };
+}
+
+// 출장비와 다른 질문을 함께 받은 답: 서버가 보드 출장비 표를 붙이므로 모델이 직접 쓴 권역별 출장비 줄·제목은 뺌(6차 검수 P2: 전국 출장비 목록이 두 번 나옴)
+function withTravelBlock(reply, block, travel) {
+  // 모델은 권역 이름을 줄여 쓰기도 함("제주·섬지역", "제주") — 끝의 '권'을 뗀 이름과 '·' 앞 이름도 봄. 목록 줄(-·•·번호·표)이고 금액·별도 안내가 있을 때만 뺌(테스터 #173-6)
+  const names = [...new Set(Object.keys(travel || {}).flatMap((n) => [n, n.replace(/권$/, ''), n.split('·')[0]]))].filter((n) => n.length >= 2);
+  const row = (l) => /^\s*(?:[-·•*]|\d+[.)]|\|)/.test(l) && names.some((n) => l.includes(n)) && /\d[\d,]*\s*원|별도|담당자|문의|KRW/i.test(l);
+  const head = (l) => /^\s*(?:#+\s*)?\**\s*(?:(?:권역|지역)\s*별\s*|전국\s*)?출장비[^\n]{0,24}?\**\s*:?\s*$/.test(l);
+  const kept = String(reply || '').split('\n').filter((l) => !row(l) && !head(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return [kept, block].filter(Boolean).join('\n\n');
 }
 
 function alignQuotedTravel(reply, calcs, english) {
@@ -67,4 +88,4 @@ function alignQuotedTravel(reply, calcs, english) {
   return lines.join('\n');
 }
 
-module.exports = { cateringInfo, alignQuotedTravel };
+module.exports = { cateringInfo, alignQuotedTravel, withTravelBlock };

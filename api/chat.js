@@ -13,7 +13,7 @@ const { handleLead } = require('../src/notification/lead.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
-const { cateringInfo } = require('../src/chat/catering-info.js');
+const { cateringInfo, withTravelBlock } = require('../src/chat/catering-info.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
@@ -129,7 +129,7 @@ module.exports = async function handler(req, res) {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
-      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english }) : null;
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if (info && !info.mixed) {
       const { reply } = info;
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
@@ -284,7 +284,7 @@ module.exports = async function handler(req, res) {
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
-      if (info?.mixed && !calcs.length) reply = [reply, info.reply].filter(Boolean).join('\n\n');
+      if (info?.mixed && !calcs.length) reply = withTravelBlock(reply, info.reply, conv.menuData.travel);
       const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
       const { card } = followed;
       reply = followed.reply;
