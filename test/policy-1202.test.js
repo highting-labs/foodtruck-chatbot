@@ -179,3 +179,36 @@ test('우유 음료로 바꿀 때 모델이 세트를 한 단계 위로 바꿔 �
   assert.deepEqual(c.input.milkDrinks, ['카페라떼']);
   assert.deepEqual(r.meta.milkSetRevert, { from: '베이직세트(커피음료 7종)', to: '간편세트(커피음료 4종)' });
 });
+
+// ── 리뷰 #160·161 경계 조건 ──
+test('우유 음료 판정은 문장·마디별: 빼 달라는 말 뒤 다른 질문이 있어도 빼기 반영, 마디 안의 질문은 넣지 않음, 질문·확정 기준이 같음', () => {
+  const { milkWish, milkQuestion } = require('../src/chat/request-parsers.js');
+  assert.deepEqual(milkWish(['바닐라라떼 넣어 주세요', '바닐라라떼는 빼 주세요. 전기는 필요한가요?']), []);
+  assert.deepEqual(milkWish(['카페라떼는 빼고 바닐라라떼도 되나요?']), []);
+  assert.deepEqual(milkWish(['바닐라라떼 넣어 주세요. 주차는 어디에 하나요?']), ['바닐라라떼']);
+  assert.equal(milkQuestion('바닐라라떼는 빼 주세요. 전기는 필요한가요?'), null);
+  assert.equal(milkQuestion('카페라떼로 넣어 주세요'), null);
+  assert.equal(milkQuestion('라떼 200잔도 되나요?'), '라떼');
+});
+
+test('숫자가 들어간 우유 음료 질문도 변경 접수를 막고, 같은 말에 다른 변경(날짜)이 있으면 막지 않음(리뷰 #161)', async () => {
+  const num = await run({ messages: [...FIRST, U('라떼 200잔도 되나요?')], state: { type: 'catering' },
+    script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true, changes: '라떼 문의' }), text('라떼도 가능해요.')] });
+  assert.equal(num.calls.sms.length, 0);
+  assert.equal(num.meta.milkQuestionGuard, true);
+  const date = await run({ messages: [...FIRST, U('날짜를 12월 20일로 바꿔 주세요. 라떼도 되나요?')], state: { type: 'catering' },
+    script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true, changes: '날짜 12월 20일' }), text('날짜 바꿔 전달했어요.')] });
+  assert.equal(date.calls.sms.length, 1);
+  assert.equal(date.meta.milkQuestionGuard, undefined);
+});
+
+test('알림의 "앞서 보여 준 견적에 반영됨"은 가장 최근 견적 답의 바꿀 음료 줄이 지금 원하는 음료를 담을 때만(리뷰 #161)', async () => {
+  const q = (d) => `- 간편세트(커피음료 4종) 3,500원 × 200잔 — 700,000원\n└ 기본 구성: 아메리카노·애플캐모마일·유자차·핫초코\n└ 바꿀 음료: ${d} (담당자 확인 후 확정)\n**합계 800,000원** (확정 전 예상 금액)`;
+  const base = [U('간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼 넣어 주세요')];
+  // 최근 견적에 바닐라라떼가 반영됨 → 반영됨
+  const same = await run({ messages: [...base, A(q('바닐라라떼')), U(PHONE)], state: { type: 'catering' }, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('접수했어요.')] });
+  assert.match(same.calls.sms[0], /⚠ 우유 음료 변경\(바닐라라떼\) — 앞서 보여 준 견적에 반영됨/);
+  // 그 뒤 카페라떼로 바꿨는데 최근 견적이 아직 바닐라라떼 → 반영 안 됨
+  const diff = await run({ messages: [...base, A(q('바닐라라떼')), U(`바닐라라떼 대신 카페라떼로 바꿔 주세요 ${PHONE}`)], state: { type: 'catering' }, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('접수했어요.')] });
+  assert.match(diff.calls.sms[0], /⚠ 우유 음료 변경 요청\(카페라떼\) — 이번 접수 견적에 반영 안 됨/);
+});

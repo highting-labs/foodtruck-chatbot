@@ -245,7 +245,10 @@ async function handleLead(input, ctx = {}) {
   if (!inqT && !dr && !(lc && (lc.milkUpgrade || lc.milkCheck))) {   // 5종·6종 등 비표준 구성(dr)은 구성 전체를 담당자 확인(위 ⚠ 음료 구성 줄) — 우유 음료 줄을 따로 붙이지 않음
     // 이번 요청에 계산 없이 접수됐는데 손님이 우유 음료로 바꾸겠다고 함(테스터 G26-3) / 우유 음료를 묻기만 하고 정하지 않음(12-02 사용자 결정)
     const mw = lc ? [] : milkWish(ctx.userTexts || []), ma = milkAskPending(ctx.userTexts || []);
-    const shown = /바꿀 음료:/.test((ctx.botTexts || []).join('\n'));   // 앞선 답에서 우유 음료 견적을 이미 보여 줌(다음 턴에 연락처만 받아 접수한 경우)
+    // 앞선 답에서 우유 음료 견적을 이미 보여 줌(다음 턴에 연락처만 받아 접수한 경우) — 가장 최근 견적 답(합계 줄)의 "바꿀 음료" 줄이 지금 원하는 음료를 모두 담을 때만(리뷰 #161: 예전 답·다른 음료로 반영됨 표시)
+    const lastQ = [...(ctx.botTexts || [])].reverse().find((t) => /합계/.test(String(t || '')));
+    const shownLine = lastQ ? (String(lastQ).match(/바꿀 음료:\s*([^\n(]+)/) || [])[1] : null;
+    const shown = !!shownLine && mw.every((d) => shownLine.includes(d));
     if (mw.length) warn.push(shown ? `⚠ 우유 음료 변경(${mw.join(', ')}) — 앞서 보여 준 견적에 반영됨 · 바꿀 음료 구성 확인` : `⚠ 우유 음료 변경 요청(${mw.join(', ')}) — 이번 접수 견적에 반영 안 됨 · 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
     else if (ma) warn.push(`⚠ 우유 음료 문의(${ma.word}) — 손님이 묻기만 하고 바꿀지는 말하지 않음 · 바꾸면 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
   }
