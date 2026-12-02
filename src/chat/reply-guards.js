@@ -120,7 +120,10 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   }
   // 메뉴별 최소 수량("각 50인분부터 주문 가능")을 먼저 꺼낸 문장은 뺌 — 여러 메뉴를 조금씩 시켜도 되는 것으로 오해(이슈 #85).
   // 손님이 최소를 물었거나, 이번 계산이 메뉴별 최소 미달(below_min_servings)이면 그대로 둠(내부 검증·실제 주문 기준은 그대로)
-  if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings')) {
+  // 계산 전이라도 손님이 50보다 적은 수량을 말했고(예: "츄러스 30인분") 답이 최소 인분으로 계산할지 묻는 경우도 그대로 — 이유 문장만 빠져 "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)
+  const fewSaid = [...String(lastUserText || '').matchAll(/(?<![\d,])(\d{1,2})\s?(?:인분|잔|개|명|인)(?![가-힣]*\s?(?:이상|넘))/g)].some((m) => Number(m[1]) < 50);
+  const minProposal = /(?:50|100|200)\s?(?:인분|잔|개)\s?(?:으로|로)\s?(?:계산|늘|맞|진행|바꿔|주문)/.test(reply);
+  if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
     const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
     const cut = reply.split('\n').map((l) => {
       if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;

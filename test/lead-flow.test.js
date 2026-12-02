@@ -466,6 +466,16 @@ test('최소 수량 안내: 손님이 최소를 물었거나 메뉴별 최소보
   assert.equal(q.status, 'below_minimum');   // 여러 메뉴 각 50인분은 자동 확정되지 않음 — 동의 전에는 금액을 더하지 않음
 });
 
+test('최소 수량 안내: 계산 전이라도 손님이 메뉴별 최소보다 적게 말했으면 이유 문장을 남김 — "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)', async () => {
+  const ask = '다음주 수요일은 **12월 9일(수)**로 잡았어요. 연세대학교, 13시 시작으로 진행할게요.\n\n견적을 내려면 두 가지만 확인해 주세요.\n\n1. **커피 세트**: 아래 중 어느 것으로 하실지 골라 주세요.\n- 실속(2종) 1잔 3,000원\n- 간편(4종) 1잔 3,300원\n\n2. 츄러스는 50인분부터 주문할 수 있어요. 50인분으로 계산해 볼까요?';
+  const r = await run({ messages: [{ role: 'user', content: '커피츄러스할게요' }, { role: 'assistant', content: '인분 수를 알려 주세요.' }, { role: 'user', content: '커피100인분 츄러스 30인분\n다음주수요일\n연세대학교\n1시' }], script: [text(ask)] });
+  assert.match(r.reply, /츄러스는 50인분부터 주문할 수 있어요\. 50인분으로 계산해 볼까요\?/);
+  assert.ok(!r.meta.perMenuMinGuard);
+  // 최소보다 적게 말하지 않은 손님에게 먼저 꺼낸 최소 수량 문장은 그대로 뺌
+  const many = await run({ messages: [{ role: 'user', content: '커피 100인분 츄러스 100인분 견적 부탁해요' }], script: [text('커피와 츄러스 모두 가능해요. 츄러스는 50인분부터 주문할 수 있어요.')] });
+  assert.ok(!/50인분/.test(many.reply));
+});
+
 // ───────── 연락처 판정 ─────────
 test('연락처 판정: 남의 번호로 말한 것은 손님 연락처가 아님', () => {
   const u = (content) => [{ role: 'user', content }];
