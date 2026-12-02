@@ -14,6 +14,7 @@ const { logChat } = require('../lib/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../lib/capacity.js');
 const { checkRate, limitMessage } = require('../lib/rate-limit.js');
 const { alertFailure } = require('../lib/slack-alert.js');
+const { koreaDay, urgentEventDays, withUrgentEventGuidance, PROMPT: URGENT_EVENT_PROMPT } = require('../lib/urgent-event.js');
 
 // 대화 크기 제한 (비용·악용 방지): 손님 말 40번 넘으면 전화 안내, 한 말은 2,000자까지
 const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
@@ -759,8 +760,8 @@ async function handleLead(input, ctx = {}) {
 }
 
 // 한국 시간 오늘 날짜 (예: 오늘: 2026-11-06 (금))
-function todayText() {
-  const d = new Date(Date.now() + 9 * 3600 * 1000);
+function todayText(now) {
+  const d = koreaDay(now);
   const w = '일월화수목금토'[d.getUTCDay()];
   return `오늘: ${d.toISOString().slice(0, 10)} (${w}) — 한국 시간`;
 }
@@ -821,6 +822,9 @@ module.exports = async function handler(req, res) {
 
     const convo = [...messages];
     const lastUser = [...messages].reverse().find(m => m && m.role === 'user' && typeof m.content === 'string');
+    const requestTime = Date.now();
+    const urgentDays = urgentEventDays(lastUser && lastUser.content, requestTime);
+    const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
     const meta = { tools: [] };   // 이번 답에서 쓴 도구 요약 → 대화 기록에 같이 남김
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const menuData = await getMenuData();
@@ -1075,7 +1079,7 @@ module.exports = async function handler(req, res) {
           if (tr) slots.trucks = (tr[1] || tr[2]) + '대 희망';
         }
         const history = prevBot;
-        const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText() }, ...leadNote];
+        const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText(requestTime) }, ...urgentNote, ...leadNote];
         const ROUNDS = 3;
         for (let i = 0; i <= ROUNDS; i++) {
           const d = await callModel({ model: MODEL, max_tokens: 4096, ...sysOpts, system: sys, tools: itools, ...(i === ROUNDS ? { tool_choice: { type: 'none' } } : {}), messages: convo });
@@ -1145,6 +1149,7 @@ module.exports = async function handler(req, res) {
           if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
         }
         if (noted) meta.inquirySlots = slots;
+        if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
       }
       reply = reply.replace(LEAD_MARK_ANY, '').replace(/^([ \t]*)✅\s*/gm, '$1').replace(/\n{3,}/g, '\n\n').trim();
       if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
@@ -1183,7 +1188,8 @@ module.exports = async function handler(req, res) {
           system: [
             { type: 'text', text: SYSTEM_KNOWLEDGE },
             { type: 'text', text: menuText, cache_control: { type: 'ephemeral' } },
-            { type: 'text', text: todayText() },   // 날짜는 캐시 지점 뒤에(매일 바뀜)
+            { type: 'text', text: todayText(requestTime) },   // 날짜는 캐시 지점 뒤에(매일 바뀜)
+            ...urgentNote,
             // 이메일만 받은 손님에게 "몇 분 안에 연락"은 지킬 수 없는 약속 → 메일로 보낸다고만(페르소나 재시험 11-24)
             { type: 'text', text: emailOnly ? '[봇에게] 이 손님은 전화번호 없이 이메일만 남겼어요. 접수 뒤 안내는 "담당자가 확인해서 견적서를 메일로 보내 드릴게요."로 하고, 몇 분 안에 연락드린다는 시간 약속이나 전화 이야기는 하지 마세요.' : `[봇에게] 접수 뒤 담당자 연락 안내는 "곧 연락드릴게요" 대신 이 문장을 그대로 쓰세요: "${contactWhen()}"` },
             ...leadNote,
@@ -1818,6 +1824,7 @@ module.exports = async function handler(req, res) {
       }
       // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
       if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
+      if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
       // 이번 요청에서 접수했으면 답 끝에 정해진 접수 표시 줄(다음 턴의 '이미 접수됨' 판단 근거 + 손님에게도 분명히)
       reply = reply.replace(LEAD_MARK_ANY, '').replace(/\n{3,}/g, '\n\n').trim();   // 표시 줄은 서버만 붙임
       // 모델이 쓴 "✅ 접수가 완료됐어요" 같은 줄은 ✅만 빼고 글은 남김 — 접수 표시(✅)는 서버 줄 하나만(운영 시험 11-23: ✅ 줄 두 개)
