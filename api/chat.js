@@ -27,7 +27,7 @@ const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
-const { PHONE_RE, EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
+const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {

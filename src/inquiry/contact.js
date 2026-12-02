@@ -5,7 +5,6 @@
 
 const PHONE_SRC = '\\+?82[-\\s.]?\\(?0?\\)?[-\\s.]?10[-\\s.]?\\d{4}[-\\s.]?\\d{4}|010[-\\s.]?\\d{4}[-\\s.]?\\d{4}|01[16789][-\\s.]?\\d{3,4}[-\\s.]?\\d{4}|0[2-6]\\d?[-\\s.]?\\d{3,4}[-\\s.]?\\d{4}';   // 휴대폰(010은 8자리) + 회사 유선(02·031 등)
 const EMAIL_SRC = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}';
-const PHONE_RE = new RegExp(PHONE_SRC);
 const EMAIL_RE = new RegExp(EMAIL_SRC);
 const CARD_SUBMIT = '견적서 받을 곳: ';   // 화면 연락처 카드가 보내는 말(index.html과 같은 문구)
 const CARD_SUBMIT_INQ = '연락받을 곳: ';   // 일반판매·렌탈·밥차 문의의 연락처 칸이 보내는 말(견적서가 아니라 담당자 연락용)
@@ -92,4 +91,4 @@ function vetContact(input, messages) {
   return { status: 'check_email' };
 }
 
-module.exports = { PHONE_RE, EMAIL_RE, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ, ownContacts, vetContact };
+module.exports = { EMAIL_RE, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ, ownContacts, vetContact };
