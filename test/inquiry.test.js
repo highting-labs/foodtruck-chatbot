@@ -270,6 +270,8 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   assert.match(rental, /랩핑 비용 3,500,000원이 따로/);
   assert.match(rental, /최소 2주 전/);
   assert.match(rental, /합계는 계산하지 않습니다/);
+  assert.match(rental, /부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로/);   // 12-02 공통 부가세 정책 확정
+  assert.doesNotMatch(rental, /부가세·출장비/);   // 부가세는 더 이상 담당자 확인 항목이 아님
   assert.match(rental, /사례 사진은 아직 없으니/);
   for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /1,000,000원|3,500,000원/, t);
   assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /1,000,000원|3,500,000원/);
