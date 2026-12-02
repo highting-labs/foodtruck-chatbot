@@ -872,7 +872,8 @@ test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요�
   assert.equal(resend.calls.sms.length, 0);
 });
 
-test('5종 요청: 세트 줄 아래 구성 줄에 희망 음료를 쓰면 기준 세트의 기본 구성으로 바로잡고, 대략 금액 줄의 "부가세 별도"도 뺌(테스터 G03-103A)', async () => {
+test('5종 요청: 세트 줄 아래 구성 줄에 희망 음료를 쓰면 기준 세트의 기본 구성으로 바로잡고, 대략 금액 줄의 "부가세 별도"도 뺌(테스터 G03-103A)', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));   // 동절기 기본 구성
   const msg = '음료 5종으로 200잔 강남구 견적 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드요. 010-5555-0199';
   const r = await run({ messages: [{ role: 'user', content: msg }],
     script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '강남구' }), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199' }),
@@ -1110,7 +1111,8 @@ test('G10-107-PWR: 전기 확인 중이면 전기를 다시 붙잡지 않고 카
 });
 
 // 이슈 #113: 접수 뒤 변경에서 계산이 없어도 전기·현수막을 이어 쓰고, 바뀐 내용은 이번 말 기준·직전 시각 기준, 견적 줄에 엉뚱한 금액 설명을 붙이지 않음
-test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견적 줄 금액 설명', async () => {
+test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견적 줄 금액 설명', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));
   const START = U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199');
   const CALC = { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true };
   // ① 최초 접수 → 상태에 조건(전기 있음·시작 12:00)
@@ -1158,7 +1160,8 @@ test('#113: 접수 뒤 "전기 아직 모르겠어요" — 모델이 전달하�
   assert.equal(again.calls.sms.length, 0);
 });
 
-test('#113: 시작 시각을 바꾼 뒤 수량만 바꾸면 모델이 예전 시각을 넣어도 직전 시작 시각으로 계산', async () => {
+test('#113: 시작 시각을 바꾼 뒤 수량만 바꾸면 모델이 예전 시각을 넣어도 직전 시작 시각으로 계산', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));
   const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('배식 시작 시간을 오후 3시로 변경해 주세요'), A('변경 요청을 전달했어요.\n\n' + MARK_CHANGE), U('커피를 300잔으로 줄여주세요')];
   const r = await run({ messages: msgs, state: { type: 'catering', quote: 'ok', cond: { power: 'yes', start: '15:00', sides: [] } },
     script: [tool('calculate_quote', { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true, sideBanners: [] }),
