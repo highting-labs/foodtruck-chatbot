@@ -3,7 +3,7 @@
 const { VENUE_NOTICE_EN_FULL, VENUE_NOTICE_EN_SHORT } = require('../knowledge/knowledge.js');
 const { VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT } = require('../quote/quote-calc.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
-const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark } = require('./lead-marks.js');
+const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM } = require('./lead-marks.js');
 const { drinkRequest } = require('./request-parsers.js');
 const { fixWeekdays } = require('./text-fixes.js');
 const { amounts } = require('../notification/quote-spec.js');
@@ -131,6 +131,12 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
   }
   reply = alignQuotedTravel(reply, calcs, english);
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
+  // 이번 답에서 접수(알림)를 하지 않았는데 모델이 "담당자에게 전달했어요"라고 씀 — 실제로 간 알림이 없으므로 그 문장을 뺌(6차 검수: 급건 현수막 문의에 '전달했어요'만 있고 알림 없음)
+  if (!leadKind && !english && new RegExp(DELIVERED_CLAIM.source).test(reply)) {
+    const claim = new RegExp(DELIVERED_CLAIM.source);
+    reply = reply.split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => !claim.test(s) && !/^(?:담당자가\s?)?확인\s?(?:후|하고|해서)\s?연락/.test(s.trim())).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    meta.deliveredClaimGuard = 'no_lead';
+  }
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;
   return { lstate, reply };

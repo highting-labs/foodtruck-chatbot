@@ -273,4 +273,4 @@ function afterAskType(userTexts) {
 }
 
 module.exports = { askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
-  inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime };
+  inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime, WRAP_RENTAL };
