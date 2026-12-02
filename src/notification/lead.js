@@ -7,7 +7,7 @@ const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { endsWithLeadMark } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK } = require('../chat/site-checks.js');
-const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid } = require('../chat/request-parsers.js');
+const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
@@ -242,6 +242,13 @@ async function handleLead(input, ctx = {}) {
   { const tn = inqT ? null : trucksAsked(uAll); if (tn !== null) warn.push(`⚠ 트럭 ${tn ? tn + '대' : '여러 대'} 요청(손님 말) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내`); }
   // 우유 음료 변경(12-02 실무 확정): 실속·간편은 위 세트 가격으로 계산, 베이직·클래식은 가격을 운영 매니저가 정함
   if (lc && !inqT) for (const u of lc.milkUpgrade || []) warn.push(`⚠ 우유 음료 변경(${u.drinks.join(', ')}) — ${u.set}를 ${u.to} 1잔 가격으로 계산 · 바꿀 음료 구성 확인`);
+  if (!inqT && !dr && !(lc && (lc.milkUpgrade || lc.milkCheck))) {   // 5종·6종 등 비표준 구성(dr)은 구성 전체를 담당자 확인(위 ⚠ 음료 구성 줄) — 우유 음료 줄을 따로 붙이지 않음
+    // 이번 요청에 계산 없이 접수됐는데 손님이 우유 음료로 바꾸겠다고 함(테스터 G26-3) / 우유 음료를 묻기만 하고 정하지 않음(12-02 사용자 결정)
+    const mw = lc ? [] : milkWish(ctx.userTexts || []), ma = milkAskPending(ctx.userTexts || []);
+    const shown = /바꿀 음료:/.test((ctx.botTexts || []).join('\n'));   // 앞선 답에서 우유 음료 견적을 이미 보여 줌(다음 턴에 연락처만 받아 접수한 경우)
+    if (mw.length) warn.push(shown ? `⚠ 우유 음료 변경(${mw.join(', ')}) — 앞서 보여 준 견적에 반영됨 · 바꿀 음료 구성 확인` : `⚠ 우유 음료 변경 요청(${mw.join(', ')}) — 이번 접수 견적에 반영 안 됨 · 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
+    else if (ma) warn.push(`⚠ 우유 음료 문의(${ma.word}) — 손님이 묻기만 하고 바꿀지는 말하지 않음 · 바꾸면 실속→간편, 간편→베이직 가격(베이직·클래식은 운영 매니저 확인)`);
+  }
   if (lc && !inqT) for (const c of lc.milkCheck || []) warn.push(`⚠ 우유 음료 변경 요청(${c.drinks.join(', ')}) — ${c.set} 변경 가격은 운영 매니저 확인(견적은 기본 가격)`);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');

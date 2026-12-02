@@ -138,3 +138,27 @@ test('G25: 우유 음료 변경 견적은 답의 구성 줄 아래에 바꿀 음
     script: [CALC('간편세트(커피음료 4종)'), text(reply.replace('핫초코', '핫초코\n└ 바꿀 음료: 바닐라라떼 (담당자 확인 후 확정)'))] });
   assert.equal((has.reply.match(/바닐라라떼/g) || []).length, 1);
 });
+
+// ── 우유 음료 질문(12-02 사용자 결정): 질문 턴은 알림 없이 위 세트 가격 안내, 다음 말에서 별말 없으면 문의로 한 번 전달 ──
+const MARK = '✅ 상담 접수 완료 — 담당자에게 전달됐어요';
+const FIRST = [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. ${PHONE}`), A('**합계 760,000원** (확정 전 예상 금액)\n\n' + MARK)];
+test('우유 음료 질문 턴: 모델이 변경 접수를 불러도 보내지 않고, 답에 위 세트 가격 줄', async () => {
+  const r = await run({ messages: [...FIRST, U('라떼도 되나요?')], state: { type: 'catering' },
+    script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true, changes: '라떼 문의' }), text('라떼도 가능해요.')] });
+  assert.equal(r.calls.sms.length, 0);
+  assert.equal(r.meta.milkQuestionGuard, true);
+  assert.match(r.reply, /실속세트 → 간편세트 가격\(1잔 3,300원\), 간편세트 → 베이직세트 가격\(1잔 3,500원\)\. 베이직·클래식 세트는 운영 매니저가 확인/);
+  assert.match(r.sys + JSON.stringify(r.calls.model.map((b) => b.messages)), /우유 들어간 음료를 묻기만 했어요/);
+});
+
+test('우유 음료 질문 다음 말에서 별말 없으면 담당자에게 문의로 한 번 전달, 바꾸거나 기본으로 정하면 전달 안 함', async () => {
+  const asked = [...FIRST, U('라떼도 되나요?'), A('바꾸시면 베이직세트 가격이 적용돼요.')];
+  const quiet = await run({ messages: [...asked, U('주차는 어디에 하면 되나요?')], state: { type: 'catering' }, script: [text('주차는 행사장 측과 협의해 주세요.')] });
+  assert.equal(quiet.calls.sms.length, 1);
+  assert.match(quiet.calls.sms[0], /⚠ 우유 음료 문의\(라떼\) — 손님이 묻기만 하고 바꿀지는 말하지 않음/);
+  assert.equal(quiet.meta.milkAskLead, true);
+  const later = await run({ messages: [...asked, U('주차는 어디에 하면 되나요?'), A('협의해 주세요.'), U('감사합니다')], state: { type: 'catering' }, script: [text('감사합니다.')] });
+  assert.equal(later.calls.sms.length, 0);   // 한 번만
+  const keep = await run({ messages: [...asked, U('아 그럼 라떼는 괜찮아요, 기본 구성으로 해 주세요')], state: { type: 'catering' }, script: [text('기본 구성 그대로 진행할게요.')] });
+  assert.equal(keep.calls.sms.length, 0);
+});

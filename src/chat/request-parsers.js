@@ -133,4 +133,25 @@ function milkWish(userTexts) {
   return out;
 }
 
-module.exports = { milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };
+// 우유 음료를 묻기만 한 말("라떼도 되나요?")(12-02 사용자 결정): 그 턴에는 변경 알림을 보내지 않고, 답에 추가 금액이 붙는 세트를 보여 줌.
+// 손님이 그다음 말에서 바꾸겠다·말겠다를 하지 않으면(별말 없으면) 담당자에게 전달 — milkAskPending.now: 질문이 이번 말 / next: 질문 바로 다음 말(한 번만 전달)
+const MILK_WORD = /[가-힣]*라떼|밀크티|우유|카페모카|모카|카푸치노|핫초코|초코/;
+const MILK_ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤|가능할까요|될까요/;
+const MILK_WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+function milkQuestion(t) {
+  t = String(t || '');
+  const m = t.match(MILK_WORD);
+  return m && MILK_ASK.test(t) && !MILK_WANT.test(t) ? m[0] : null;
+}
+function milkAskPending(userTexts) {
+  const ts = (userTexts || []).map((x) => String(x || ''));
+  let q = -1, word = null;
+  ts.forEach((t, i) => { const w = milkQuestion(t); if (w) { q = i; word = w; } });
+  if (q < 0) return null;
+  const later = ts.slice(q + 1);
+  // 질문 뒤에 우유 음료를 다시 말했거나(넣기·빼기·괜찮다) 기본 구성으로 정했으면 손님이 정한 것 — 전달하지 않음
+  if (later.some((t) => MILK_WORD.test(t) || DRINK_RESET.test(t))) return null;
+  return { word, now: later.length === 0, next: later.length === 1 };
+}
+
+module.exports = { milkQuestion, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };

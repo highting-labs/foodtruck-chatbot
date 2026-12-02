@@ -8,6 +8,7 @@ const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
 const { endsWithLeadMark, endsWithSentMark, alreadyDelivered } = require('./lead-marks.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked } = require('./site-checks.js');
+const { milkQuestion, milkWish } = require('./request-parsers.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
 // 바깥에 쓰는 것: 메뉴판 읽기(getMenuData)와 meta.setsOff 기록뿐. 요청별로 쌓는 값(계산 결과·접수 대기열)은 handler에 있다.
@@ -67,7 +68,12 @@ async function readConversation({ req, messages, meta }) {
   const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
   const boothFee = ((await getMenuData()).fees || {}).booth;
   const truckN = trucksAsked(userAll);
+  const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
+  const milkQ = milkQuestion(lastUserText0), milkNow = milkWish([lastUserText0]);
   const siteNote = [
+    // 우유 음료(12-02): 묻기만 하면 추가 금액이 붙는 세트를 알려 주고 접수·변경 전달은 하지 않음 / 바꾸겠다고 하면 calculate_quote로 다시 계산(테스터 G26-3: 계산 없이 접수만 부름)
+    ...(milkQ ? [{ type: 'text', text: '[봇에게] 손님이 우유 들어간 음료를 묻기만 했어요. 기본 구성에 없는 우유 음료로 바꾸면 실속세트는 간편세트 1잔 가격, 간편세트는 베이직세트 1잔 가격이 적용되고, 베이직·클래식은 운영 매니저가 가격을 확인한다고 알려 주세요(1잔 가격은 메뉴판 그대로). 바꿀지 손님이 정하기 전에는 다시 계산하지 말고, submit_lead도 부르지 마세요.' }] : []),
+    ...(!milkQ && milkNow.length ? [{ type: 'text', text: `[봇에게] 손님이 세트 음료를 우유 들어간 음료(${milkNow.join(', ')})로 바꾸고 싶어 해요. 다른 조건은 그대로 두고 calculate_quote를 다시 불러, 그 결과(notes)대로 답하세요. 접수된 대화면 바뀐 견적을 submit_lead로 전달하세요.` }] : []),
     // 트럭 여러 대 요청(12-02 실무 확정): 견적은 1대 기준, 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내 — 접수 알림에 '매니저 확인'으로 남음
     ...(truckN !== null ? [{ type: 'text', text: `[봇에게] 손님이 트럭 ${truckN ? truckN + '대' : '여러 대'}를 원해요. 견적은 지금처럼 1대 기준으로 계산하고, "트럭 대수는 행사 규모에 맞춰 운영 매니저가 확인해서 안내드려요"를 한 문장으로 덧붙이세요. 대수만큼 곱한 금액, 대수별 최소 주문 금액, 증차 기준은 만들어 말하지 마세요. 접수할 때 submit_lead의 note에 "트럭 ${truckN ? truckN + '대' : '여러 대'} 요청"을 적으세요.` }] : []),
     ...(indoorSaid ? [{ type: 'text', text: `[봇에게] 손님 행사는 실내 진행이에요(이슈 #134). 견적은 실내부스 세팅 비용(메뉴판 실내부스 1회${boothFee ? ` ${Math.round(boothFee).toLocaleString('ko-KR')}원` : ''})을 넣어 계산합니다(extras에 실내부스 — 빠뜨려도 서버가 넣음). 실내부스 세팅 비용은 부스 수·일수와 상관없이 행사 1건당 한 번이에요(12-02 실무 확정) — 손님이 부스를 여러 개 말해도 1회(qty 1)로 계산하고, 물으면 그대로 안내하세요. 아직 묻지 않았다면 아래를 한 번에 짧게 물어보세요: ${INDOOR_CHECK.join(' / ')}. 실내 진행 가능 여부·현장 안전은 확약하지 말고 담당자가 확인한다고 하세요. 실내 사례 사진은 준비돼 있지 않으니 보내거나 있다고 말하지 마세요.` }] : []),
