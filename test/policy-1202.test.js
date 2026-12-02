@@ -162,3 +162,20 @@ test('우유 음료 질문 다음 말에서 별말 없으면 담당자에게 문
   const keep = await run({ messages: [...asked, U('아 그럼 라떼는 괜찮아요, 기본 구성으로 해 주세요')], state: { type: 'catering' }, script: [text('기본 구성 그대로 진행할게요.')] });
   assert.equal(keep.calls.sms.length, 0);
 });
+
+test('우유 음료 질문 턴: 모델이 손님 세트 가격만 말해도 세트별 안내 줄은 붙음(테스터 G27-1)', async () => {
+  const r = await run({ messages: [...FIRST, U('라떼도 되나요?')], state: { type: 'catering' }, script: [text('네, 바꾸시면 베이직세트 1잔 가격(3,500원)이 적용돼요.')] });
+  assert.match(r.reply, /실속세트 → 간편세트 가격\(1잔 3,300원\)/);
+  assert.equal((r.reply.match(/실속세트 → 간편세트 가격/g) || []).length, 1);
+});
+
+test('우유 음료로 바꿀 때 모델이 세트를 한 단계 위로 바꿔 넣으면 직전 세트로 되돌리고 위 세트 가격 적용(테스터 G27-2-add)', async () => {
+  const cond = { items: [{ name: '간편세트(커피음료 4종)', unitPrice: 3300, servings: 200, amount: 660000 }], costs: { 출장비: 100000 }, sub: 760000 };
+  const r = await run({ messages: [...FIRST, U('아메리카노 대신 카페라떼도 되나요?'), A('바꾸시면 베이직세트 가격이 적용돼요.'), U('그럼 카페라떼로 넣어 주세요')], state: { type: 'catering', quote: 'ok', cond },
+    script: [CALC('베이직세트(커피음료 7종)'), text('카페라떼로 다시 계산했어요.')] });
+  const c = calcOf(r);
+  assert.equal(c.items[0].name, '간편세트(커피음료 4종)');
+  assert.equal(c.items[0].unitPrice, 3500);
+  assert.deepEqual(c.input.milkDrinks, ['카페라떼']);
+  assert.deepEqual(r.meta.milkSetRevert, { from: '베이직세트(커피음료 7종)', to: '간편세트(커피음료 4종)' });
+});

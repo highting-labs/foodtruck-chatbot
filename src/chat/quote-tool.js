@@ -94,7 +94,15 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   else if (powerState === 'yes' && cin.powerAvailable === false) { cin.powerAvailable = true; meta.powerStateGuard = 'yes'; }
   // 세트 기본 구성에 없는 우유 음료(12-02 실무 확정): 손님 말에서 서버가 찾아 넘김 — 모델이 넣은 값은 쓰지 않음. 가격 적용은 계산기가 세트 구성을 보고 정함
   // 5종·6종처럼 메뉴판에 없는 가짓수 요청(drinkBasis)은 이미 담당자 확인·임시 견적(12-01 실무 검수)이라 여기서 가격을 올리지 않음 — 그 구성 전체를 담당자가 정함
-  { const milk = drinkBasis ? [] : milkWish(allUserTexts); if (milk.length && (cin.items || []).some((it) => isSet(it.name))) cin.milkDrinks = milk; else delete cin.milkDrinks; }
+  { const milk = drinkBasis ? [] : milkWish(allUserTexts); if (milk.length && (cin.items || []).some((it) => isSet(it.name))) cin.milkDrinks = milk; else delete cin.milkDrinks;
+    // 모델이 우유 음료 때문에 세트를 한 단계 위(간편→베이직 등)로 바꿔 넣으면 직전 견적의 세트로 되돌림 — 세트 이름·가짓수는 그대로, 가격은 엔진이 위 세트 가격으로(테스터 G27-2-add)
+    const UP = { 실속: '간편', 간편: '베이직' }, prev = ((inState.cond && inState.cond.items) || []).filter((it) => isSet(it.name));
+    if (cin.milkDrinks) cin.items = cin.items.map((it) => {
+      const from = prev.find((p) => { const k = Object.keys(UP).find((x) => String(p.name).startsWith(x)); return k && String(it.name).startsWith(UP[k]) && !cin.items.some((c) => c.name === p.name); });
+      if (!from) return it;
+      meta.milkSetRevert = { from: it.name, to: from.name };
+      return Object.assign({}, it, { name: from.name });
+    }); }
   out = await calculateQuote(cin);
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)
   if (meta.startKeepGuard && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), `[봇에게] 배식 시작 시각은 손님이 앞서 정한 ${cin.startTime} 그대로예요(이번 말에 시간 이야기가 없음). 시간을 바꾸거나 되돌린다고 말하지 말고, 배식 시간은 이 견적의 범위만 쓰세요. submit_lead의 changes에도 시간 변경을 넣지 마세요.`] });
