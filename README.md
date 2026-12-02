@@ -63,7 +63,7 @@ vercel dev             # http://localhost:3000
 | `LEAD_SMS_ENABLED` | 기본 미설정 또는 `false`: Slack만 발송. `true`일 때만 기존 SOLAPI 경로 사용 |
 | `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER` · `ALERT_TO` | 문자 재활성화 시에만 필요 |
 | `KAKAO_PFID` · `KAKAO_TEMPLATE_ID` | 카카오 알림톡 |
-| `SHEET_WEBHOOK_URL` | 구글시트 기록 (`리드저장_구글시트_설정.md` 참고) |
+| `SHEET_WEBHOOK_URL` | 구글시트 기록 (`docs/guides/google-sheet-lead-setup.md` 참고) |
 | `RL_*` · `CHAT_MAX_TURNS` | 호출 제한 기준 변경 (선택) |
 
 키는 Vercel 환경변수에만 둡니다. 화면 코드나 저장소에 넣지 않습니다.
@@ -79,6 +79,8 @@ vercel dev             # http://localhost:3000
 
 ## 관련 문서
 
-- `CLAUDE.md`: 처음 만들 때의 설계 · 규칙
-- `챗봇_로드맵_메모.md`, `챗봇_채울내용.md`: 진행 메모
-- `리드저장_구글시트_설정.md`: 구글시트 연결 방법
+- `AGENTS.md`: 에이전트·개발 공통 규칙(작업 전 필독), `CLAUDE.md`: Claude Code 메모
+- `docs/architecture/restructure-plan.md`: 파일 역할·의존 관계·구조 개선 단계
+- `docs/policies/README.md`: 가격·운영 정책 원본 위치
+- `docs/research/chatbot-roadmap-memo.md`, `docs/research/chatbot-content-todo.md`: 진행 메모
+- `docs/guides/google-sheet-lead-setup.md`: 구글시트 연결 방법

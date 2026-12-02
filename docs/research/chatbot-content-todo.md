@@ -1,8 +1,8 @@
 # 🤖 챗봇이 아직 모르는 것들 (채워 넣을 목록)
 
 > 이 파일은 "챗봇이 지금 바로 대답 못 하는 영역"을 정리한 체크리스트예요.
-> 아래 내용을 채워서 [lib/knowledge.js](lib/knowledge.js) 안의 큰따옴표(백틱 ` ` ` `) 사이 글을 고치면 챗봇이 똑똑해집니다.
-> **가격·숫자 계산은 [lib/quote-engine.js](lib/quote-engine.js)에 있고, 이건 실수하면 견적이 틀어지니 Claude에게 맡기는 걸 추천해요.**
+> 아래 내용을 채워서 [lib/knowledge.js](../../lib/knowledge.js) 안의 큰따옴표(백틱 ` ` ` `) 사이 글을 고치면 챗봇이 똑똑해집니다.
+> **가격·숫자 계산은 [lib/quote-engine.js](../../lib/quote-engine.js)에 있고, 이건 실수하면 견적이 틀어지니 Claude에게 맡기는 걸 추천해요.**
 
 ---
 
