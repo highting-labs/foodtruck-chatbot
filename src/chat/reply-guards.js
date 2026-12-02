@@ -179,6 +179,18 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, messag
       reply = ls.join('\n'); meta.drinkWishGuard = true;
     }
   }
+  // 우유 음료 변경 견적: 세트 구성 줄 아래에 손님이 원한 우유 음료를 한 줄로(테스터 G25 — 구성 줄에 기본 구성만 보여 손님 요청이 빠진 것처럼 보임)
+  {
+    const mc = calcs.filter((c) => c && c.status === 'ok' && !c._gate && (c.milkUpgrade || c.milkCheck)).pop();
+    if (mc && !english) for (const u of [...(mc.milkUpgrade || []), ...(mc.milkCheck || [])]) {
+      const ls = reply.split('\n'), key = u.set.replace(/\(.*$/, '');
+      let at = ls.findIndex((l) => l.includes(key) && /×|원/.test(l));
+      if (at < 0 || u.drinks.every((d) => ls.slice(at, at + 3).join(' ').replace(/\s/g, '').includes(d))) continue;
+      if (/^\s*└/.test(ls[at + 1] || '')) at++;
+      ls.splice(at + 1, 0, `└ 바꿀 음료: ${u.drinks.join(', ')} (담당자 확인 후 확정)`);
+      reply = ls.join('\n'); meta.milkWishLineGuard = true;
+    }
+  }
   // 출력물·현수막·배너 문의면 "상단·중앙은 기본(서비스)"을 답 첫머리에 보장(11-23 사용자 의견 — 매뉴얼만으로는 8번 중 2번 빠짐)
   if (/출력물|인쇄물|현수막|배너/.test(lastUserText) && !english && !/상단·?\s?중앙/.test(reply.split('\n').filter((l) => l.trim()).slice(0, 3).join('\n'))) reply = '상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n' + reply;   // 첫 세 줄 안에 없으면(아래쪽에만 있어도) 맨 앞에
   // 커피 세트를 고르라고 나열한 답에 세트 메뉴판 사진 보장(11-27 사용자 대화 — 매뉴얼만으로는 6번 중 1번만 붙음). 한 대화에서 한 번만

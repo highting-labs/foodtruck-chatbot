@@ -123,3 +123,18 @@ test('G24-1 #2: 모델이 quote에 "최소 금액 미달 아님"이라고 써도
     script: [CALC('실속세트(커피음료 2종)'), tool('submit_lead', { contactName: '미기재', phone: PHONE, quote: '700,000원 (최소 금액 미달 아님)' }), text('**합계 700,000원** (확정 전 예상 금액)')] });
   assert.doesNotMatch(r.calls.sms[0].split('\n')[1], /최소 금액 미달/);
 });
+
+test('G25: 우유 음료 변경 견적은 답의 구성 줄 아래에 바꿀 음료 한 줄, 알림의 음료 구성 줄도 "기존 세트 기준"이라 쓰지 않음', async () => {
+  const reply = '- 간편세트(커피음료 4종) 3,500원 × 200잔 — 700,000원\n└ 기본 구성: 아메리카노·애플캐모마일·유자차·핫초코\n- 출장비(강남구) — 100,000원\n**합계 800,000원** (확정 전 예상 금액)';
+  const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼도 넣어 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), tool('submit_lead', { contactName: '미기재', phone: PHONE, drinkChoice: '변경 문의: 바닐라라떼 추가 · 담당자 확인' }), text(reply)] });
+  const ls = r.reply.split('\n'), at = ls.findIndex((l) => /^└ 기본 구성/.test(l));
+  assert.equal(ls[at + 1], '└ 바꿀 음료: 바닐라라떼 (담당자 확인 후 확정)');
+  assert.equal(r.meta.milkWishLineGuard, true);
+  assert.match(r.calls.sms[0], /손님이 음료 변경을 문의함\(아래 음료 구성 칸\) · 견적은 우유 음료 변경으로 위 세트 가격 적용/);
+  assert.doesNotMatch(r.calls.sms[0], /견적은 기존 세트 기준/);
+  // 모델이 이미 그 음료를 적었으면 다시 넣지 않음
+  const has = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼도 넣어 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), text(reply.replace('핫초코', '핫초코\n└ 바꿀 음료: 바닐라라떼 (담당자 확인 후 확정)'))] });
+  assert.equal((has.reply.match(/바닐라라떼/g) || []).length, 1);
+});
