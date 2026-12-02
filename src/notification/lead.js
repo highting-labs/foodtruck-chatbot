@@ -167,7 +167,7 @@ async function handleLead(input, ctx = {}) {
   // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
   const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
   if (xSaid.length) { tags.push('추가 요청 메뉴 — 담당자 확인'); warnTop.push(`⚠ 추가 요청 메뉴 문의: ${xSaid.join(', ')} — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인`); }
-  if (/최소 금액 미달/.test(quote)) tags.push('최소 금액 미달');
+  if (/최소 금액 미달(?!\s?(아님|아니))/.test(quote)) tags.push('최소 금액 미달');   // 모델이 "최소 금액 미달 아님"이라고 쓴 것은 빼기(테스터 G24-1 #2)
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
   // 사무실 답(11-20 질문 9): "그냥 전화 주세요" 손님은 정보와 함께 담당자에게 → 상태 줄에 표시
   // 모델이 메모를 "전화 연락을 원함"·"손님이 전화 요청"처럼 여러 모양으로 써서 단어 조합으로 봄(11-23 시험에서 두 번 빠짐)
