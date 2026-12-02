@@ -47,12 +47,20 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 | 알림(Slack 등) | `src/notification/` |
 | 보드·시트 등 외부 연동 | `src/integrations/` |
 | 공통 함수(날짜·호출 제한 등) | `src/utils/` |
-| 대화 처리 로직 | `src/chat/`(연락처 카드·접수 표시·손님 말 해석·답 보정 등). 요청 처리 흐름(`handler`)은 아직 `api/chat.js` — 4단계에서 옮기는 중 |
+| 대화 처리 로직 | `src/chat/` — 단계별 모듈(아래 흐름). `api/chat.js`는 요청 검사·모델 호출 루프·접수 대기열·응답만 두고 각 단계를 부름. 새 보정·판정은 맞는 단계 모듈에 넣는다 |
 | 시험 | `test/<주제>.test.js` |
 | 운영 점검 SQL·자동화 | `scripts/` |
 | 문서 | `docs/{architecture,policies,guides,research,qa}/` |
 | 로컬 LLM·RAG 실험 | `ai-research/` (배포 제외) |
 | 이미지 | `images/{menus,banners,events,trucks}/` |
+- 상담 한 턴의 흐름(`api/chat.js` → `src/chat/`):
+  1. `conversation-state.js` `readConversation` — 손님 말·화면 상태 판정, 모델 안내문 재료
+  2. `min-order-exit.js` `minOrderExit` — 최소 주문 안내 뒤 진행·포기 말이면 정해진 글로 끝냄
+  3. `inquiry-flow.js` `runInquiry` — 케이터링이 아닌 문의면 이 흐름이 답하고 끝냄
+  4. 모델 호출 루프(`api/chat.js`) — 도구: `quote-tool.js` `runCalculate`(계산 보정), `submit_lead`는 `api/chat.js`에서 접수 대기열에 모았다가 한 번 전달(`src/notification/lead.js` `handleLead`)
+  5. `reply-guards.js` `polishReply` → `card-and-followups.js` `cardAndFollowups` → `reply-finish.js` `finishReply` — 답 조립·보정, 연락처 카드·자동 전달, 접수 표시
+  6. `next-state.js` `buildNextState` — 화면에 돌려줄 상담 상태
+  - 모델 설정·도구 정의: `model-config.js`·`tool-defs.js`. 보조: `contact-card.js`·`lead-marks.js`·`site-checks.js`·`request-parsers.js`·`text-fixes.js`·`banner-examples.js`
 - `lib/` 폴더는 2단계에서 없앴다. 새 파일을 `lib/`에 만들지 않는다.
 - `src/` 주소는 `vercel.json`이 막는다(브라우저용 `src/quote/quote-calc.js`만 예외). 브라우저에서 읽어야 하는 새 파일이 생기면 그 예외를 같이 고친다.
 - 파일·폴더 이름은 영어 소문자 kebab-case. 문서도 같음.
