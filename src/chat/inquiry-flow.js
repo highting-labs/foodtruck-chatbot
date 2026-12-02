@@ -38,6 +38,14 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
       const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.UNCLEAR_SYSTEM, messages: convo });
       if (!d || d.error) return fail(d);
       reply = inquiry.stripCatering(textOf(d), T).reply || q;
+      // 목적 질문에 답이 모호해도 다시 묻지 않음(12-02) — 담당자가 목적을 확인하게 연락처를 받고, 받으면 접수
+      if (!leadBefore && !meta.lead && (own.phones.length || own.emails.length)) {
+        const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '문의 목적 확인 필요 — 목적 질문에 답이 분명하지 않음(손님 말은 상담 기록에서 확인)', isUpdate: false };
+        const out = await handleLead(input, { botTexts: prevBot, calcs: [], history: prevBot, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
+        leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
+        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+        meta.lead = true; leadKind = 'new';
+      } else if (!hasContact && !leadBefore) { card = 'ask'; reply = reply + '\n\n' + INQ_CARD[lang]; }
     }
   } else {
     // 정보를 모아 담당자 상담 접수로 마무리하는 유형(일반판매·행사 렌탈·밥차): 가격 도구·메뉴판 없이, 모은 정보와 접수 도구만

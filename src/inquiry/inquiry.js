@@ -245,7 +245,8 @@ const ASK_PURPOSE = {
 };
 const UNCLEAR_SYSTEM = `당신은 푸드트럭하우스 상담 챗봇입니다. 손님의 문의 목적이 아직 분명하지 않습니다.
 - 가격·메뉴판·견적을 말하지 않고, 연락처도 아직 묻지 않습니다.
-- 손님의 말에 짧게 답한 뒤, 목적(행사 참석자 케이터링 / 방문객 대상 직접 판매 / 기업·브랜드 행사용 차량 렌탈 / 개인 창업·판매용 / 차량 구매·제작)을 한 문장으로 다시 확인합니다. 자체 상품을 판매한다는 말만으로 개인 창업이나 판매대행으로 단정하지 않습니다.
+- 목적은 앞에서 이미 한 번 여쭤봤습니다. 목적을 다시 묻지 않습니다(12-02 — 같은 질문 반복 금지).
+- 손님의 말에 짧게 답한 뒤, 문의 내용은 담당자가 확인해서 맞는 방식으로 안내드린다고 말합니다. 자체 상품을 판매한다는 말만으로 개인 창업이나 판매대행으로 단정하지 않고, 케이터링 견적으로 끌고 가지도 않습니다.
 - 두세 문장 이내로 답합니다.`;
 
 // 케이터링이 아닌 답에 나오면 안 되는 것 — 서버가 마지막에 그 줄을 뺌
@@ -261,14 +262,14 @@ function stripCatering(reply, type) {
 }
 
 // 목적은 한 번만 물음(12-02 사용자 결정): 앞서 목적 질문을 보냈는데도 분류가 '모호'면 다시 묻지 않고 이어서 진행
-// 회사·브랜드·행사 목적의 차량 렌탈 말이 있으면 행사 렌탈, 그 밖은 기본 상담(케이터링) 흐름
+// 회사·브랜드·행사 목적의 차량 렌탈 말이 있으면 행사 렌탈, 근거가 없으면 null(모호 그대로 — 다시 묻지 않고 담당자 확인. 케이터링으로 바꾸지 않음, 리뷰 #162)
 function askedPurpose(botTexts) {
   const heads = [ASK_PURPOSE.ko, ASK_PURPOSE.en].map((q) => q.split('\n')[0]);
   return (botTexts || []).some((t) => heads.some((h) => String(t || '').includes(h)));
 }
 function afterAskType(userTexts) {
   const s = (userTexts || []).join(' ');
-  return /렌탈|렌트|대여|빌리|빌려|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s) ? 'rental_event' : 'catering';
+  return /렌탈|렌트|대여|빌리|빌려|(차량|트럭|차)\s?만|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s) ? 'rental_event' : null;
 }
 
 module.exports = { askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
