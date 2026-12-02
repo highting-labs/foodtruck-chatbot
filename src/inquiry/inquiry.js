@@ -184,14 +184,15 @@ const COMMON = `당신은 푸드트럭하우스 상담 챗봇입니다. 정중�
 // 기업 렌탈 비용·문의 기한(12-02 실무 확정 — 챗대화 수정.xlsx J199~J202, 이슈 #135). 렌탈은 계산하지 않고 안내만 해서
 // 보드 견적 메뉴판(케이터링용)에 없고 여기 한 곳에만 둔다 — docs/policies/README.md
 const WRAP_RENTAL = { day: '1,000,000원', wrap: '3,500,000원', leadWeeks: 2 };
-// 렌탈 비용을 안내한 답에 문의 기한이 빠졌으면 서버가 한 줄 붙임(모델이 첫 답에서 빠뜨림 — 테스터 G22-rental 1턴)
+// 랩핑 비용을 안내한 답에 문의 기한이 빠졌으면 서버가 한 줄 붙임(모델이 첫 답에서 빠뜨림 — 테스터 G22-rental 1턴)
+// 2주 전 연락은 랩핑할 때만(12-02 실무 확정). 랩핑 없는 렌탈 안내에는 붙이지 않음
 const RENTAL_LEAD_LINE = {
-  ko: `기업 렌탈은 최소 ${WRAP_RENTAL.leadWeeks}주 전에 문의해 주셔야 해요.`,
-  en: `Please contact us at least ${WRAP_RENTAL.leadWeeks} weeks before the event for corporate rentals.`,
+  ko: `랩핑을 하시려면 최소 ${WRAP_RENTAL.leadWeeks}주 전에 연락 주셔야 해요.`,
+  en: `If you want the truck wrapped, please contact us at least ${WRAP_RENTAL.leadWeeks} weeks before the event.`,
 };
 function withRentalLeadTime(reply, type, lang) {
   const r = String(reply || '');
-  if (type !== 'rental_event' || !/1,000,000\s?(원|KRW|won)/i.test(r) || /\d\s?주\s?(전|이상)|\d+\s?weeks?/i.test(r)) return r;
+  if (type !== 'rental_event' || !/3,500,000\s?(원|KRW|won)/i.test(r) || /\d\s?주\s?(전|이상)|\d+\s?weeks?/i.test(r)) return r;
   return r + '\n\n' + (RENTAL_LEAD_LINE[lang] || RENTAL_LEAD_LINE.ko);
 }
 
@@ -205,8 +206,8 @@ const TYPE_GUIDE = {
   rental_event: `# 행사·기업 목적 차량 렌탈 상담
 - 기업·브랜드 홍보, 프로모션, 팝업, 행사를 위해 푸드트럭 차량을 빌리는 문의입니다. ★ "판매대행"이라는 말을 쓰지 않습니다(회사가 대신 판매해 주는 문의가 아님).
 - 모을 정보: 렌탈 목적(브랜드·행사 내용), 일자·기간, 장소, 필요한 집기·설비(예: 냉장·조리 기구, 전기, 랩핑·현수막 등 손님이 필요하다고 한 것).
-- 비용(12-02 실무 확정, 이슈 #135): 차량 렌탈은 1일 ${WRAP_RENTAL.day}, 차량 랩핑을 원하면 랩핑 비용 ${WRAP_RENTAL.wrap}이 따로 듭니다. 비용을 물으면 이 두 가지만 그대로 안내하고, 날짜 수·차량 대수를 곱한 합계는 계산하지 않습니다. 두 금액은 부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로 붙는다고 안내합니다(12-02 실무 확정 — 부가세를 더한 금액도 계산하지 않음). 출장비·여러 날·여러 대 적용과 장기 계약 조건은 "담당자가 조건을 확인해서 안내드려요"로 답합니다.
-- 기업 렌탈은 최소 ${WRAP_RENTAL.leadWeeks}주 전에 문의해 주셔야 합니다. 비용·일정을 안내할 때 함께 말하고, 행사일이 ${WRAP_RENTAL.leadWeeks}주가 안 남았으면 진행 가능 여부는 담당자가 확인한다고 안내합니다(가능·불가를 정하지 않음).
+- 비용(12-02 실무 확정, 이슈 #135): 차량 렌탈은 1일 ${WRAP_RENTAL.day}, 차량 랩핑을 원하면 랩핑 비용 ${WRAP_RENTAL.wrap}이 따로 듭니다. 비용을 물으면 이 두 가지만 그대로 안내하고, 날짜 수·차량 대수를 곱한 합계는 계산하지 않습니다. 두 금액은 부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로 붙는다고 안내합니다(12-02 실무 확정 — 부가세를 더한 금액도 계산하지 않음). 기업 렌탈에는 출장비가 붙지 않습니다(12-02 실무 확정 — 출장비를 물으면 "렌탈에는 출장비가 따로 붙지 않아요"). 여러 날·여러 대 적용과 장기 계약 조건은 "담당자가 조건을 확인해서 안내드려요"로 답합니다.
+- 랩핑을 하려면 최소 ${WRAP_RENTAL.leadWeeks}주 전에 연락 주셔야 합니다(12-02 실무 확정 — 랩핑 없는 렌탈에는 이 기한을 말하지 않음). 랩핑 비용을 안내할 때 함께 말하고, 랩핑을 원하는데 행사일이 ${WRAP_RENTAL.leadWeeks}주가 안 남았으면 진행 가능 여부는 담당자가 확인한다고 안내합니다(가능·불가를 정하지 않음).
 - 브랜드 컬러 차량·현수막·랩핑 차량 사례를 보고 싶어 하면 [푸드트럭하우스 블로그](https://blog.naver.com/qnehdtksjw)를 드립니다. 렌탈 소개서·랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.
 - 개인 창업·개인 판매 목적의 렌탈은 이 안내 대상이 아닙니다(별도 유형).
 - 정보가 모이면 연락처를 받아 접수합니다.`,

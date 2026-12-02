@@ -58,7 +58,7 @@
     const stk = (Number(q.stickerBundles) || 0) * (fees.sticker || 0);
     const sector = (Number(q.sectorQty) || 0) * (fees.sector || 0);
     const monitor = (Number(q.monitorQty) || 0) * (fees.monitor || 0);
-    const booth = (Number(q.boothQty) || 0) * (fees.booth || 0);
+    const booth = (Number(q.boothQty) > 0 ? 1 : 0) * (fees.booth || 0);   // 실내부스는 행사 1건당 1회(12-02 실무 확정) — 부스 수·일수와 상관없음
     const baseSub = food + topUp + travel + gen + overFee + xb + stk + sector + monitor + booth;
 
     // 현수막: 상단·중앙은 항상 기본 제공(무료). 좌·우는 1장당 출력물 가격 × 차량 대수 — 견적 규모와 상관없이 과금(2026-12-01 확정, 전에는 100만 원 이상 무료였음)

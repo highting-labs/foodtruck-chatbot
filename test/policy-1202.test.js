@@ -1,0 +1,103 @@
+// test/policy-1202.test.js — 12-02 실무 확정 정책: 우유 음료 변경 가격, 트럭 여러 대 요청, 실내부스 1건당 1회
+// 바깥 서비스는 전부 가짜. 실제 알림·시트·보드에는 아무것도 가지 않는다.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000', LEAD_SMS_ENABLED: 'true',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.SLACK_WEBHOOK_LEAD;
+const handler = require('../api/chat.js');
+
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+let tid = 0;
+const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 'i' + ++tid, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
+async function run({ messages, script, state }) {
+  const calls = { sms: [], model: [] };
+  const queue = [...script];
+  const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const realFetch = global.fetch;
+  let logged = null;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
+    if (u.startsWith('https://api.anthropic.com/')) { calls.model.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return json(200, { statusCode: '2000' }); }
+    if (u === 'https://sheet.test/hook') return json(200, {});
+    if (u.includes('/rpc/chat_log_add')) { logged = (body.p_rows || []).find((r) => r.role === 'assistant'); return json(200, {}); }
+    if (u.startsWith('https://slack.test/')) return json(200, {});
+    if (u.startsWith('https://sb.test/')) return json(500, {});
+    throw new Error('시험이 모르는 주소로 나감: ' + u);
+  };
+  const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
+  try { await handler({ method: 'POST', body: Object.assign({ messages, sessionId: 'site-test-0001', page: 'test' }, state ? { state } : {}), headers: {} }, res); }
+  finally { global.fetch = realFetch; }
+  const sys = calls.model.map((b) => (b.system || []).map((s) => s.text).join('\n')).join('\n');
+  return { reply: (res.body && res.body.reply) || '', body: res.body || {}, calls, sys, meta: logged && logged.meta };
+}
+const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
+const PHONE = '010-5555-0199';
+const CALC = (name, extra = {}) => tool('calculate_quote', Object.assign({ items: [{ name, servings: 200 }], region: '강남구', eventDate: '2026-12-24', startTime: '14:00', powerAvailable: true }, extra));
+const calcOf = (r) => r.meta.tools.find((t) => t.name === 'calculate_quote');
+const LEAD = tool('submit_lead', { contactName: '미기재', phone: PHONE });
+
+// ── 우유 음료 변경(12-02): 기본 구성에 없는 우유 음료면 실속→간편, 간편→베이직 1잔 가격, 베이직·클래식은 운영 매니저 확인 ──
+test('실속세트에서 기본 구성에 없는 우유 음료로 바꾸면 간편세트 1잔 가격으로 계산하고 알림에 표시', async () => {
+  const r = await run({ messages: [U(`실속세트 200잔 12월 24일 강남구 14시 전기 돼요. 아메리카노 대신 카페라떼로 바꿔 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('실속세트(커피음료 2종)'), LEAD, text('**합계 760,000원** (확정 전 예상 금액)')] });
+  const c = calcOf(r);
+  assert.deepEqual(c.input.milkDrinks, ['카페라떼']);
+  assert.equal(c.subtotal, 3300 * 200 + 100000);   // 간편 3,300원 × 200 + 출장비
+  assert.equal(c.items[0].name, '실속세트(커피음료 2종)');   // 세트 이름·가짓수는 그대로, 가격만 위 세트
+  assert.match(r.sys + JSON.stringify(r.calls.model.map((b) => b.messages)), /간편세트\(커피음료 4종\) 1잔 가격/);
+  assert.match(r.calls.sms[0], /⚠ 우유 음료 변경\(카페라떼\) — 실속세트\(커피음료 2종\)를 간편세트\(커피음료 4종\) 1잔 가격으로 계산/);
+});
+
+test('간편세트에서 기본 구성에 없는 우유 음료를 넣으면 베이직세트 1잔 가격', async () => {
+  const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼도 넣어 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), LEAD, text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(calcOf(r).subtotal, 3500 * 200 + 100000);
+  assert.match(r.calls.sms[0], /베이직세트\(커피음료 7종\) 1잔 가격으로 계산/);
+});
+
+test('베이직세트에서 기본 구성에 없는 우유 음료면 가격은 그대로 두고 운영 매니저 확인, 기본 구성에 있는 라떼면 표시 없음', async () => {
+  const r = await run({ messages: [U(`베이직세트 200잔 12월 24일 강남구 14시 전기 돼요. 유자차 대신 바닐라라떼로 해 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('베이직세트(커피음료 7종)'), LEAD, text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.equal(calcOf(r).subtotal, 3500 * 200 + 100000);
+  assert.match(JSON.stringify(r.calls.model.map((b) => b.messages)), /변경 시 가격은 운영 매니저가 확인해서 안내드려요/);
+  assert.match(r.calls.sms[0], /⚠ 우유 음료 변경 요청\(바닐라라떼\) — 베이직세트\(커피음료 7종\) 변경 가격은 운영 매니저 확인/);
+  const same = await run({ messages: [U(`베이직세트 200잔 12월 24일 강남구 14시 전기 돼요. 카페라떼 넣어 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('베이직세트(커피음료 7종)'), LEAD, text('**합계 800,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(same.calls.sms[0], /우유 음료/);   // 카페라떼는 베이직 기본 구성(여름·겨울 모두)
+});
+
+test('우유 음료를 묻기만 하거나 다시 뺐으면 가격을 올리지 않음', async () => {
+  const ask = await run({ messages: [U('간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 라떼도 되나요?')], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), text('**합계 760,000원** (확정 전 예상 금액)')] });
+  assert.equal(calcOf(ask).input.milkDrinks, undefined);
+  assert.equal(calcOf(ask).subtotal, 3300 * 200 + 100000);
+  const back = await run({ messages: [U('간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 바닐라라떼 넣어 주세요'), A('네'), U('바닐라라떼는 빼 주세요')], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), text('**합계 760,000원** (확정 전 예상 금액)')] });
+  assert.equal(calcOf(back).subtotal, 3300 * 200 + 100000);
+});
+
+// ── 트럭 여러 대(12-02): 견적은 1대 기준, 대수는 운영 매니저가 확인 ──
+test('트럭 여러 대를 원하면 1대 기준 견적 + 모델에게 매니저 확인 안내, 알림에 표시', async () => {
+  const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 트럭 3대로 와 주세요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), LEAD, text('**합계 760,000원** (확정 전 예상 금액)')] });
+  assert.equal(calcOf(r).subtotal, 3300 * 200 + 100000);
+  assert.match(r.sys, /손님이 트럭 3대를 원해요/);
+  assert.match(r.sys, /운영 매니저가 확인해서 안내드려요/);
+  assert.match(r.calls.sms[0], /⚠ 트럭 3대 요청\(손님 말\) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내/);
+  const one = await run({ messages: [U('간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 트럭 몇 대 오나요?')], state: { type: 'catering' },
+    script: [CALC('간편세트(커피음료 4종)'), text('**합계 760,000원**')] });
+  assert.doesNotMatch(one.sys, /트럭 .*를 원해요/);
+});
+
+// ── 실내부스(12-02): 행사 1건당 1회 — 빠른 견적과 같은 계산 규칙에서도 ──
+test('계산 규칙: 실내부스는 수량을 넣어도 1회 금액', () => {
+  const { calc } = require('../src/quote/quote-calc.js');
+  const items = [{ name: '간편세트', price: 3300, qty: 200 }];
+  assert.equal(calc({ items, boothQty: 3 }, { booth: 150000 }).booth, 150000);
+  assert.equal(calc({ items, boothQty: 0 }, { booth: 150000 }).booth, 0);
+});

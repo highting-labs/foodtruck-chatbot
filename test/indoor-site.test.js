@@ -54,13 +54,14 @@ test('#134: 실내(강당) 행사면 모델이 옵션을 빠뜨려도 실내부�
   const sms = r.calls.sms[0];
   assert.match(sms, /- 실내부스 1회: 150,000원/);
   assert.match(sms, /⚠ 실내 행사 — 진행 가능 여부 담당자 확인/);
-  assert.match(sms, /세팅 비용은 1회 기준으로 반영\(부스 수·여러 날 적용 단위 확인\)/);
+  assert.match(sms, /세팅 비용은 행사 1건당 1회 반영\(부스 수·일수와 상관없음\)/);
 });
 
-test('#134: "부스 2개"면 2회분, 손님이 부스 없이 트럭에서 배식한다고 하면 넣지 않음', async () => {
+test('#134: 실내부스는 행사 1건당 1회(12-02 실무 확정) — "부스 2개"·모델이 qty 2를 넣어도 1회, 손님이 부스 없이 트럭에서 배식한다고 하면 넣지 않음', async () => {
   const two = await run({ messages: [U('실내 행사인데 부스 2개로 하고 싶어요. 간편세트 200잔 12월 24일 강남구 14시 전기 돼요')], state: { type: 'catering' },
-    script: [CALC(), text('**합계 1,060,000원** (확정 전 예상 금액)')] });
-  assert.deepEqual(calcIn(two).extras, [{ name: '실내부스', qty: 2 }]);
+    script: [CALC({ extras: [{ name: '실내부스', qty: 2 }] }), text('**합계 910,000원** (확정 전 예상 금액)')] });
+  assert.deepEqual(calcIn(two).extras, [{ name: '실내부스', qty: 1 }]);
+  assert.match(two.sys, /부스 수·일수와 상관없이 행사 1건당 한 번이에요/);
   const no = await run({ messages: [U('실내 행사장 앞 주차장에서 트럭에서 바로 배식할게요. 간편세트 200잔 12월 24일 강남구 14시 전기 돼요')], state: { type: 'catering' },
     script: [CALC(), text('**합계 760,000원** (확정 전 예상 금액)')] });
   assert.equal(calcIn(no).extras, undefined);
@@ -100,21 +101,21 @@ test('#136: 경사·지하 주차장 이야기를 하면 모델에게 규격(약
 });
 
 // ── 테스터 G20 재현 ──
-test('G20 ②: 접수 뒤 "부스는 2개로" — 모델이 직전 1개를 이어 써도 2회로 계산, 모델에게 재계산 안내', async () => {
+test('G20 ②: 접수 뒤 "부스는 2개로" — 실내부스는 행사 1건당 1회라 그대로 1회(12-02 실무 확정)', async () => {
   const first = `12월 24일 강남구 회사 강당에서 실내 행사 해요. 간편세트 200잔, 14시 시작, 전기 돼요. ${PHONE}`;
   const state = { type: 'catering', cond: { power: 'yes', start: '14:00', extras: [{ name: '실내부스', qty: 1 }] } };
   const r = await run({ messages: [U(first), A('**합계 910,000원** (확정 전 예상 금액)'), U('부스는 2개로 해 주세요.')], state,
-    script: [CALC({ extras: [{ name: '실내부스', qty: 1 }] }), text('**합계 1,060,000원** (확정 전 예상 금액)')] });
-  assert.match(r.sys, /부스 수를 2개로 정했어요 — 다른 조건은 그대로 두고 calculate_quote를 다시 불러/);
-  assert.deepEqual(calcIn(r).extras, [{ name: '실내부스', qty: 2 }]);
-  assert.equal(r.meta.indoorBoothGuard, 2);
+    script: [CALC({ extras: [{ name: '실내부스', qty: 2 }] }), text('**합계 910,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.sys, /부스 수를 2개로 정했어요/);
+  assert.deepEqual(calcIn(r).extras, [{ name: '실내부스', qty: 1 }]);
+  assert.equal(r.meta.indoorBoothGuard, 1);
 });
 
-test('G20R 사소: 부스 2개면 알림의 실내 행사 줄도 2회 기준', async () => {
+test('G20R 사소: 부스 2개라고 해도 알림의 실내 행사 줄·견적 명세는 1회', async () => {
   const r = await run({ messages: [U(`12월 24일 강남구 강당에서 실내 행사, 부스 2개로 해 주세요. 간편세트 200잔 14시 시작, 전기 돼요. ${PHONE}`)], state: { type: 'catering' },
-    script: [CALC(), tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('**합계 1,060,000원** (확정 전 예상 금액)')] });
-  assert.match(r.calls.sms[0], /세팅 비용은 2회 기준으로 반영/);
-  assert.match(r.calls.sms[0], /- 실내부스 2회: 300,000원/);
+    script: [CALC(), tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('**합계 910,000원** (확정 전 예상 금액)')] });
+  assert.match(r.calls.sms[0], /세팅 비용은 행사 1건당 1회 반영/);
+  assert.match(r.calls.sms[0], /- 실내부스 1회: 150,000원/);
 });
 
 test('G20 ①⑦: 손님이 전기를 말하지 않았는데 모델이 전기 가능으로 넣으면 빼고, 카드 대신 전기부터 물음', async () => {
