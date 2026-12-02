@@ -76,7 +76,7 @@ test('#134: 실내 이야기가 없는 행사는 실내부스를 넣지 않고 �
 // ── #136 트럭 규격·경사·진입 높이 ──
 test('#136: 첫 항목별 견적에 트럭 배치 조건 한 줄(규격 약 값·경사·진입 높이), 다음 견적에는 다시 붙이지 않음', async () => {
   const first = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 공원 14시 전기 돼요. ${PHONE}`)], state: { type: 'catering' }, script: [CALC(), text('**합계 760,000원** (확정 전 예상 금액)')] });
-  assert.match(first.reply, /🚚 트럭 배치: 1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙\(옆면\)을 열면 약 5m/);
+  assert.match(first.reply, /🚚 트럭 배치: 1톤 트럭 기준 길이 약 5m·폭 약 2m·높이 약 3m, 행사 때 윙\(옆면\)을 열면 높이 약 5m/);
   assert.match(first.reply, /현장 확인 후 안내/);
   assert.match(first.reply, /경사가 심한 곳에서는 진행할 수 없어요/);   // 12-02 실무 확정: 심한 경사는 진행 불가
   const second = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구 공원 14시 전기 돼요. ${PHONE}`), A(first.reply), U('300잔으로 바꾸면요?')], state: first.body.state,

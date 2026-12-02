@@ -94,6 +94,24 @@ test('트럭 여러 대를 원하면 1대 기준 견적 + 모델에게 매니저
   assert.doesNotMatch(one.sys, /트럭 .*를 원해요/);
 });
 
+test('트럭 3대 요청 뒤 "1대로 할게요"처럼 트럭이라는 말 없이 줄이면 대수 요청을 지움 — 안내·알림 모두(리뷰 #156)', async () => {
+  const { trucksAsked } = require('../src/chat/site-checks.js');
+  assert.equal(trucksAsked('트럭 3대요. 한 대만 할게요'), null);
+  assert.equal(trucksAsked('트럭 3대요. 발전기 1대 필요해요'), 3);   // 다른 장비 대수는 상관없음
+  assert.equal(trucksAsked('발전기 1대요'), null);
+  assert.equal(trucksAsked('트럭 3대요. 1대로 하다가 다시 트럭 2대로요'), 2);
+  const msgs = [U('간편세트 200잔 12월 24일 강남구 14시 전기 돼요. 트럭 3대로 와 주세요.'), A('**합계 760,000원** (확정 전 예상 금액)'), U(`아 그냥 1대로 할게요 ${PHONE}`)];
+  const r = await run({ messages: msgs, state: { type: 'catering' }, script: [CALC('간편세트(커피음료 4종)'), LEAD, text('**합계 760,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.sys, /트럭 3대를 원해요/);
+  assert.doesNotMatch(r.calls.sms[0], /⚠ 트럭 .*요청/);
+});
+
+test('트럭 배치 안내: 윙(옆면)을 열면 높이가 약 5m(리뷰 #156)', () => {
+  const { TRUCK_SPEC } = require('../src/chat/site-checks.js');
+  assert.match(TRUCK_SPEC, /윙\(옆면\)을 열면 높이 약 5m/);
+  assert.match(require('fs').readFileSync(require.resolve('../src/knowledge/knowledge.js'), 'utf8'), /윙\(옆면\)을 열면 높이 약 5m/);
+});
+
 // ── 실내부스(12-02): 행사 1건당 1회 — 빠른 견적과 같은 계산 규칙에서도 ──
 test('계산 규칙: 실내부스는 수량을 넣어도 1회 금액', () => {
   const { calc } = require('../src/quote/quote-calc.js');
