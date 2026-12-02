@@ -16,7 +16,7 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 - 키·토큰은 Vercel 환경변수로만. 코드·문서·PR·로그에 값을 쓰지 않는다(변수 이름만).
 - 실제 고객 정보·대화 원문을 시험·문서·커밋에 쓰지 않는다.
 - 시험·검수에서 실제 운영 알림(Slack·문자·시트)을 보내지 않는다. 시험은 바깥 주소를 모두 가짜로.
-- Vercel 주소를 바꾸지 않는다: `/api/chat`·`/api/menu`·`/api/notify`, `/src/quote/quote-calc.js`(브라우저가 직접 읽음 — 옛 주소 `/lib/quote-calc.js`도 `vercel.json` 리라이트로 유지), 루트 이미지 주소(`/menu-*-chat.jpg` 등).
+- Vercel 주소를 바꾸지 않는다: `/api/chat`·`/api/menu`·`/api/notify`, `/src/quote/quote-calc.js`(브라우저가 직접 읽음 — 옛 주소 `/lib/quote-calc.js`도 `vercel.json` 리라이트로 유지), 이미지 주소 `/images/...`(옛 루트 주소 `/menu-*-chat.jpg` 등은 `vercel.json` 리라이트로 유지 — 지난 대화 기록·캐시된 화면이 씀).
 
 ## 3. 브랜치·PR
 - 흐름: `종류/짧은-설명` 브랜치 → **dev 대상 PR** → 사용자가 dev 머지 → dev → main PR → 사용자가 main 머지 = 운영 배포.
@@ -56,7 +56,7 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 - `lib/` 폴더는 2단계에서 없앴다. 새 파일을 `lib/`에 만들지 않는다.
 - `src/` 주소는 `vercel.json`이 막는다(브라우저용 `src/quote/quote-calc.js`만 예외). 브라우저에서 읽어야 하는 새 파일이 생기면 그 예외를 같이 고친다.
 - 파일·폴더 이름은 영어 소문자 kebab-case. 문서도 같음.
-- 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 `images/{menus,banners,events,trucks}/`에 둔다(3단계에서 기존 루트 이미지도 옮기고 옛 주소는 `vercel.json` 리라이트로 유지, `public/` 폴더는 만들지 않음). 이름은 `<주제>-chat.jpg`(대화용) + `<주제>-zoom.jpg`(크게 보기).
+- 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 `images/{menus,banners,events,trucks}/`에 두고 코드·지식에서는 `/images/<영역>/<파일>` 주소로 쓴다(`public/` 폴더는 만들지 않음 — Vercel이 그 폴더를 사이트 루트로 볼 수 있음). 승인된 사진만 넣는다. 이름은 `<주제>-chat.jpg`(대화용) + `<주제>-zoom.jpg`(크게 보기).
 
 ## 6. 시험과 완료 기준
 - 문법: 바꾼 JS마다 `node --check <파일>`
