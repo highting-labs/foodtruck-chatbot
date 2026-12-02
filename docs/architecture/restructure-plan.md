@@ -6,7 +6,7 @@
 - 지금 구조는 `api/`(Vercel 함수 3개) + `lib/`(모듈 14개) + 루트 정적 파일(HTML 2개·이미지 23개)로 단순함. 문제는 **`api/chat.js` 하나에 2,007줄·228KB가 몰린 것**과 **루트에 이미지·메모가 흩어진 것**.
 - 한 번에 옮기지 않음. 단계마다 PR 하나, 앞 단계가 dev에 들어간 뒤 다음 단계.
   1. **1단계(이 PR)**: 계획 문서, 문서 정리(`docs/`), `AGENTS.md`·`CLAUDE.md`, 정책 기준 지도. **코드 경로 변경 없음.**
-  2. **2단계**: `lib/` → `src/<영역>/` 이동만(코드 내용 그대로, require 경로만). #138·#139 머지 뒤.
+  2. **2단계**: `lib/` → `src/<영역>/` 이동만(코드 내용 그대로, require 경로만). #138·#139 머지 뒤 바로(2026-12-02 결정).
   3. **3단계**: 이미지 → 정적 폴더. **Vercel 출력 폴더 문제(§4 위험 1) 확인 뒤**, 미리보기 배포로 URL 확인.
   4. **4단계**: `api/chat.js` 기능별 분리. 한 번에 한 덩어리씩, 회귀 테스트 통과 유지.
 - 기술 스택·라이브러리 변경 없음(빌드 도구·package.json 없이 Node 내장 `node:test` 그대로).
@@ -74,7 +74,7 @@ src/
   notification/       lead-notify.js · slack-alert.js
   integrations/       capacity.js(보드) · chat-log.js(보드) · sheet-log.js(시트)
   utils/              rate-limit.js · 공통 함수(4단계)
-(정적 파일)            §4 위험 1 해결안에 따름 — images/{menus,banners,events,trucks}
+images/               menus · banners · events · trucks (옛 루트 주소는 vercel.json 리라이트로 유지, public/ 없음)
 config/               (필요해질 때만 — 지금 설정은 환경변수와 보드 DB라 만들지 않음)
 test/                 그대로(단위·흐름·검수 회귀)
 scripts/              운영 점검 SQL
@@ -112,7 +112,8 @@ ai-research/          그대로
 1. **정적 폴더 이름 `public/`**: Vercel은 프레임워크가 없을 때 `public/` 폴더가 있으면 그 폴더를 사이트 루트로 씀 → 루트의 `index.html`·`chatbot.html`이 안 열릴 수 있음. 
    - 해결안 A: 이미지만 `images/…`로 옮기고 `vercel.json` 리다이렉트/리라이트로 옛 주소(`/menu-meal-chat.jpg` 등) 유지. 
    - 해결안 B: HTML까지 `public/`으로 옮기고 출력 폴더를 명시. 
-   - 어느 쪽이든 **미리보기 배포에서 옛 이미지 주소·`/api/*`·`/lib/quote-calc.js`를 직접 열어 확인**한 뒤 머지. 이번 계획은 A를 권함(HTML 위치 그대로라 영향이 작음).
+   - **결정(2026-12-02): 해결안 A** — 이미지는 `images/` 아래로, 옛 주소는 `vercel.json` 리라이트로 유지. `public/` 폴더는 만들지 않음.
+   - **미리보기 배포에서 옛 이미지 주소·`/api/*`·`/lib/quote-calc.js`를 직접 열어 확인**한 뒤 머지.
 2. **브라우저가 불러오는 `/lib/quote-calc.js`**: 옮기면 빠른 견적이 깨짐. 옮길 때 `vercel.json`에 옛 주소 리라이트를 넣고 `/src/*` 공개 차단(지금 `/lib/*` 차단과 같은 방식)을 함께 넣어야 함. 캐시된 옛 HTML 대비 옛 주소는 계속 유지.
 3. **이미지 주소가 코드 문자열 안에 있음**: `api/chat.js`(현수막 예시·메뉴 사진), `lib/knowledge.js`(사진 마크다운), `index.html`(`-chat.jpg`→`-zoom.jpg` 바꿔 끼우기). 주소를 바꾸지 않는 해결안 A면 코드 수정 없음.
 4. **열린 PR 충돌**: #138·#139 모두 `api/chat.js`·`lib/knowledge.js`를 고치고, #139는 `lib/urgent-event.js`를 새로 만듦. 2단계(이동)를 먼저 넣으면 두 PR 모두 경로 충돌 → **#138·#139 머지 뒤 2단계**. 4단계(분리)는 그 기간 새 기능 PR을 받지 않거나 분리 조각을 작게 유지.

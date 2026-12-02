@@ -53,7 +53,7 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 | 문서 | `docs/{architecture,policies,guides,research,qa}/` | 같음 |
 | 로컬 LLM·RAG 실험 | `ai-research/` (배포 제외) | 같음 |
 - 파일·폴더 이름은 영어 소문자 kebab-case. 문서도 같음.
-- 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 구조 개선 3단계 전까지 루트 기존 규칙(`<주제>-chat.jpg` + `<주제>-zoom.jpg`)을 따르고, 새 이미지는 추가 전에 위치를 PR에서 정한다.
+- 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 `images/{menus,banners,events,trucks}/`에 둔다(3단계에서 기존 루트 이미지도 옮기고 옛 주소는 `vercel.json` 리라이트로 유지, `public/` 폴더는 만들지 않음). 이름은 `<주제>-chat.jpg`(대화용) + `<주제>-zoom.jpg`(크게 보기).
 
 ## 6. 시험과 완료 기준
 - 문법: 바꾼 JS마다 `node --check <파일>`
