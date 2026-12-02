@@ -120,7 +120,8 @@ async function readConversation({ req, messages, meta }) {
     const t = String((messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop() || {}).content || '');
     if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
     if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
-    if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌/.test(t) ? ['좌'] : /우/.test(t) ? ['우'] : undefined;
+    // 한쪽만: '좌측·왼쪽·좌 현수막'처럼 쪽을 말한 경우만 — 글자 하나로 보면 문구 속 "푸드트럭하우스"의 '우'를 우측으로 읽음(6차 검수: 급건 현수막 문구 알림에 '우측 따로 제작')
+    if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌측|왼쪽|좌\s?(?:면|쪽|현수막)/.test(t) ? ['좌'] : /우측|오른쪽|우\s?(?:면|쪽|현수막)/.test(t) ? ['우'] : undefined;
     return undefined;
   })();
   // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우

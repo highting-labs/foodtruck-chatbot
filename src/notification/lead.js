@@ -274,7 +274,8 @@ async function handleLead(input, ctx = {}) {
   const lines = [
     p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
-    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(챗봇은 가격을 안내하지 않음)`] : []),
+    // 기업 렌탈은 챗봇이 기본 렌탈·랩핑 단가를 안내함(12-02 실무 확정, #149) — 알림도 실제 안내와 같게(6차 검수 P2). 일반판매·밥차는 정해진 비용이 없어 가격 안내 안 함
+    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 기본 렌탈 1일 ${inquiry.WRAP_RENTAL.day}·랩핑 ${inquiry.WRAP_RENTAL.wrap} 단가만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
     ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
     ...warn,
     ...(change ? [change] : []),
@@ -306,7 +307,7 @@ async function handleLead(input, ctx = {}) {
   // 연락처 카드로 들어온 접수: 손님이 무엇을 봤고 무엇을 안내받았는지(첫 통화에서 "어디까지 보셨어요?"를 묻지 않게 — 페르소나 시험 11-24)
   // 숫자로: 건너뛴 손님이 처음 본 대략 금액 → 이번에 본 항목별 금액(부가세 별도). 카드 없이 번호를 준 접수에도 같은 줄(경로마다 문자 모양이 다르지 않게)
   const cf = ctx.card || {};
-  if (inqT && !p.isUpdate) lines.push('안내한 것: 담당자가 검토 후 연락(가격·차량 배정은 약속 안 함)');
+  if (inqT && !p.isUpdate) lines.push(inqT === 'rental_event' ? '안내한 것: 담당자가 검토 후 연락(기본 렌탈·랩핑 단가는 물으면 안내, 최종 견적·차량 배정은 약속 안 함)' : '안내한 것: 담당자가 검토 후 연락(가격·차량 배정은 약속 안 함)');
   if (!inqT && !p.isUpdate && !auto) {
     const roughs = [...(ctx.botTexts || []).join('\n').matchAll(/대략\s*\**\s*(\d[\d,]*)만/g)];
     const rough = roughs.length ? `연락처 전 대략 ${roughs[roughs.length - 1][1]}만 원 → ` : '';

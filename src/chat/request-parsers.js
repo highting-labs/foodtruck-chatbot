@@ -106,9 +106,13 @@ function drinkPicker(reply) {
 // 손님이 원한 우유 들어간 음료(12-02 실무 확정: 세트 기본 구성에 없는 우유 음료로 바꾸면 실속→간편, 간편→베이직 가격, 베이직·클래식은 운영 매니저 확인)
 // 기본 구성에 있는지는 계산기가 세트 구성으로 봄. 여기서는 손님이 넣고 싶다고 한 우유 음료 이름만 모음 — 묻기만 한 말·빼 달라는 말은 넣지 않음
 const MILK = /라떼|마끼아또|마키아토|모카|초코|밀크|우유|카푸치노|아인슈페너|쉐이크|셰이크|코코아/;
+// 묻는 말 / 정한 말 — "카페라떼로 변경 가능한가요?"·"카페라떼 추가하면 얼마인가요?"처럼 바꾸다·추가 같은 말이 들어가도 묻기만 한 것은 변경이 아님(6차 검수 P1-1).
+// 정한 말은 해 달라는 말("넣어 주세요"·"카페라떼로 할게요")만. milkWish·milkQuestion이 같은 기준을 씀
+const MILK_ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤|가능할까요|될까요|할까요|얼마/;
+const MILK_COMMIT = /(넣어|바꿔|변경해|추가해|교체해|해)\s?(주세요|줘|주시|주실|주셔|달라|드려)|(으로|로)\s?(할게|갈게|할래|하겠|해\s?주|해요|합시다|가요)|(넣을|바꿀|추가할|변경할|교체할)게|(넣|바꾸|추가하|변경하|교체하)겠/;
 function milkWish(userTexts) {
   let out = [];
-  const ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/, WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+  const ASK = MILK_ASK, WANT = MILK_COMMIT;
   const DROP = /빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/, DROP_CMD = /빼\s?(고|주|줘)|빼요|제외해\s?(주|줘)|제외하고|빼시고/;
   for (const t of (userTexts || []).map((x) => String(x || ''))) {
     // 세트 기본 구성으로 돌아오면("기본 구성으로 해 주세요") 앞서 원한 우유 음료를 지움 — drinkRequest의 DRINK_RESET과 같은 기준(Codex 리뷰 #156)
@@ -121,7 +125,7 @@ function milkWish(userTexts) {
     for (const c of sn.split(/(?<=빼고|빼시고|제외하고|없이)\s+/)) {
       if (ASK.test(c) && !WANT.test(c) && !DROP.test(c)) continue;   // "카페라떼는 빼고 바닐라라떼도 되나요?"의 뒷마디는 질문
       const found = drinkTokens(c).filter((d) => MILK.test(d));
-      const swap = c.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || c.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+      const swap = c.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || c.match(/(\S+?)(?:을|를|에서)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체|해)/);   // "카페라떼에서 바닐라라떼로 교체"(6차 검수 P2)
       if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
         const from = drinkTokens(swap[1])[0], to = drinkTokens(swap[2])[0];
         if (from) out = out.filter((d) => d !== from);
@@ -130,6 +134,8 @@ function milkWish(userTexts) {
       }
       if (!found.length) continue;
       if (DROP.test(c)) { out = out.filter((d) => !found.includes(d)); continue; }
+      // 앞서 우유 음료를 원했는데 이번엔 다른 우유 음료 하나만 "○○로 바꿔(변경·교체) 주세요" — 앞 음료를 바꾸는 말("도"·추가면 더함)(6차 검수 P2: 카페라떼 → 바닐라라떼 교체 뒤 카페라떼가 남음)
+      if (found.length === 1 && drinkTokens(c).length === 1 && /(으로|로)\s?(바꿔|바꾸|변경|교체)/.test(c) && !/추가|도\s/.test(c)) { out = [found[0]]; continue; }
       found.forEach((d) => { if (!out.includes(d)) out.push(d); });
     }
     }
@@ -140,8 +146,7 @@ function milkWish(userTexts) {
 // 우유 음료를 묻기만 한 말("라떼도 되나요?")(12-02 사용자 결정): 그 턴에는 변경 알림을 보내지 않고, 답에 추가 금액이 붙는 세트를 보여 줌.
 // 손님이 그다음 말에서 바꾸겠다·말겠다를 하지 않으면(별말 없으면) 담당자에게 전달 — milkAskPending.now: 질문이 이번 말 / next: 질문 바로 다음 말(한 번만 전달)
 const MILK_WORD = /[가-힣]*라떼|밀크티|우유|카페모카|모카|카푸치노|핫초코|초코/;
-const MILK_ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤|가능할까요|될까요/;
-const MILK_WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+const MILK_WANT = MILK_COMMIT;
 function milkQuestion(t) {
   t = String(t || '');
   if (milkWish([t]).length || /빼\s?(주|줘)|빼요|제외해\s?(주|줘)/.test(t)) return null;   // 바꾸거나 빼 달라고 정한 말은 질문이 아님(milkWish와 같은 기준)

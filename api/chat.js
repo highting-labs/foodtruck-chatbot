@@ -13,14 +13,14 @@ const { handleLead } = require('../src/notification/lead.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
-const { cateringInfo } = require('../src/chat/catering-info.js');
+const { cateringInfo, withTravelBlock } = require('../src/chat/catering-info.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
 const { LEAD_FAIL, leadMark, leadState, looksLikeChange } = require('../src/chat/lead-marks.js');
-const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart } = require('../src/chat/request-parsers.js');
+const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
@@ -129,7 +129,7 @@ module.exports = async function handler(req, res) {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
-      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english }) : null;
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if (info && !info.mixed) {
       const { reply } = info;
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
@@ -217,6 +217,11 @@ module.exports = async function handler(req, res) {
             // 접수된 대화에서 손님이 우유 음료를 묻기만 함("라떼도 되나요?") — 변경 요청으로 보내지 않음(12-02 사용자 결정). 다음 말에서 정하지 않으면 서버가 문의로 전달
             meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'skipped_milk_question' }); meta.milkQuestionGuard = true;
             out = { status: 'not_sent', message: '[봇에게] 손님은 음료를 묻기만 했어요. 접수 변경으로 보내지 않았어요 — 질문에만 답하고 "접수"·"전달"이라는 말은 쓰지 마세요.' };
+          } else if (tu.name === 'submit_lead' && !leadDraft && inState.cond && inState.cond.sub && !calcs.some((c) => c && c.status === 'ok')
+            && milkWish(allUserTexts).join('|') !== milkWish(allUserTexts.slice(0, -1)).join('|')) {
+            // 이번 말에서 우유 음료를 넣거나 빼서(기본 구성 복귀 포함) 구성이 바뀌었는데 다시 계산하지 않고 접수 — 알림 명세가 직전 견적(바뀌기 전 금액)으로 나가던 일(6차 검수 P1-2: 복귀 후 상단 760,000원·명세 800,000원)
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'need_recalc' }); meta.milkRecalcGuard = true;
+            out = { status: 'not_sent', message: '[봇에게] 손님이 이번 말에서 음료 구성을 바꿔서(우유 음료 넣기·빼기) 앞선 견적과 금액이 달라요. 아직 접수하지 않았어요. 먼저 calculate_quote로 바뀐 구성의 견적을 다시 계산하고, 그 결과로 submit_lead를 다시 부르세요.' };
           } else if (tu.name === 'submit_lead') {
             const input = cleanLead(tu.input);   // 손님이 넣은 값 정리(문자·시트·보드 기록 모두 이 값)
             const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수
@@ -279,7 +284,7 @@ module.exports = async function handler(req, res) {
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
-      if (info?.mixed && !calcs.length) reply = [reply, info.reply].filter(Boolean).join('\n\n');
+      if (info?.mixed && !calcs.length) reply = withTravelBlock(reply, info.reply, conv.menuData.travel);
       const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
       const { card } = followed;
       reply = followed.reply;
