@@ -3,106 +3,30 @@
 // AI가 견적 도구를 부르면 quote-engine으로 계산해 다시 넘긴 뒤, 최종 답변만 프론트로 돌려준다.
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
-const { calculateQuote } = require('../src/quote/quote-engine.js');
 const { SYSTEM_KNOWLEDGE } = require('../src/knowledge/knowledge.js');
-const { RULES: QRULES } = require('../src/quote/quote-calc.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
-const { withUrgentEventGuidance } = require('../src/utils/urgent-event.js');
+const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
+const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
-const { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, roughAmount } = require('../src/chat/contact-card.js');
-const { LEAD_FAIL, leadMark, leadState, endsWithLeadMark, LEAD_MARK_ANY, fixDeliveredClaim, looksLikeChange, optionDecided } = require('../src/chat/lead-marks.js');
-const { BOOTH_N } = require('../src/chat/site-checks.js');
-const { STD_DRINK_COUNTS, drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
-const { cleanLeadValue, cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
+const { runInquiry } = require('../src/chat/inquiry-flow.js');
+const { runCalculate } = require('../src/chat/quote-tool.js');
+const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
+const { minOrderExit } = require('../src/chat/min-order-exit.js');
+const { buildNextState } = require('../src/chat/next-state.js');
+const { LEAD_FAIL, leadMark, leadState } = require('../src/chat/lead-marks.js');
+const { drinkRequest, extrasSaid, drinkPicker } = require('../src/chat/request-parsers.js');
+const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
 // 대화 크기 제한 (비용·악용 방지): 손님 말 40번 넘으면 전화 안내, 한 말은 2,000자까지
 const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
-
-// 상담용 모델. 환경변수 CHAT_MODEL로 바꿀 수 있음(기본 claude-haiku-5-5, 되돌리려면 claude-sonnet-5-5). Sonnet 5.5는 생각 설정(CHAT_THINKING·CHAT_EFFORT)을 같이 맞춤(Haiku는 기본값 그대로)
-const MODEL = process.env.CHAT_MODEL || 'claude-haiku-5-5';   // 2026-11-23 Sonnet 5.5 → Haiku 5.5 (회귀 59대화·고정 세트 20명·24문항 비교: 품질 거의 같고 턴당 약 1/11~1/12 비용, docs/research/ai-research/MODEL_EVALUATION.md 5.6·5.7)
-const IS_S55 = /^claude-sonnet-5-5/.test(MODEL);
-const S55_THINKING = process.env.CHAT_THINKING || 'adaptive';   // adaptive(필요할 때만 짧게) / between_tools(생각 끔)
-const S55_EFFORT = process.env.CHAT_EFFORT || 'low';
-// 요금(달러, 100만 토큰당) — 대화 기록에 비용을 같이 남기기 위함. Sonnet 4.6은 공개 요금 기준, 바뀌면 여기만 고침
-const PRICE = { 'claude-sonnet-4-6': { in: 3, out: 15, cw: 3.75, cr: 0.30 }, 'claude-sonnet-5-5': { in: 2, out: 10, cw: 2.5, cr: 0.10 }, 'claude-haiku-5-5': { in: 0.10, out: 0.50, cw: 0.125, cr: 0.01 } };   // Sonnet 5.5 캐시 읽기는 입력의 0.05배(다른 모델 0.1배와 다름). Haiku 5.5는 프롬프트 10만 토큰 이하 단가
-
-// AI에게 알려줄 도구 정의
-const tools = [
-  {
-    name: 'calculate_quote',
-    description: '고객 정보(메뉴·인분수·지역 등)가 충분히 모였을 때만 호출한다. 정확한 견적을 계산해 반환한다. 이 도구 없이 절대 금액을 말하지 않는다. 메뉴는 "현재 메뉴판"의 메뉴 이름 그대로, 인분과 함께만 넘긴다(단가는 넘기지 않는다 — 메뉴판에서 자동으로 찾음).',
-    input_schema: {
-      type: 'object',
-      properties: {
-        items: {
-          type: 'array',
-          description: '주문 메뉴 항목들',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string', description: '현재 메뉴판의 메뉴 이름 (예: 감자핫도그, 베이직세트(커피음료 7종))' },
-              servings: { type: 'number', description: '인분 수' },
-            },
-            required: ['name', 'servings'],
-          },
-        },
-        region: { type: 'string', description: '행사 지역·도시 (예: 수원, 판교, 부산)' },
-        serviceHours: { type: 'number', description: '배식 시간(시간). 모르면 3' },
-        startTime: { type: 'string', description: '배식 시작 시각 HH:MM (손님이 말했을 때만, 예: 10:00)' },
-        endTime: { type: 'string', description: '배식 끝 시각 HH:MM (손님이 끝나는 시각을 말했을 때만, 예: 19:00. 자정을 넘기면 02:00처럼 그대로). 넣으면 배식 시간은 시작~끝으로 계산됨' },
-        eventDate: { type: 'string', description: '행사 날짜 YYYY-MM-DD (손님이 날짜를 말했으면 오늘 날짜 기준으로 바꿔서 꼭 넣기. 모르면 비움)' },
-        powerAvailable: { type: 'boolean', description: '220V 전기 연결 가능 여부. 고객이 "전기 없다/모른다"면 false, 말 안 했으면 넣지 않음' },
-        ownGenerator: { type: 'boolean', description: '손님이 발전기를 직접 준비한다고 했으면 true(전기가 없어도 자가발전기 대여료를 붙이지 않음). 그 밖에는 넣지 않음' },
-        venueStatus: { type: 'string', enum: ['확정', '미정', '허가필요'], description: '트럭 배치 장소: 정해짐 / 아직 미정(또는 섭외 없이 도로·공터에 세우려 함) / 손님이 허가·승인을 아직 못 받았다고 한 곳. 학교·회사 이름만 들었으면 넣지 않음. 말 안 했으면 넣지 않음' },
-        sideBanners: { type: 'array', items: { type: 'string', enum: ['좌', '우'] }, description: '좌·우 옆면 현수막을 행사 문구로 따로 제작(유료): 따로 제작하면 ["좌","우"](한쪽만이면 그쪽), 기본 디자인으로 두거나 필요 없다고 했으면 [] 빈 배열, 아직 안 물어봤으면 넣지 않음 (상단·중앙은 항상 서비스라 넣지 않음, 좌·우는 요청이 없으면 기본 디자인)' },
-        extras: {
-          type: 'array',
-          description: '고객이 원한 기타비용만: 발전기 / X배너 / 스티커(1,000장 단위 qty) / 섹터이동 / 모니터 / 실내부스. 여러 개면 qty',
-          items: { type: 'object', properties: { name: { type: 'string' }, qty: { type: 'number' } }, required: ['name'] },
-        },
-        offMenu: { type: 'string', description: '메뉴판에 없는 요청(있으면 그대로)' },
-        topUpAgreed: { type: 'boolean', description: "최소 주문 금액 맞춤 동의: 계산 결과가 below_minimum이어서 손님에게 물었고, 손님이 '모자란 금액을 더해 진행'에 동의했을 때만 true. 손님이 답하기 전에는 넣지 않음" },
-      },
-      required: ['items', 'region'],
-    },
-  },
-  {
-    name: 'submit_lead',
-    description: '고객이 상담을 원하거나 연락처를 남겼을 때 호출한다. 담당자에게 상담 리드를 문자로 전달하고, 보드에서 행사·견적서를 만들 때 이 값을 그대로 쓴다. 연락처(전화번호)를 받으면 바로 호출한다. 성함(회사명)을 아직 모르면 contactName에 "미기재"로 넣고 호출한 뒤 성함을 한 번만 묻는다. 이후 견적서 정보(회사명·담당자·이메일·주소·결제방식 등)를 더 받으면 지금까지 받은 값 전부를 담아 isUpdate:true로 한 번 더 호출한다. 접수한 뒤 손님이 이미 말한 내용(행사 시간·날짜·장소·메뉴·수량 등)을 바꾸면 바뀐 값 전부를 담아 isUpdate:true로 호출하고 changes에 무엇이 어떻게 바뀌었는지 적는다.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        contactName: { type: 'string', description: '담당자명 또는 회사명. 아직 모르면 "미기재"' },
-        phone: { type: 'string', description: '연락처(전화번호). 이메일만 받았으면 비움(phone·email 중 하나는 꼭)' },
-        region: { type: 'string', description: '행사 지역(있으면)' },
-        menu: { type: 'string', description: '문의 메뉴·인분 요약(있으면)' },
-        quote: { type: 'string', description: '안내한 견적 금액 요약(있으면)' },
-        datetime: { type: 'string', description: '행사 날짜·시간(있으면)' },
-        note: { type: 'string', description: '기타 문의·특이사항(있으면). 손님이 남긴 번호가 본인 번호가 아니라고 했으면 "본인 번호 아님(손님 말)"을 꼭 적음' },
-        company: { type: 'string', description: '회사·기관명 = 견적서 상호/행사명 (예: 판교테크)' },
-        contactPerson: { type: 'string', description: '담당자 이름·직함 (예: 김과장)' },
-        email: { type: 'string', description: '견적서 받을 이메일' },
-        address: { type: 'string', description: '행사 정확한 주소·장소 (예: 성남시 분당구 판교역로 235 광장)' },
-        payMethod: { type: 'string', description: '결제 방식: 세금계산서 / 카드 / 현금영수증 / 계좌이체 중 고객이 그걸로 하겠다고 정한 것만. "카드 되나요?"처럼 묻기만 했으면 비우고 note에 "카드 결제 문의"' },
-        eventDate: { type: 'string', description: '행사 날짜 YYYY-MM-DD (오늘 날짜 기준으로 바꿔서). 모르면 비움' },
-        serveTime: { type: 'string', description: '배식 시간 HH:MM~HH:MM (예: 11:00~14:00). 모르면 비움' },
-        drinkChoice: { type: 'string', description: '커피 세트 음료 구성. 베이직(7종): 손님이 고른 음료 / 기본으로 확정했으면 "기본 구성(확정): …" / 고르지 않았으면 "기본 구성(임시) · 담당자 확인". 실속(2종)·간편(4종): "기본 구성(확정): …". 간편 음료 변경 요청이나 5종·6종 같은 문의가 있었으면 "변경 문의: (내용) · 담당자 확인". 클래식(15종): 고른 음료 또는 "15종 미정 · 담당자와 정하기". 커피 세트가 없으면 비움' },
-        callTime: { type: 'string', description: '손님이 먼저 말한 통화 편한 시간대(예: 오후 2~5시). 묻지 말고 손님이 말했을 때만' },
-        isUpdate: { type: 'boolean', description: '이 대화에서 submit_lead를 이미 한 번 불렀고, 정보를 보태려고 다시 부르는 경우에만 true. 처음 부르면 넣지 않음' },
-        changes: { type: 'string', description: '접수한 뒤 손님이 이미 접수된 내용을 바꿔 달라고 했을 때만. "무엇: 이전 → 변경" 모양으로, 여러 개면 쉼표로 (예: "배식 시작 시각: 14시 → 17시", "장소: 수원역 광장 → 수원시청 앞"). 이전 값을 모르면 "배식 시작 시각: 17시로 변경". 이름·이메일처럼 처음 보태는 정보는 여기에 넣지 않음' },
-      },
-      required: ['contactName'],
-    },
-  },
-];
 
 const { PHONE_RE, EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
@@ -169,41 +93,8 @@ module.exports = async function handler(req, res) {
       return full;
     };
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
-    // ── 최소 주문 기준을 안내받은 손님이 맞추지 않겠다고 하면 더 묻지 않고 정해진 글로 정중히 마무리(이슈 #85 실무 검수) — 모델 호출 없음 ──
-    {
-      const lastBot = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
-      const lastText = String((lastUser && lastUser.content) || '');
-      const askedMin = /최소 주문|최소\s?\d+\s?(인분|잔)|minimum order/i.test(lastBot) && /어떻게 할까요|계산해 볼까요|늘리|맞추실|①|would you like|how would you/i.test(lastBot);
-      const DECLINE = /안\s?할|안\s?하겠|안\s?맞출|못\s?맞추|맞추기\s?(는\s?)?(어렵|힘들|싫)|늘리기\s?(는\s?)?(어렵|힘들|싫)|그만\s?(할|둘|두)|됐어요|됐습니다|다음에\s?(할|다시|문의|이용)|취소할|포기|진행\s?안|필요\s?없|no,? thanks|never ?mind|not interested/i;
-      const choosing = /①|②|1번|2번|맞춤으로|더해서|더해\s?주|늘릴게|늘려|\d+\s?(인분|잔|명|개)|진행할게|진행해\s?주/.test(lastText);
-      // 미달 조건 그대로 진행하겠다는 말: 진행할 수 없음을 분명히 하고 진행 가능한 두 방법만 다시 안내(이슈 #85 — 연락처·담당자 확인으로 넘기지 않음)
-      const ANYWAY = /그냥\s?(진행|해\s?주|할게)|맞추지\s?(말고|않고)|이대로\s?(진행|해)|부족해도|모자라도|미달(이어도|인데도|이라도)/;
-      // ("진행해 주세요"는 고르는 말에도 들어가 있어, 여기서는 실제로 고른 말 — 번호·맞춤·수량 — 만 봄)
-      const pickedOption = /①|②|1번|2번|맞춤으로|더해서|더해\s?주|늘릴게|늘려|\d+\s?(인분|잔|명|개)/.test(lastText);
-      if (askedMin && ANYWAY.test(lastText) && !pickedOption) {
-        const reply = english
-          ? 'Sorry, we cannot run an event below the minimum order (food total of 600,000 KRW, VAT and travel fee separate). You can either add the shortfall as a "minimum order adjustment" or increase the menu/quantity — tell me which and I will continue the quote right away.'
-          : `최소 주문 금액(음식값 ${QRULES.MIN_FOOD.toLocaleString('ko-KR')}원, 부가세 별도·출장비 따로)에 못 미치면 행사 진행이 어려워요.\n모자란 금액을 '최소 주문 금액 맞춤'으로 더하시거나 메뉴·수량을 늘리시면 바로 견적을 이어서 안내해 드릴게요. 어느 쪽으로 할까요?`;
-        meta.minProceedBlock = true;
-        await logChat({ sessionId, page, userText: lastText, reply, meta }).catch(() => {});
-        return res.status(200).json({ reply, state: Object.assign({ type: 'catering' }, { quote: (inquiry.cleanState(req.body && req.body.state).quote) || 'below_minimum' }) });
-      }
-      if (askedMin && DECLINE.test(lastText) && !choosing) {
-        const reply = english
-          ? 'Understood. We are sorry, but we cannot run an event below the minimum order. Please feel free to contact us again whenever you need a food truck. Thank you.'
-          : '알겠습니다. 최소 주문 기준에 맞지 않으면 행사 진행이 어려운 점 양해 부탁드려요.\n조건이 바뀌거나 다음에 필요하실 때 편하게 문의해 주세요. 감사합니다.';
-        meta.minDeclineClose = true;
-        // 이미 접수된 손님이면 담당자가 헛걸음하지 않게 한 번 알림
-        if (leadBefore && !resent) {
-          const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 최소 주문 기준을 맞추지 않겠다고 함 — 챗봇이 진행이 어렵다고 안내하고 마무리', isUpdate: true };
-          const hist = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-          const out = await handleLead(input, { botTexts: hist, calcs: [], history: hist, sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-          meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-        }
-        await logChat({ sessionId, page, userText: lastText, reply, meta }).catch(() => {});
-        return res.status(200).json({ reply });
-      }
-    }
+    const minDone = await minOrderExit({ allUserTexts, english, lastUser, leadBefore, messages, meta, own, ownGenSaid, page, powerState, req, res, resent, sessionId, sidesSaid, timeState });   // 최소 주문 조기 종료 — src/chat/min-order-exit.js
+    if (minDone !== null) return minDone;
     // ── 문의 유형(이슈 #80): 화면이 돌려준 상태가 있으면 유지, 목적이 바뀌는 말이 있거나 처음이면 분류 호출 1회. 케이터링이 아닐 단서가 전혀 없으면 호출 없이 케이터링 ──
     const callModel = async (body) => {
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) });
@@ -230,133 +121,7 @@ module.exports = async function handler(req, res) {
       if (inqType !== 'catering') meta.inquiryType = inqType;
     }
     if (inqType !== 'catering') {
-      const T = inqType, lang = english ? 'en' : 'ko';
-      const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
-      let reply = '', card = null;
-      const INQ_CARD = { ko: '담당자가 검토 후 연락드릴 수 있게 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주세요.', en: 'Please leave a phone number or email below so our staff can review and contact you.' };
-      const sysOpts = IS_S55 ? { thinking: { type: S55_THINKING }, output_config: { effort: S55_EFFORT } } : {};
-      const fail = async (d) => { await alertFailure('error', { where: 'AI 호출(문의 유형)', reason: (d && d.error && d.error.message) || 'API 오류', sessionId }); return res.status(500).json({ error: (d && d.error && d.error.message) || 'API 오류' }); };
-      if (inquiry.CLOSED.includes(T)) {
-        // 진행하지 않는 범위: 처음에는 정해진 글로 분명히 안내(모델 호출 없음), 그 뒤 말에는 도구·메뉴판 없이 짧게 답함
-        const fixed = inquiry.CLOSE_TEXT[T][lang];
-        if (!prevBot.some((t) => t.includes(fixed.split('\n')[0]))) reply = fixed;
-        else {
-          const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.CLOSED_SYSTEM(T), messages: convo });
-          if (!d || d.error) return fail(d);
-          reply = inquiry.stripCatering(textOf(d), T).reply || fixed.split('\n')[0];
-        }
-      } else if (T === 'unclear') {
-        const q = inquiry.ASK_PURPOSE[lang];
-        if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) reply = q;
-        else {
-          const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.UNCLEAR_SYSTEM, messages: convo });
-          if (!d || d.error) return fail(d);
-          reply = inquiry.stripCatering(textOf(d), T).reply || q;
-        }
-      } else {
-        // 정보를 모아 담당자 상담 접수로 마무리하는 유형(일반판매·행사 렌탈·밥차): 가격 도구·메뉴판 없이, 모은 정보와 접수 도구만
-        const itools = inquiry.inquiryTools(T, tools.find((t) => t.name === 'submit_lead'));
-        // 모델이 묻지도 않은 칸을 "미정"으로 채우면 정보가 모인 것으로 보여 연락처 칸이 일찍 뜸(리뷰 #107 실제 모델 확인) — "미정"류 값은 손님이 모른다·미정이라고 말한 적이 있을 때만 받음
-        const UNDECIDED = /^\s*(미정|모름|모르겠|확인\s?(필요|중|전)|추후|아직|미확인|정해지지\s?않|tbd|unknown)/i;
-        const saidUnknown = /몰라|모르|미정|아직|정해지지|정해진\s?게\s?없|확인\s?중|나중에\s?(정|알려)/.test(userAll);
-        const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim() && (!UNDECIDED.test(v) || saidUnknown)) out[k] = cleanLeadValue(v, 200); }); return out; };
-        let slots = {}, noted = false;
-        // 분류되기 전 턴에 손님이 말한 숫자 정보도 칸에 넣음 — 모델이 note_inquiry에 빠뜨려 같은 것을 다시 묻던 일(테스터 G08-02-S: 1턴의 "방문객 1,000명"을 3~5턴에 다시 물음)
-        if (T === 'sales') {
-          // "1,000명 정도 되는 규모"처럼 규모로 말한 것도(테스터 G16·G17-TC02: 3턴에 방문객 수를 다시 물음)
-          const vis = userAll.match(/(?:방문객|관람객|유동\s?인구|인원|손님)[^\d\n]{0,12}(?:약\s?)?([\d,]+\s?(?:만\s?)?명)|(?:약\s?)?([\d,]+\s?(?:만\s?)?명)\s?(?:정도|가량|내외|예상|쯤|이상)?[^\n]{0,6}(?:방문|올|오|예상)|(?:약\s?)?([\d,]+\s?(?:만\s?)?명)\s?(?:정도|가량|내외|쯤)?\s?(?:되는\s?)?(?:의\s?)?(?:규모|행사)/);
-          if (vis) slots.visitors = (vis[1] || vis[2] || vis[3]).replace(/\s/g, '') + (/정도|가량|내외|쯤/.test(vis[0]) ? ' 정도' : '');
-          const tr = userAll.match(/(?:트럭|푸드트럭|차량)\s?(\d+)\s?대|(\d+)\s?대\s?(?:정도\s?)?(?:희망|섭외|필요|정도)/);
-          if (tr) slots.trucks = (tr[1] || tr[2]) + '대 희망';
-        }
-        const history = prevBot;
-        const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText(requestTime) }, ...urgentNote, ...leadNote];
-        const ROUNDS = 3;
-        for (let i = 0; i <= ROUNDS; i++) {
-          const d = await callModel({ model: MODEL, max_tokens: 4096, ...sysOpts, system: sys, tools: itools, ...(i === ROUNDS ? { tool_choice: { type: 'none' } } : {}), messages: convo });
-          if (!d || d.error) { await flushLead(); return fail(d); }   // 모델 오류로 끝나도 모아 둔 접수는 보냄
-          if (d.stop_reason !== 'tool_use') { reply = textOf(d); break; }
-          convo.push({ role: 'assistant', content: d.content });
-          const results = [];
-          for (const tu of d.content.filter((b) => b.type === 'tool_use')) {
-            let out;
-            if (tu.name === 'note_inquiry') {
-              slots = Object.assign({}, slots, clean(tu.input)); noted = true;
-              const miss = inquiry.missingSlots(T, slots);
-              meta.tools.push({ name: 'note_inquiry', input: slots, missing: miss });
-              out = { missing: miss, next: miss.length
-                ? `[봇에게] 아직 없는 정보만 물어보세요(이미 들은 것은 다시 묻지 말 것, 한 번에 세 가지까지): ${miss.join(' / ')}. 연락처는 아직 묻지 마세요.`
-                : hasContact ? (leadSent ? '[봇에게] 필요한 정보가 모두 모였고 이미 접수돼 있어요. 손님이 바꾼 내용이 있으면 submit_lead(isUpdate:true)로 다시 전달하세요.' : '[봇에게] 필요한 정보가 모두 모였어요. submit_lead로 접수하세요.')
-                : '[봇에게] 필요한 정보가 모두 모였어요. 받은 내용을 두세 줄로 확인만 하고 끝내세요. 연락처를 묻는 문장은 쓰지 마세요(화면이 연락처 칸을 띄움). 아직 접수 전이라 "접수"라는 말도 쓰지 마세요.' };
-            } else if (tu.name === 'submit_lead') {
-              const vet = vetContact(tu.input, messages);
-              if (vet.status) {
-                out = { status: vet.status, message: '[봇에게] 연락처가 없거나 맞지 않아 접수하지 않았어요. 연락처를 다시 확인해 달라고 하고, 접수했다고 말하지 마세요.' };
-                meta.tools.push({ name: 'submit_lead', input: cleanLead(Object.assign({}, tu.input, { phone: undefined, email: undefined })), status: vet.status });
-              } else if (resent && leadSent) {
-                out = { status: 'already_sent', message: '[봇에게] 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요. "이미 담당자에게 전달돼 있어요"라고 답하세요.' };
-                meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'submitted', duplicate: true, resent: true });
-              } else {
-                const input = cleanLead(tu.input);
-                if (vet.dropPhone) input.phone = ''; if (vet.dropEmail) input.email = '';
-                input.isUpdate = leadSent && !retryAsNew; leadSent = true;
-                const fd = fixPastDate(input.eventDate); input.eventDate = fd.date;
-                input.inquiryType = T; input.inquirySlots = slots;
-                delete input.quote; delete input.drinkChoice; delete input.menu;   // 케이터링 견적 칸은 쓰지 않음(메뉴 유형은 모은 정보 줄에 있음)
-                input.inquirySlots = Object.assign({}, slots);
-                queueLead(input, () => ({ dateNote: fd.note, botTexts: [...history, ...preTexts], calcs: [], history }));   // 답을 마칠 때 한 번만 보냄
-                meta.lead = true; leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : input.changes ? 'change' : 'update';
-                out = { status: 'accepted', message: LEAD_QUEUED };
-              }
-            } else out = { error: 'unknown tool' };
-            results.push({ type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) });
-          }
-          convo.push({ role: 'user', content: results });
-        }
-        await flushLead();   // 모아 둔 접수를 최종 내용으로 한 번 전달
-        const lastText = String((lastUser && lastUser.content) || '');
-        // 연락처를 줬는데 모델이 접수를 빠뜨리면 서버가 대신 접수(접수 손실 막기) — 케이터링과 같은 안전장치
-        // 앞 접수의 담당자 알림이 실패했는데 모델이 다시 접수하지 않았으면 서버가 다시 보냄(테스터 G18)
-        if ((!leadBefore || alertPending) && !meta.lead && (own.phones.length || own.emails.length)) {
-          const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: alertPending ? '앞 접수 때 담당자 알림 전달이 실패해 서버가 다시 보냄 — 세부 내용은 상담 기록에서 확인' : '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: alertPending && !retryAsNew, inquiryType: T, inquirySlots: slots };
-          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-          leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-          meta.lead = true; leadKind = input.isUpdate ? 'update' : 'new'; if (alertPending) meta.alertRetry = true;
-        }
-        // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
-        if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
-          const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달)', changes: cleanLeadValue(`손님 말 그대로: ${lastText}`, 200), isUpdate: true, inquiryType: T, inquirySlots: slots };
-          const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-          leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-          meta.lead = true; leadKind = 'change';
-        }
-        const st = inquiry.stripCatering(reply, T); reply = st.reply; if (st.hit) meta.cateringLeakGuard = true;
-        { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { reply = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply; meta.sysWordingGuard = true; } }
-        // 연락처 칸은 필요한 정보가 다 모였을 때만(서버가 정함). 그 전에는 모델이 쓴 연락처 요청 문장도 뺌
-        const complete = noted && inquiry.missingSlots(T, slots).length === 0;
-        const ASK_CONTACT = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|성함[^.?!\n]{0,12}연락처|(phone|contact|email)[^.?!\n]{0,30}(leave|share|provide)/i;
-        if (!hasContact && !meta.lead) {
-          reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
-        }
-        if (noted) meta.inquirySlots = slots;
-        if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
-      }
-      reply = reply.replace(LEAD_MARK_ANY, '').replace(/^([ \t]*)✅\s*/gm, '$1').replace(/\n{3,}/g, '\n\n').trim();
-      if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
-      const lstate = leadKind ? leadState(leadDeliveries) : null;
-      if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수)
-      if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
-      if (lstate) meta.leadState = lstate;
-      const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
-      if (pr) usage.usd = Math.round(((usage.input * pr.in + usage.output * pr.out + usage.cacheWrite * pr.cw + usage.cacheRead * pr.cr) / 1e6) * 1e5) / 1e5;
-      meta.usage = usage;
-      const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
-      if (lstate === 'pending' && (!lg || !lg.ok)) {
-        await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
-        return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, state: { type: T } });
-      }
-      return res.status(200).json(Object.assign({ reply, usage, state: { type: T } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
+      return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
     // 도구 호출이 나오면 실행하고 다시 물어보는 루프 (최대 4회 — Haiku는 계산 2번 + 접수를 한 답에서 해 3회를 다 쓰는 일이 있었음)
     // 도구는 4번까지, 그래도 끝나지 않으면 마지막 한 번은 도구 없이 지금까지 결과로 답하게 함
@@ -417,138 +182,7 @@ module.exports = async function handler(req, res) {
         const runTool = async (tu) => {
           let out;
           if (tu.name === 'calculate_quote') {
-            const cin = Object.assign({}, tu.input, tu.input && tu.input.eventDate ? { eventDate: fixPastDate(tu.input.eventDate).date } : {});   // 지난 날짜면 다음 해로(날짜 여유 조회용)
-            // 최소 주문 금액 맞춤은 손님 동의가 있어야 함: 앞선 답에서 맞춤을 물어본 적이 없으면 동의로 보지 않음(모델이 혼자 true를 넣는 것 막기)
-            // 현수막을 물은 적도, 손님이 말한 적도 없는데 모델이 넣은 좌·우 현수막 값은 뺌 → 담당자 알림에 "확인 필요"로 남고 챗봇이 한 번 묻게(11-27: 묻지 않고 "상단·중앙만"으로 접수됨)
-            // 손님이 허가·승인·미정 이야기를 한 적이 없는데(예: 학교 이름만 말함) 모델이 넣은 '허가필요'는 뺌 — 학교라는 이유만으로 허가 안내가 반복되던 일(이슈 #86)
-            if (cin.venueStatus === '허가필요' && !/허가|승인|신고|협의\s?(중|전|안)|아직|미정|안\s?정해|못\s?정|공원|도로|길가|공터|노상|permit|permission|approval/i.test(userAll)) { delete cin.venueStatus; meta.venueGuard = true; }
-            if (Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|인쇄물|옆면/i.test(userAll) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /좌·우 옆면|X배너에도|banner/i.test(m.content))) delete cin.sideBanners;
-            if (cin.topUpAgreed && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /최소 주문 금액 맞춤|minimum order/i.test(m.content))) cin.topUpAgreed = false;
-            // 비표준 음료 구성(이슈 #87 실무 검수): 5종 요청은 간편 4종 기준 임시 견적으로 고정(모델이 임의로 베이직 7종으로 올리지 않게).
-            // 6종 등 그 밖의 가짓수는 임시 가격 기준이 정해지지 않음 — 손님이 직접 고른 세트가 없으면 임의 세트로 계산하지 않음
-            const dreq = drinkRequest(allUserTexts);
-            const isSet = (n) => /(실속|간편|베이직|클래식)\s?세트|커피음료\s?\d+종/.test(String(n || ''));
-            let drinkBasis = '', basisBlocked = false;
-            if (dreq && (cin.items || []).some((it) => isSet(it.name))) {
-              // 손님이 말한 세트 중 가장 나중에 말한 것(앞에서 간편을 말했다가 "베이직으로"라고 바꾼 경우)
-              const lastPos = ([k, n]) => Math.max(userAll.lastIndexOf(k), ...[...userAll.matchAll(new RegExp('(^|\\D)' + n + '\\s?종', 'g'))].map((m) => m.index));
-              const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].map((s) => [s, lastPos(s)]).filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)[0];
-              if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {
-                cin.items = cin.items.map((it) => (isSet(it.name) && !/간편/.test(it.name) ? Object.assign({}, it, { name: '간편세트(커피음료 4종)' }) : it));
-                drinkBasis = '간편세트(4종)'; meta.drinkBasisGuard = true;
-              } else if (userSet) {
-                // 손님이 세트를 직접 골랐으면(예: "베이직으로 5종만") 그 세트가 기준 — 모델이 5종 규칙에 끌려 간편으로 요청해도 손님이 고른 세트로 맞춤(테스터 G03-103C·G06-103C)
-                const SET_FULL = { 실속: '실속세트(커피음료 2종)', 간편: '간편세트(커피음료 4종)', 베이직: '베이직세트(커피음료 7종)', 클래식: '클래식세트(커피음료 15종+)' };
-                cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(userSet[0]) ? Object.assign({}, it, { name: SET_FULL[userSet[0]] }) : it));
-                drinkBasis = userSet[0] + '세트(' + userSet[1] + '종)'; meta.drinkBasisGuard = true;
-              }
-              else if (STD_DRINK_COUNTS.includes(dreq.count) && dreq.count !== 2) {
-                // 손님이 목록을 줄이거나 늘려 메뉴판 가짓수(4·7·15종)가 됐으면 같은 가짓수 세트 기준(테스터 G10-112B: 5종에서 하나 빼 4종)
-                const SAME = { 4: ['간편', '간편세트(커피음료 4종)'], 7: ['베이직', '베이직세트(커피음료 7종)'], 15: ['클래식', '클래식세트(커피음료 15종+)'] }[dreq.count];
-                cin.items = cin.items.map((it) => (isSet(it.name) && !it.name.startsWith(SAME[0]) ? Object.assign({}, it, { name: SAME[1] }) : it));
-                drinkBasis = SAME[0] + '세트(' + dreq.count + '종)'; meta.drinkBasisGuard = true;
-              }
-              else basisBlocked = true;
-            }
-            // 희망 음료는 서버가 drinkWish로 따로 다룸 — 모델이 같은 내용을 offMenu에 넣으면 '메뉴판에 없는 요청'으로 보고 금액을 숨기던 일(테스터 G10-112RB)
-            if (drinkBasis && cin.offMenu && /\d+\s?종|음료|커피|라떼|에이드|티|차/.test(cin.offMenu) && !/주류|칵테일|맥주|와인|술/.test(cin.offMenu)) { delete cin.offMenu; meta.drinkOffMenuGuard = true; }
-            if (basisBlocked) {
-              out = { status: 'drink_basis_unconfirmed', wish: `${dreq.count}종${dreq.names.length ? ': ' + dreq.names.join(', ') : ''}`,
-                message: `[봇에게] 손님이 원한 음료 ${dreq.count}종은 메뉴판에 없는 구성이고, 어떤 세트 가격을 기준으로 임시 견적을 낼지도 정해지지 않았어요. 임의로 세트를 골라 금액을 말하지 마세요. "${dreq.count}종 구성은 담당자가 확인해서 금액과 함께 안내드려요"라고 답하고, 손님이 메뉴판의 세트(간편 4종·베이직 7종 등) 기준으로 먼저 보고 싶다고 하면 그 세트로 계산하세요. 연락처가 있으면 submit_lead로 접수하고 drinkChoice에 손님이 말한 음료를 모두 적으세요.` };
-              meta.tools.push({ name: 'calculate_quote', input: cin, status: out.status });
-              return { type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) };
-            }
-            // 전기를 모른다·미정이라고 한 손님인데 모델이 '가능'으로 넣었으면 뺌 — 계산은 가능으로 하되 알림에는 '확인 필요'로 남게(2차 실무 검수 TC-02)
-            // 계산 입력의 전기 값을 손님의 최근 말과 맞춤 — 미정이면 비움(알림 '확인 필요'), 불가면 false(자가발전기), 가능이면 true
-            // 손님이 이번 말에서 시간을 말하지 않았으면 직전 유효 견적의 시작 시각 유지 — 시작 시각을 바꾼 뒤 수량만 바꿨는데 모델이 예전 시각으로 다시 계산하던 일(이슈 #113 재현)
-            {
-              const keepStart = inState.cond && inState.cond.start, ut = String((lastUser && lastUser.content) || '');
-              // 손님이 시간을 한 번도 말하지 않았는데 모델이 시작 시각을 지어 넣으면 뺌 — 배식 시간을 아직 물어야 할 조건으로 남김(3차 검수 재현: 14시를 지어 넣고 같은 답에서 '미정'으로 변경 접수)
-              if (cin.startTime && !keepStart && !/\d\s?시|:\d{2}|오전|오후|아침|점심|저녁|낮|정오|자정|noon|[ap]\.?m\b|o'?clock/i.test(userAll)) { delete cin.startTime; delete cin.endTime; meta.startInventGuard = true; }
-              // 손님이 시간에 대해 마지막으로 '미정'이라고 했으면 예전 시각으로 계산하지 않음(PR #126 코드 검수)
-              if (cin.startTime && timeState === 'unknown') { delete cin.startTime; delete cin.endTime; meta.startUnknownGuard = true; }
-              if (keepStart && timeState !== 'unknown' && cin.startTime !== keepStart && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)) { cin.startTime = keepStart; delete cin.endTime; meta.startKeepGuard = true; }
-              // 좌·우 현수막도 손님이 이번 말에서 현수막 이야기를 하지 않았으면 직전 유효 견적 값 유지(모델이 sideBanners를 빠뜨리면 '확인 필요'로 되돌아가던 일 — 테스터 G12-113 6차)
-              const keepSides = inState.cond && inState.cond.sides;
-              if (Array.isArray(keepSides) && !Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|옆면/i.test(ut)) { cin.sideBanners = [...keepSides]; meta.sidesKeepGuard = true; }
-              // 옵션(X배너·스티커 등)도 손님이 이번 말에서 옵션 이야기를 하지 않았으면 직전 유효 견적 값 유지(테스터 G15-CHK12: 발전기 직접 준비 턴에 모델이 X배너 2개를 빠뜨려 1,510,000원)
-              const keepEx = inState.cond && inState.cond.extras;
-              if (Array.isArray(keepEx) && keepEx.length && !/배너|banner|스티커|섹터|모니터|부스|팝업|pop\s?up|출력물|옵션/i.test(ut)) {
-                const has = (n) => (cin.extras || []).some((e) => String((e && e.name) || e).replace(/\s/g, '').toLowerCase().includes(n.replace(/\s/g, '').toLowerCase()));
-                const add = keepEx.filter((e) => !has(e.name));
-                if (add.length) { cin.extras = [...(cin.extras || []), ...add.map((e) => ({ name: e.name, qty: e.qty }))]; meta.extrasKeepGuard = add.map((e) => e.name); }
-              }
-            }
-            // 손님이 발전기를 직접 준비한다고 했으면 전기 없음 + 대여료 없음으로 계산(사용자 결정 12-01 — 테스터 G13R-점검1-2: 대여료 50,000원이 붙은 채 손님에게는 뺀 것처럼 안내)
-            // 실내 행사면 실내부스 세팅 비용(메뉴판 '실내부스' 1회 단가)을 계산에 넣음 — 모델이 옵션을 빠뜨려도(이슈 #134). 부스 수를 말했으면 그 수, 아니면 1(여러 부스·여러 날 적용 단위는 담당자 확인)
-            if (indoorSaid && !boothRefused) {
-              const isB = (e) => /부스|팝업|pop\s?up/i.test(String((e && e.name) || e));
-              const hasB = (cin.extras || []).find(isB);
-              // 손님이 부스 수를 말했으면 그 수로(모델이 1로 두거나 직전 견적 수를 이어 쓴 경우 — 테스터 G20 "부스는 2개로")
-              if (!hasB || (BOOTH_N.test(userAll) && Number(hasB.qty) !== boothQty)) { cin.extras = [...(cin.extras || []).filter((e) => !isB(e)), { name: '실내부스', qty: boothQty }]; meta.indoorBoothGuard = boothQty; }
-            }
-            // 손님이 전기를 말하지 않았는데 모델이 '가능'으로 넣은 값은 뺌 — 그대로 두면 연락처 카드 조건을 통과해 전기를 묻지 않음(테스터 G20: 실내 강당 1턴에 카드)
-            if (!powerState && !ownGenSaid && cin.powerAvailable === true) { delete cin.powerAvailable; meta.powerGuessGuard = true; }
-            if (ownGenSaid) { cin.ownGenerator = true; if (cin.powerAvailable !== true) cin.powerAvailable = false; cin.extras = (cin.extras || []).filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.ownGenGuard = true; }
-            else if (cin.ownGenerator) { delete cin.ownGenerator; }   // 손님이 말하지 않았는데 모델이 넣은 값은 뺌
-            // 전기가 '없음'이 아닌데 손님이 이번 말에서 발전기를 말하지 않았으면 모델이 넣은 발전기 옵션은 뺌(테스터 G14-113 #7: "전기 아직 모르겠어요"에 발전기 50,000원을 붙여 1,470,000원)
-            if (powerState !== 'no' && Array.isArray(cin.extras) && cin.extras.some((e) => /발전기/.test(String((e && e.name) || e))) && !/발전기/.test(String((lastUser && lastUser.content) || ''))) {
-              cin.extras = cin.extras.filter((e) => !/발전기/.test(String((e && e.name) || e))); meta.genExtraGuard = true;
-            }
-            if (powerState === 'unknown' && cin.powerAvailable !== undefined) { delete cin.powerAvailable; meta.powerUnknownGuard = true; }
-            // 불가: 모델이 '가능'으로 넣은 경우만 바로잡음. 비워 둔 경우는 강제하지 않음("발전기는 빼 주세요"처럼 손님이 따로 정한 경우)
-            else if (powerState === 'no' && cin.powerAvailable === true) { cin.powerAvailable = false; meta.powerStateGuard = 'no'; }
-            else if (powerState === 'yes' && cin.powerAvailable === false) { cin.powerAvailable = true; meta.powerStateGuard = 'yes'; }
-            out = await calculateQuote(cin);
-            // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)
-            if (meta.startKeepGuard && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), `[봇에게] 배식 시작 시각은 손님이 앞서 정한 ${cin.startTime} 그대로예요(이번 말에 시간 이야기가 없음). 시간을 바꾸거나 되돌린다고 말하지 말고, 배식 시간은 이 견적의 범위만 쓰세요. submit_lead의 changes에도 시간 변경을 넣지 마세요.`] });
-            if (drinkBasis && out.status === 'ok') {
-              const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}${dreq.mismatch ? ` (적어 주신 음료 ${dreq.names.length}개 — 가짓수 확인 필요)` : ''}`;
-              out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. 이 기준 세트는 서버가 정한 것이 맞으니 금액(항목·합계)은 평소처럼 보여 주되, ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지는 마세요.`] });
-            }
-            // 영어 손님이면 장소 안내 자리에 정해 둔 영어 문구를 넣음(매뉴얼 지시만으로는 한국어 원문이 가끔 그대로 나감)
-            if (english && out.venueNoticeEn) out = Object.assign({}, out, { venueNotice: out.venueNoticeEn });
-            if (askedBanner && Array.isArray(out.notes)) out = Object.assign({}, out, { notes: out.notes.filter((n) => !/현수막 위치를 아직 안 물어봤어요/.test(n)) });
-            calcs.push(Object.assign({}, out, { _input: cin }));   // 같은 요청의 접수 문자 견적 줄에 씀(전기·현수막 칸에 쓰려고 넣은 조건도 같이)
-            meta.tools.push({ name: 'calculate_quote', input: cin, status: out.status, subtotal: out.subtotal, mode: out.mode, region: out.region, items: out.items, costs: out.costs, banners: out.banners, capacity: out.capacity });   // 보드에서 견적서 품목 채울 때 씀
-            // 연락처 전: 모델에게 금액을 넘기지 않음(ask) / 건너뛴 손님: 만 원 단위 대략 금액만(range) — 계산 결과 전체는 기록·접수 문자용으로 남김
-            if (gate && out.status === 'ok') {
-              const rough = roughAmount(out), c = calcs[calcs.length - 1];
-              c._gate = gate; c._rough = rough; meta.tools[meta.tools.length - 1].gate = gate;
-              // 연락처 카드는 행사 조건(날짜·장소·배식 시작 시각·전기)이 모인 뒤에만 띄움(이슈 #86 실무 검수: 조건을 받기도 전에 카드가 먼저 뜸)
-              // 서버가 정함: 아직 없는 조건이 있고 챗봇이 그 조건을 물은 적이 없으면 카드 대신 그것부터 한 번 묻게 함. 한 번 물은 뒤에는(손님이 모른다고 해도) 카드로 넘어감
-              const need = [];
-              if (!cin.eventDate) need.push('행사 날짜');
-              // 장소: 출장비 권역을 정할 수 있는 지역이면 충분(정확한 주소는 알림 '견적서 빈 칸'으로 남김). 지역을 말했어도 권역을 못 정하면 다시 확인(이슈 #121)
-              if (!String(cin.region || '').trim() || !out.regionGroup) need.push('행사 장소 정확한 주소');
-              if (!cin.startTime) need.push('배식 시작 시각(기본 제공 3시간)');
-              // 손님이 전기에 대해 이미 답했으면(확인 중·몰라요 포함) 다시 붙잡지 않음 — "확인 중"이면 계산 입력을 비워 두어 끝까지 대기에 머물던 일(테스터 G10-107-PWR)
-              if (cin.powerAvailable === undefined && !powerState) need.push('전기(220V) 연결 가능 여부');
-              // 지금 없는 조건을 모두 앞선 답에서 한 번씩 물었으면 더 붙잡지 않고 카드로(2차 실무 검수 TC-02: "둘 다 몰라요" 뒤에도 카드가 안 뜸 — 전에는 '날짜'라는 말이 있어야만 물은 것으로 봄)
-              // 물어본 것만으로는 답한 것이 아님(이슈 #121): 값이 없는 조건 중 손님이 "모른다·미정"이라고 답한 것만 넘어가고, 아직 답하지 않은 조건은 그것만 다시 물음
-              // 2번 물어도 답이 없으면 미정으로 넘김(사용자 결정 12-01) — 횟수는 상태 askN, 상태가 없는 화면은 앞선 챗봇 글에서 그 조건을 물은 횟수
-              // 화면이 상태를 보냈으면 상태의 횟수만(없으면 0) — 앞선 다른 유형 상담 글("운영 시간"·"전기 지원")을 세어 2번 물은 것으로 보던 일(테스터 G14-TC03)
-              const askN = (k) => ((req.body && req.body.state) ? ((inState.askN || {})[k] || 0) : messages.filter((m) => m.role === 'assistant' && COND_ASKED[k].test(String(m.content || ''))).length);
-              const gaveUp = need.filter((n) => !condUnknown.has(n) && askN(n) >= 2);
-              const pending = need.filter((n) => !condUnknown.has(n) && askN(n) < 2);
-              meta.condUnknown = need.filter((n) => condUnknown.has(n));
-              if (gaveUp.length) meta.condGaveUp = gaveUp;
-              if (gate === 'ask' && pending.length && !cardShown) { c._wait = true; askedNow.push(...pending); meta.tools[meta.tools.length - 1].waitConditions = pending; }
-              const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
-                notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
-              out = c._wait
-                ? Object.assign(base, { status: 'need_conditions', missing: c._wait && meta.tools[meta.tools.length - 1].waitConditions, message: `[봇에게] 계산은 됐지만 행사 조건이 아직 덜 모였어요. 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분 등)을 한 줄로 확인한 뒤, 아직 없는 것만 한 번에 물어보세요: ${meta.tools[meta.tools.length - 1].waitConditions.join(' / ')}. "모르시면 비워 두셔도 돼요"를 덧붙이세요. 연락처는 아직 묻지 마세요. 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.` })
-                : gate === 'ask'
-                ? Object.assign(base, { status: 'contact_first', message: '[봇에게] 계산은 끝났어요. 연락처를 받기 전이라 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분·지역·날짜)만 한두 줄로 확인하고 끝내세요. 연락처·contact를 묻거나 필요하다고 말하는 문장은 쓰지 말고(화면이 연락처 카드를 띄움), 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.' })
-                : Object.assign(base, { status: 'range_only', approx: english ? `about ${rough[0].toLocaleString('en-US')} KRW (estimate)` : `대략 ${rough[0] / 10000}만 원(확정 전)`,
-                  message: '[봇에게] 손님이 연락처 카드를 건너뛰었어요. approx 대략 금액만 그대로 보여 주세요(범위로 바꾸지 말 것). 항목별 금액·단가 곱셈·**합계** 줄은 쓰지 말고, 연락처를 다시 권하지 마세요(화면에 견적서 받기 버튼이 남아 있음). 손님이 연락처를 남기기 싫다고 했어도 대표번호를 붙이지 말고 이 금액으로 답하세요. 손님이 항목별 금액·출장비를 물으면 계산이 안 된 것처럼 말하지 말고 "항목별 금액은 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드려요"라고 이유를 말하세요. 할인 이야기는 손님이 묻기 전에는 하지 마세요. 손님 언어로 답하세요(영어 손님이면 영어).' });
-            } else if (gate && out.status === 'below_minimum' && (out.items || []).length) {
-              // 연락처 전 최소 미달: 항목 금액·음식값은 숨기고 모자란 금액과 두 가지 방법만(사용자 결정 11-26). 연락처를 받은 뒤에는 그대로 다 보여 줌
-              const c = calcs[calcs.length - 1], w = (n) => Math.round(n).toLocaleString('ko-KR');
-              c._gate = gate; c._min = true; meta.tools[meta.tools.length - 1].gate = gate;
-              out = { status: 'below_minimum', menu: out.items.map((x) => `${x.label} ${x.qty}인분`).join(', '), minimum: out.minimum, short: out.short,
-                message: `[봇에게] 음식값이 최소 주문 금액(음식값 ${w(out.minimum)}원, 부가세 별도, 출장비 따로)보다 ${w(out.short)}원 모자라요. 연락처를 받기 전이라 항목 금액(단가 × 수량 — 금액)과 음식값 합계는 쓰지 말고, 모자란 금액만 알려 주세요. 손님 동의 없이 금액을 더하지 말고 이렇게 물어보세요: "최소 주문은 음식값 ${w(out.minimum)}원부터라, 이 금액에 못 미치면 행사 진행이 어려워요. 말씀하신 메뉴는 ${w(out.short)}원이 모자라요. ① 메뉴·수량은 그대로 두고 모자란 ${w(out.short)}원을 '최소 주문 금액 맞춤'으로 더해 진행하거나 ② 메뉴나 수량을 늘려 맞추실 수 있어요. 어떻게 할까요?" 손님이 ①에 동의하면 topUpAgreed:true를 넣어 다시 계산하고, ②면 바꾼 메뉴·수량으로 다시 계산하세요. 연락처를 묻는 문장은 쓰지 마세요(화면이 연락처 카드를 띄움). '보정'이라는 말은 쓰지 말 것. 손님 언어로 답하세요.` };
-            }
+            return await runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boothRefused, calcs, cardShown, condUnknown, english, gate, inState, indoorSaid, lastUser, messages, meta, ownGenSaid, powerState, req, timeState, tu, userAll });   // 계산 도구 — src/chat/quote-tool.js
           } else if (tu.name === 'submit_lead' && vetContact(tu.input, messages).status) {
             // 접수하지 않는 경우: 연락처 없음 / 010 자릿수·손님 글에 없는 번호 / 이메일 모양 / 남의 번호로 말한 번호(먼저 확인)
             const vetted = vetContact(tu.input, messages), why = vetted.status;
@@ -628,181 +262,10 @@ module.exports = async function handler(req, res) {
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
-      // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
-      // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
-      let card = null, minBlock = false;
-      // ── 최소 주문 미달이 아직 풀리지 않은 상태(이슈 #85) ──
-      // 이번 계산이 미달이거나(뒤에 정상 계산 없음), 이번에 계산이 없고 직전 상태·답이 미달이면: 카드·견적서 받기·대략 금액 버튼·연락처 요청 없이 미달 안내만
-      const okNow = calcs.some((c) => c && c.status === 'ok');
-      const minNow = calcs.some((c) => c && (c.status === 'below_minimum' || c.status === 'below_min_servings'));
-      const lastBotMin = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
-      const minBefore = ['below_minimum', 'below_min_servings'].includes(inState.quote) || (!inState.quote && /최소\s?주문[^\n]{0,80}(모자라|부족|못\s?미치)|최소\s?\d+\s?(인분|잔)부터/.test(lastBotMin) && !/\*\*(합계|Total)/.test(lastBotMin));
-      minBlock = !meta.lead && !okNow && (minNow || (minBefore && !calcs.length));
-      if (minBlock) {
-        meta.minBlock = true;
-        // 모델이 쓴 연락처·견적서 받기·담당자 연결 유도 문장은 뺌(미달 안내와 진행 방법은 남김)
-        const NUDGE = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|견적서\s?받기|대략\s?금액만|대략\s?금액을?[^.?!\n]{0,20}(보여|알려|안내)|담당자(가|에게|와)[^.?!\n]{0,20}(연결|연락|확인해\s?(드|안내))/;
-        reply = reply.split('\n').map((l) => (!NUDGE.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !NUDGE.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
-      } else if (gate && !meta.lead) {
-        const askNow = calcs.some((c) => c._gate === 'ask' && !c._wait), rangeNow = calcs.some((c) => c._gate === 'range');
-        // 조건을 먼저 묻는 답(카드 전): 모델이 쓴 연락처 요청 문장은 뺌 — 조건이 모인 뒤 카드가 받음
-        if (gate === 'ask' && !askNow && !cardShown && calcs.some((c) => c._wait)) {
-          reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
-        }
-        // 조건을 물은 답(카드 전) 다음 턴에 모델이 계산을 다시 부르지 않았어도 카드를 띄움 — 손님이 "몰라요"라고 한 뒤 견적 흐름이 멈추던 일(2차 실무 검수 TC-02)
-        const lastBotTxt = String(([...messages].reverse().find((m) => m.role === 'assistant') || {}).content || '');
-        // 조건을 물은 다음 턴에 모델이 견적을 다시 계산하지 않아도 카드를 띄우는 것은, 서버 상태로 확인된 유효한 견적(최근 계산 ok·최소 주문 통과)이 있을 때만(리뷰 #107-2)
-        // 상태가 없는 화면, 최소 미달·메뉴 미정·계산 전, 손님이 거절·취소한 말에는 띄우지 않음
-        // 기다리던 조건마다 손님이 "모른다·미정"이라고 답했을 때만(물어본 것만으로는 안 됨 — 이슈 #121). 값을 말했으면 다음 계산에서 판단
-        const waitedBefore = (inState.quote === 'ok' || inState.quote === 'wait') && Array.isArray(inState.asked) && inState.asked.length > 0 && !calcs.length && !cardShown
-          && inState.asked.every((a) => condUnknown.has(a) || ((inState.askN || {})[a] || 0) >= 2)   // 2번 물어도 답이 없으면 미정으로 넘김
-          && !/안\s?할|취소|그만|다음에|됐어요|안\s?하겠|보류|다시\s?생각/.test(lastUserText);
-        if (gate === 'ask' && waitedBefore) {
-          // 2번 물어도 답이 없어 미정으로 넘긴 조건은 이번 답에서 다시 묻지 않음(목록 줄·"알려 주세요" 문장·"아래 N가지" 머리말)
-          const gaveUpN = inState.asked.filter((a) => !condUnknown.has(a));
-          if (gaveUpN.length) { reply = stripCondAsk(reply, gaveUpN); meta.condGaveUp = gaveUpN; }
-          reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko); card = 'ask'; meta.cardAfterWait = true;
-        } else if (gate === 'ask' && !calcs.length && !cardShown && inState.quote === 'wait') {
-          // 행사 조건을 아직 기다리는 중인데 계산 없이 답한 턴: 모델이 직접 쓴 연락처 요청도 뺌(카드·본문 요청 모두 같은 기준 — 이슈 #121)
-          const cut = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          if (cut && cut !== reply) { reply = cut; meta.contactHeldForConditions = true; }
-          // 기다리는 조건(아직 2번 안 물었고 답도 없는 것)을 모델이 다시 묻지 않았으면 서버가 한 줄로 물음 — 실제 모델이 엉뚱한 것(이미 받은 주소)만 되물어 흐름이 멈추던 일
-          const waitingN = (inState.asked || []).filter((a) => !condUnknown.has(a) && ((inState.askN || {})[a] || 0) < 2 && COND_ASKED[a]);
-          const notAsked = waitingN.filter((a) => !COND_ASKED[a].test(reply));
-          if (notAsked.length && !english) {
-            const L = { '행사 날짜': '행사 날짜', '행사 장소 정확한 주소': '행사 장소(시·구)', '배식 시작 시각(기본 제공 3시간)': '배식 시작 시각', '전기(220V) 연결 가능 여부': '220V 전기 연결 가능 여부' };
-            reply = (reply ? reply + '\n\n' : '') + `견적을 마무리하려면 ${notAsked.map((a) => L[a]).join('·')}도 알려 주시겠어요? (모르시면 비워 두셔도 돼요)`;
-            meta.condReask = notAsked;
-          }
-        } else if (gate === 'ask' && (askNow || cardShown)) {
-          // 2번 물어 미정으로 넘긴 조건은 카드를 띄운 뒤에도 다시 묻지 않음
-          const gaveUpC = Object.keys(inState.askN || {}).filter((a) => inState.askN[a] >= 2 && !condUnknown.has(a) && COND_KW[a]);
-          if (gaveUpC.length) { const s = stripCondAsk(reply, gaveUpC); if (s && s !== reply) { reply = s; meta.condGaveUpStrip = true; } }
-          // 카드를 이미 본 손님이 답하지 않고 질문을 이어 가면 큰 카드를 다시 띄우지 않고 작은 버튼 두 개만(시험 세션: 카드 반복 31/35)
-          // 단, 손님이 진행하겠다고 하면 큰 카드를 다시 띄우고 모델의 연락처 요청 글은 그대로 둠
-          // (그 글에서 연락처 줄만 빼면 "아래 두 가지만" 뒤에 한 줄만 남음 — 11-23과 같은 모양, CC3-01)
-          const goNow = wantsGo || proceedAsk;
-          card = cardShown && !goNow ? 'mini' : 'ask';
-          // 그 밖에는 카드가 받으니 모델이 쓴 연락처 요청 문장을 뺌(카드와 이중 요청 — FC-FS-08)
-          if (!goNow) reply = reply.split('\n').map((l) => {
-            if (!CONTACT.test(l)) return l;
-            if (/^\s*([-·•*]|\d+\.)\s/.test(l)) return null;
-            return l.split(/(?<=[.?!])\s+/).filter((s) => !CONTACT.test(s)).join(' ').trim() || null;
-          }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-          if (askNow && !cardShown) reply = (reply ? reply + '\n\n' : '') + (english ? CARD_LINE.en : CARD_LINE.ko);
-        } else if (gate === 'range') {
-          card = 'reopen';
-          const rangeLineBefore = messages.some((m) => m.role === 'assistant' && (m.content.includes(RANGE_LINE.ko) || m.content.includes(RANGE_LINE.en)));
-          if (rangeNow && !rangeLineBefore && !/\[견적서 받기\]|\[Get quote\]/.test(reply)) {
-            // 모델이 같은 뜻("항목별 금액은 번호나 이메일을 남겨 주시면…")을 먼저 썼으면 그 문장은 빼고 서버 문장 하나만(테스터 G06·G07-102SKIP)
-            const SAME = /(항목별|자세한|정확한)\s?(금액|견적)[^.?!\n]{0,40}(번호|이메일|연락처|견적서\s?받기)|(번호|이메일|연락처)[^.?!\n]{0,30}(남겨|알려)[^.?!\n]{0,20}(항목별|바로\s?보여)/;
-            reply = reply.split('\n').map((l) => (!SAME.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SAME.test(sn) && !/나중에\s?남기셔도/.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-            reply = (reply ? reply + '\n\n' : '') + (english ? RANGE_LINE.en : RANGE_LINE.ko);
-          }
-        }
-      }
-      // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄
-      // (실제 상담 시험: 120개로 접수 → "140개로 견적 부탁"에 다시 계산만 하고 접수 갱신 없음)
-      const lastCalc = calcs.filter((c) => c && c.status === 'ok').pop();
-      // 부가세만 묻는 등 같은 금액으로 다시 계산한 경우는 보내지 않음(앞서 안내한 합계 줄 중 숫자가 같은 게 있으면)
-      const digits = (s) => String(s || '').replace(/[^\d~]/g, '');
-      // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 합계가 있는 접수 표시 답 중 마지막 것. 첫 접수 답에 합계가 없으면 그 전에 보여 준 합계
-      // (합계 없이 전달된 추가 정보(이름 등) 답은 건너뜀 — 그 사이에 보여 주기만 한 비교 금액을 전달된 견적으로 잡지 않게)
-      // (전에는 대화 앞부분 아무 합계와 비교해, 옵션을 뺐다가·수량을 되돌려 예전 금액으로 돌아가면 전달되지 않았음 — 12-01 테스터)
-      const botMsgs = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
-      let prevSums = [], shownSums = [], anyLead = false;
-      for (const t of botMsgs) {
-        const sums = t.match(/(합계|Total)[^\n]*/g) || [];   // 영어 답은 "Total"
-        if (endsWithLeadMark(t)) { if (sums.length) prevSums = sums; else if (!anyLead) prevSums = shownSums; anyLead = true; }
-        if (sums.length) shownSums = sums;
-      }
-      const sameQuote = lastCalc && prevSums.some((l) => digits(l) === digits(lastCalc.summaryLine));
-      // 같은 답에서 서로 다른 견적을 여럿 계산했으면 손님이 고르기 전의 비교(예: 발전기·현수막을 넣으면 얼마) → 자동 전달 안 함(HKM-FS-14)
-      const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => c.summaryLine)).size;
-      // 메뉴·인분이 앞서 보여 준 그대로면(현수막·발전기 같은 옵션만 넣어 본 계산) 손님이 바꾼 게 아님 → 자동 전달 안 함
-      const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
-      const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
-      const changeSaid = leadBefore && looksLikeChange(lastUserText);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
-      // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
-      if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
-        const phones = own.phones;   // 남의 번호로 말한 것은 빼고
-        const input = {
-          contactName: '(앞 접수와 같은 손님)',
-          phone: phones.length ? phones[phones.length - 1] : '',
-          email: own.emails[0] || '',   // 이메일만 준 손님(번호 없음)
-          menu: (lastCalc.items || []).map((i) => `${i.name} ${i.servings}`).join(', '),
-          region: lastCalc.region || '',
-          note: '손님이 접수 뒤 견적을 바꿈(챗봇이 바뀐 견적으로 자동 전달)',
-          isUpdate: true,
-          ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
-        };
-        const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-        leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-        meta.lead = true;
-        leadKind = leadKind || (changeSaid ? 'change' : 'update');
-      }
-      // 접수 뒤 손님이 시간·날짜·장소 등을 바꿔 달라고 했는데(금액은 그대로) 모델이 다시 전달하지 않았으면 서버가 손님 말 그대로 전달 — 담당자가 변경을 모르는 일 막기(12-01)
-      if (changeSaid && !meta.lead && !resent) {
-        const input = {
-          contactName: '(앞 접수와 같은 손님)',
-          phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
-          email: own.emails[0] || '',
-          note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달) — 바뀐 값은 상담 기록에서 확인',
-          changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200),
-          isUpdate: true,
-        };
-        const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-        leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-        meta.lead = true;
-        leadKind = leadKind || 'change';
-      }
-      // 접수 뒤 손님의 전기 답이 바뀌었는데(있음 → 모름 등) 전달이 없으면 서버가 바뀐 값으로 전달(이슈 #113: "전기 아직 모르겠어요"에 변경 알림이 없던 일)
-      const prevPower = inState.cond && inState.cond.power;
-      if (leadBefore && !meta.lead && !resent && prevPower && powerState && powerState !== prevPower && /전기|220\s?V|콘센트/.test(lastUserText)) {
-        const PL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
-        const input = {
-          contactName: '(앞 접수와 같은 손님)',
-          phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
-          email: own.emails[0] || '',
-          changes: `전기: ${PL[prevPower]} → ${PL[powerState]}`,
-          note: powerState === 'no' ? '전기 없음이면 자가발전기 비용이 붙어 견적이 달라질 수 있음 — 담당자 확인' : '',
-          isUpdate: true,
-        };
-        const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-        leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-        meta.lead = true; meta.powerChangeLead = true;
-        leadKind = leadKind || 'change';
-      }
-      // 손님이 번호·이메일을 줬는데 모델이 접수(submit_lead)를 빠뜨렸으면 서버가 대신 접수 — 접수 손실 막기
-      // (회귀 재생 11-26: 번호를 받고 견적만 보여 준 뒤, 다음 답에서 도구 없이 "접수해 두었어요"라고 함)
-      // 남의 번호로 말한 것만 있으면 대신 접수하지 않음(손님 연락처가 아님 — 11-27)
-      // 앞 접수의 담당자 알림이 실패했는데 이번에도 아무 접수가 없으면 서버가 다시 보냄(테스터 G18)
-      if ((!leadBefore || alertPending) && !meta.lead && (own.phones.length || own.emails.length) && !(minBlock && !/전화|통화|연락\s?(주|부탁|해\s?주|바랍)|콜\s?(백|주)/.test(lastUserText))) {   // 최소 미달이 풀리기 전에는 서버가 대신 접수하지 않음(이슈 #85), 손님이 연락을 분명히 요청하면 예외
-        const phones = own.phones;
-        const input = {
-          contactName: '미기재',
-          phone: phones.length ? phones[phones.length - 1] : '',
-          email: own.emails[0] || '',
-          menu: lastCalc ? (lastCalc.items || []).map((i) => `${i.name} ${i.servings}`).join(', ') : '',
-          region: lastCalc ? lastCalc.region || '' : '',
-          note: alertPending ? '앞 접수 때 담당자 알림 전달이 실패해 서버가 다시 보냄 — 성함·세부 내용은 상담 기록에서 확인' : '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 성함·세부 내용은 상담 기록에서 확인',
-          isUpdate: alertPending && !retryAsNew,
-        };
-        if (alertPending) meta.alertRetry = true;
-        const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-        const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
-        leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-        meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
-        meta.lead = true;
-        leadKind = leadKind || (input.isUpdate ? 'update' : 'new');
-      }
+      const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
+      const { card } = followed;
+      reply = followed.reply;
+      leadKind = followed.leadKind;
       const finished = await finishReply({ allUserTexts, calcs, english, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
       const { lstate } = finished;
       reply = finished.reply;
@@ -826,45 +289,7 @@ module.exports = async function handler(req, res) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      // 상담 상태: 유형 + 최근 견적 상태 + 이미 물은 조건(화면이 다음 요청에 그대로 돌려줌)
-      const lastQ = calcs.filter((c) => c && c.status).pop();
-      // asked = 아직 답을 기다리는 조건(이슈 #121: 예전에 물었다가 답을 받은 조건이 남아 있으면 '모두 답함' 판정이 틀어짐) — 이번에 계산했으면 이번에 남은 것, 아니면 그대로
-      const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: calcs.some((c) => c && c.status === 'ok') ? [...new Set(askedNow)] : [...new Set([...(inState.asked || []), ...askedNow])] };
-      if (!outState.quote) delete outState.quote; if (!outState.asked.length) delete outState.asked;
-      { const sn = meta.leadSnap || inState.snap; if (sn) outState.snap = sn; }   // 마지막으로 전달에 성공한 정규화 상담 상태(PR #126 코드 검수)
-      // 조건별로 물은 횟수 — 이번에 물으라고 한 조건은 1 더함
-      // 계산 없는 턴에 모델이 기다리던 조건을 다시 물었으면 그것도 셈(실제 모델: 계산 없이 질문에 답하며 조건을 다시 물어 횟수가 늘지 않던 일)
-      {
-        const n = Object.assign({}, inState.askN || {});
-        const again = !calcs.length && !card && inState.quote === 'wait' ? (inState.asked || []).filter((a) => COND_ASKED[a] && COND_ASKED[a].test(reply)) : [];
-        for (const k of new Set([...askedNow, ...again])) n[k] = (n[k] || 0) + 1;
-        if (Object.keys(n).length) outState.askN = n;
-      }
-      // 최근 유효 견적의 행사 조건(이슈 #113) — 이번 계산이 있으면 그 입력, 없으면 받은 값 유지. 전기는 손님의 최근 말 우선, 시작 시각은 이번 접수의 배식 시간도 반영
-      {
-        const okQ = [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input);
-        const ci = (okQ && okQ._input) || {}, cond = Object.assign({}, inState.cond || {});
-        if (ci.powerAvailable === true) cond.power = 'yes'; else if (ci.powerAvailable === false) cond.power = 'no';
-        if (powerState) cond.power = powerState;
-        if (Array.isArray(ci.sideBanners)) cond.sides = ci.sideBanners.filter((s) => s === '좌' || s === '우');
-        // 직전 유효 견적의 옵션(발전기 제외 — 전기 상태로 따로 다룸)
-        if (okQ) { const ex = (Array.isArray(ci.extras) ? ci.extras : []).filter((e) => e && !/발전기/.test(String(e.name || e))).map((e) => ({ name: String(e.name || e), qty: Number(e.qty) || 1 })); if (ex.length) cond.extras = ex; else delete cond.extras; }
-        else if (!okQ && Array.isArray(sidesSaid)) cond.sides = sidesSaid;   // 계산 없이 좌·우를 정한 말도 상태에 남김
-        if (/^\d{2}:\d{2}$/.test(ci.startTime || '')) cond.start = ci.startTime;
-        if (timeState === 'unknown' && !/^\d{2}:\d{2}$/.test(ci.startTime || '')) delete cond.start;   // 손님이 마지막으로 시간 미정이라고 했으면 직전 시작 시각도 지움
-        { const lt = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && t.input.drinkChoice && !t.duplicate).pop(); if (lt) cond.drink = String(lt.input.drinkChoice); }   // 직전에 전달한 음료 구성
-        if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
-        // 직전 유효 견적의 명세(메뉴별 금액·비용·합계) — 계산 없는 턴의 알림 명세와 다음 계산의 '바뀐 내용' 비교에 씀(5차 검수 #113)
-        if (okQ) {
-          cond.items = (okQ.items || []).map((i) => ({ name: i.name, unitPrice: i.unitPrice, servings: i.servings, amount: i.amount }));
-          cond.costs = Object.fromEntries(Object.entries(okQ.costs || {}).filter(([, v]) => Number(v) > 0));
-          cond.sub = okQ.subtotal; cond.rg = okQ.regionGroup || ''; cond.trucks = okQ.trucks || 1;
-        }
-        if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
-        const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();
-        if (leadT) { const m = leadT.input.serveTime.match(/^(\d{1,2}):(\d{2})/); cond.start = m[1].padStart(2, '0') + ':' + m[2]; }
-        if (Object.keys(cond).length) outState.cond = inquiry.cleanState({ cond }).cond;
-      }
+      const { outState } = await buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState });   // 다음 요청용 상담 상태 — src/chat/next-state.js
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 

@@ -1,0 +1,148 @@
+// src/chat/inquiry-flow.js — 케이터링이 아닌 문의(진행하지 않는 범위·목적 모호·일반판매·행사 렌탈·밥차) 상담 흐름 — 이슈 #80~82
+// api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
+const { IS_S55, S55_THINKING, S55_EFFORT, MODEL, PRICE } = require('./model-config.js');
+const { alertFailure } = require('../notification/slack-alert.js');
+const inquiry = require('../inquiry/inquiry.js');
+const { tools } = require('./tool-defs.js');
+const { cleanLeadValue, cleanLead, fixPastDate } = require('./text-fixes.js');
+const { todayText } = require('../knowledge/runtime-notes.js');
+const { vetContact } = require('../inquiry/contact.js');
+const { handleLead } = require('../notification/lead.js');
+const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL } = require('./lead-marks.js');
+const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
+const { logChat } = require('../integrations/chat-log.js');
+
+// 문의 유형이 케이터링이 아니면 handler 대신 이 흐름이 답하고 응답(res)까지 보낸다(항상 응답을 보내고 끝남).
+// 진행하지 않는 범위는 정해진 글, 정보를 모으는 유형은 note_inquiry·submit_lead 도구로 모은 뒤 담당자 접수로 마무리.
+// leadSent·leadKind는 이 흐름 안에서만 바뀜(이 흐름이 응답을 보내고 끝나 handler가 다시 읽지 않음).
+async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll }) {
+  const T = inqType, lang = english ? 'en' : 'ko';
+  const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+  let reply = '', card = null;
+  const INQ_CARD = { ko: '담당자가 검토 후 연락드릴 수 있게 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주세요.', en: 'Please leave a phone number or email below so our staff can review and contact you.' };
+  const sysOpts = IS_S55 ? { thinking: { type: S55_THINKING }, output_config: { effort: S55_EFFORT } } : {};
+  const fail = async (d) => { await alertFailure('error', { where: 'AI 호출(문의 유형)', reason: (d && d.error && d.error.message) || 'API 오류', sessionId }); return res.status(500).json({ error: (d && d.error && d.error.message) || 'API 오류' }); };
+  if (inquiry.CLOSED.includes(T)) {
+    // 진행하지 않는 범위: 처음에는 정해진 글로 분명히 안내(모델 호출 없음), 그 뒤 말에는 도구·메뉴판 없이 짧게 답함
+    const fixed = inquiry.CLOSE_TEXT[T][lang];
+    if (!prevBot.some((t) => t.includes(fixed.split('\n')[0]))) reply = fixed;
+    else {
+      const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.CLOSED_SYSTEM(T), messages: convo });
+      if (!d || d.error) return fail(d);
+      reply = inquiry.stripCatering(textOf(d), T).reply || fixed.split('\n')[0];
+    }
+  } else if (T === 'unclear') {
+    const q = inquiry.ASK_PURPOSE[lang];
+    if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) reply = q;
+    else {
+      const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.UNCLEAR_SYSTEM, messages: convo });
+      if (!d || d.error) return fail(d);
+      reply = inquiry.stripCatering(textOf(d), T).reply || q;
+    }
+  } else {
+    // 정보를 모아 담당자 상담 접수로 마무리하는 유형(일반판매·행사 렌탈·밥차): 가격 도구·메뉴판 없이, 모은 정보와 접수 도구만
+    const itools = inquiry.inquiryTools(T, tools.find((t) => t.name === 'submit_lead'));
+    // 모델이 묻지도 않은 칸을 "미정"으로 채우면 정보가 모인 것으로 보여 연락처 칸이 일찍 뜸(리뷰 #107 실제 모델 확인) — "미정"류 값은 손님이 모른다·미정이라고 말한 적이 있을 때만 받음
+    const UNDECIDED = /^\s*(미정|모름|모르겠|확인\s?(필요|중|전)|추후|아직|미확인|정해지지\s?않|tbd|unknown)/i;
+    const saidUnknown = /몰라|모르|미정|아직|정해지지|정해진\s?게\s?없|확인\s?중|나중에\s?(정|알려)/.test(userAll);
+    const clean = (o) => { const out = {}; Object.entries(o || {}).forEach(([k, v]) => { if (inquiry.SLOTS[T].some(([sk]) => sk === k) && typeof v === 'string' && v.trim() && (!UNDECIDED.test(v) || saidUnknown)) out[k] = cleanLeadValue(v, 200); }); return out; };
+    let slots = {}, noted = false;
+    // 분류되기 전 턴에 손님이 말한 숫자 정보도 칸에 넣음 — 모델이 note_inquiry에 빠뜨려 같은 것을 다시 묻던 일(테스터 G08-02-S: 1턴의 "방문객 1,000명"을 3~5턴에 다시 물음)
+    if (T === 'sales') {
+      // "1,000명 정도 되는 규모"처럼 규모로 말한 것도(테스터 G16·G17-TC02: 3턴에 방문객 수를 다시 물음)
+      const vis = userAll.match(/(?:방문객|관람객|유동\s?인구|인원|손님)[^\d\n]{0,12}(?:약\s?)?([\d,]+\s?(?:만\s?)?명)|(?:약\s?)?([\d,]+\s?(?:만\s?)?명)\s?(?:정도|가량|내외|예상|쯤|이상)?[^\n]{0,6}(?:방문|올|오|예상)|(?:약\s?)?([\d,]+\s?(?:만\s?)?명)\s?(?:정도|가량|내외|쯤)?\s?(?:되는\s?)?(?:의\s?)?(?:규모|행사)/);
+      if (vis) slots.visitors = (vis[1] || vis[2] || vis[3]).replace(/\s/g, '') + (/정도|가량|내외|쯤/.test(vis[0]) ? ' 정도' : '');
+      const tr = userAll.match(/(?:트럭|푸드트럭|차량)\s?(\d+)\s?대|(\d+)\s?대\s?(?:정도\s?)?(?:희망|섭외|필요|정도)/);
+      if (tr) slots.trucks = (tr[1] || tr[2]) + '대 희망';
+    }
+    const history = prevBot;
+    const sys = [{ type: 'text', text: inquiry.systemFor(T) }, { type: 'text', text: todayText(requestTime) }, ...urgentNote, ...leadNote];
+    const ROUNDS = 3;
+    for (let i = 0; i <= ROUNDS; i++) {
+      const d = await callModel({ model: MODEL, max_tokens: 4096, ...sysOpts, system: sys, tools: itools, ...(i === ROUNDS ? { tool_choice: { type: 'none' } } : {}), messages: convo });
+      if (!d || d.error) { await flushLead(); return fail(d); }   // 모델 오류로 끝나도 모아 둔 접수는 보냄
+      if (d.stop_reason !== 'tool_use') { reply = textOf(d); break; }
+      convo.push({ role: 'assistant', content: d.content });
+      const results = [];
+      for (const tu of d.content.filter((b) => b.type === 'tool_use')) {
+        let out;
+        if (tu.name === 'note_inquiry') {
+          slots = Object.assign({}, slots, clean(tu.input)); noted = true;
+          const miss = inquiry.missingSlots(T, slots);
+          meta.tools.push({ name: 'note_inquiry', input: slots, missing: miss });
+          out = { missing: miss, next: miss.length
+            ? `[봇에게] 아직 없는 정보만 물어보세요(이미 들은 것은 다시 묻지 말 것, 한 번에 세 가지까지): ${miss.join(' / ')}. 연락처는 아직 묻지 마세요.`
+            : hasContact ? (leadSent ? '[봇에게] 필요한 정보가 모두 모였고 이미 접수돼 있어요. 손님이 바꾼 내용이 있으면 submit_lead(isUpdate:true)로 다시 전달하세요.' : '[봇에게] 필요한 정보가 모두 모였어요. submit_lead로 접수하세요.')
+            : '[봇에게] 필요한 정보가 모두 모였어요. 받은 내용을 두세 줄로 확인만 하고 끝내세요. 연락처를 묻는 문장은 쓰지 마세요(화면이 연락처 칸을 띄움). 아직 접수 전이라 "접수"라는 말도 쓰지 마세요.' };
+        } else if (tu.name === 'submit_lead') {
+          const vet = vetContact(tu.input, messages);
+          if (vet.status) {
+            out = { status: vet.status, message: '[봇에게] 연락처가 없거나 맞지 않아 접수하지 않았어요. 연락처를 다시 확인해 달라고 하고, 접수했다고 말하지 마세요.' };
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(Object.assign({}, tu.input, { phone: undefined, email: undefined })), status: vet.status });
+          } else if (resent && leadSent) {
+            out = { status: 'already_sent', message: '[봇에게] 앞서 보낸 것과 같은 내용이라 다시 전달하지 않았어요. "이미 담당자에게 전달돼 있어요"라고 답하세요.' };
+            meta.tools.push({ name: 'submit_lead', input: cleanLead(tu.input), status: 'submitted', duplicate: true, resent: true });
+          } else {
+            const input = cleanLead(tu.input);
+            if (vet.dropPhone) input.phone = ''; if (vet.dropEmail) input.email = '';
+            input.isUpdate = leadSent && !retryAsNew; leadSent = true;
+            const fd = fixPastDate(input.eventDate); input.eventDate = fd.date;
+            input.inquiryType = T; input.inquirySlots = slots;
+            delete input.quote; delete input.drinkChoice; delete input.menu;   // 케이터링 견적 칸은 쓰지 않음(메뉴 유형은 모은 정보 줄에 있음)
+            input.inquirySlots = Object.assign({}, slots);
+            queueLead(input, () => ({ dateNote: fd.note, botTexts: [...history, ...preTexts], calcs: [], history }));   // 답을 마칠 때 한 번만 보냄
+            meta.lead = true; leadKind = leadKind === 'new' || !input.isUpdate ? 'new' : input.changes ? 'change' : 'update';
+            out = { status: 'accepted', message: LEAD_QUEUED };
+          }
+        } else out = { error: 'unknown tool' };
+        results.push({ type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) });
+      }
+      convo.push({ role: 'user', content: results });
+    }
+    await flushLead();   // 모아 둔 접수를 최종 내용으로 한 번 전달
+    const lastText = String((lastUser && lastUser.content) || '');
+    // 연락처를 줬는데 모델이 접수를 빠뜨리면 서버가 대신 접수(접수 손실 막기) — 케이터링과 같은 안전장치
+    // 앞 접수의 담당자 알림이 실패했는데 모델이 다시 접수하지 않았으면 서버가 다시 보냄(테스터 G18)
+    if ((!leadBefore || alertPending) && !meta.lead && (own.phones.length || own.emails.length)) {
+      const input = { contactName: '미기재', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: alertPending ? '앞 접수 때 담당자 알림 전달이 실패해 서버가 다시 보냄 — 세부 내용은 상담 기록에서 확인' : '챗봇이 접수를 빠뜨려 서버가 대신 접수함 — 세부 내용은 상담 기록에서 확인', isUpdate: alertPending && !retryAsNew, inquiryType: T, inquirySlots: slots };
+      const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
+      leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+      meta.lead = true; leadKind = input.isUpdate ? 'update' : 'new'; if (alertPending) meta.alertRetry = true;
+    }
+    // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
+    if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
+      const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달)', changes: cleanLeadValue(`손님 말 그대로: ${lastText}`, 200), isUpdate: true, inquiryType: T, inquirySlots: slots };
+      const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
+      leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+      meta.lead = true; leadKind = 'change';
+    }
+    const st = inquiry.stripCatering(reply, T); reply = st.reply; if (st.hit) meta.cateringLeakGuard = true;
+    { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { reply = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply; meta.sysWordingGuard = true; } }
+    // 연락처 칸은 필요한 정보가 다 모였을 때만(서버가 정함). 그 전에는 모델이 쓴 연락처 요청 문장도 뺌
+    const complete = noted && inquiry.missingSlots(T, slots).length === 0;
+    const ASK_CONTACT = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|성함[^.?!\n]{0,12}연락처|(phone|contact|email)[^.?!\n]{0,30}(leave|share|provide)/i;
+    if (!hasContact && !meta.lead) {
+      reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
+    }
+    if (noted) meta.inquirySlots = slots;
+    if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
+  }
+  reply = reply.replace(LEAD_MARK_ANY, '').replace(/^([ \t]*)✅\s*/gm, '$1').replace(/\n{3,}/g, '\n\n').trim();
+  if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
+  const lstate = leadKind ? leadState(leadDeliveries) : null;
+  if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수)
+  if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
+  if (lstate) meta.leadState = lstate;
+  const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
+  if (pr) usage.usd = Math.round(((usage.input * pr.in + usage.output * pr.out + usage.cacheWrite * pr.cw + usage.cacheRead * pr.cr) / 1e6) * 1e5) / 1e5;
+  meta.usage = usage;
+  const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
+  if (lstate === 'pending' && (!lg || !lg.ok)) {
+    await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
+    return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, state: { type: T } });
+  }
+  return res.status(200).json(Object.assign({ reply, usage, state: { type: T } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
+}
+
+module.exports = { runInquiry };
