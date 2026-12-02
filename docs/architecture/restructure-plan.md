@@ -3,7 +3,7 @@
 작성: 2026-12-02 · 기준: dev `34a80ac`(main `2a3b369`과 같은 코드) · 열린 PR #138·#139
 
 ## 0. 요약
-> **진행 상태(2026-12-02)**: 1단계 완료(PR #140). 2단계 `lib/` → `src/` 이동 완료(PR #141). 3단계 이미지 → `images/` 완료(이 문서를 고친 PR). 아래 §1 표의 `lib/` 경로는 이동 전 기록 — 지금 위치는 '2단계 위치' 칸과 `AGENTS.md` §5. 4단계 진행 중: 4-1 보조 함수 분리(PR #143 — `api/chat.js` 2,056 → 1,692줄), 4-2 접수 처리 `handleLead` → `src/notification/lead.js`(1,692 → 1,354줄, PR #144). 4-3 요청 처리 `handler` 단계별 분리 진행 중: 4-3a 대화 상태 판정 → `src/chat/conversation-state.js`(1,354 → 1,220줄, 이 문서를 고친 PR). 다음은 4-3b 답 보정, 4-3c 도구 실행·문의 유형 흐름.
+> **진행 상태(2026-12-02)**: 1단계 완료(PR #140). 2단계 `lib/` → `src/` 이동 완료(PR #141). 3단계 이미지 → `images/` 완료(이 문서를 고친 PR). 아래 §1 표의 `lib/` 경로는 이동 전 기록 — 지금 위치는 '2단계 위치' 칸과 `AGENTS.md` §5. 4단계 진행 중: 4-1 보조 함수 분리(PR #143 — `api/chat.js` 2,056 → 1,692줄), 4-2 접수 처리 `handleLead` → `src/notification/lead.js`(1,692 → 1,354줄, PR #144). 4-3 요청 처리 `handler` 단계별 분리 진행 중: 4-3a 대화 상태 판정 → `src/chat/conversation-state.js`(1,354 → 1,220줄, PR #145), 4-3b 최종 답 조립·보정 → `src/chat/reply-guards.js`·`src/chat/reply-finish.js`(1,220 → 896줄, 이 문서를 고친 PR). 다음은 4-3c 도구 실행·문의 유형 흐름.
 
 - 지금 구조는 `api/`(Vercel 함수 3개) + `lib/`(모듈 14개) + 루트 정적 파일(HTML 2개·이미지 23개)로 단순함. 문제는 **`api/chat.js` 하나에 2,007줄·228KB가 몰린 것**과 **루트에 이미지·메모가 흩어진 것**.
 - 한 번에 옮기지 않음. 단계마다 PR 하나, 앞 단계가 dev에 들어간 뒤 다음 단계.
@@ -111,7 +111,7 @@ ai-research/          그대로
 - 순서: 의존이 적은 순수 함수(파서·표기·요일)부터 → 알림 조립 → 마지막에 `handler` 내부.
 - 각 조각은 "옮기고 require만 바꿈" 커밋과 "정리" 커밋을 나눔. 매 커밋 `node --test test/` 통과.
 - 시험이 쓰는 `module.exports.drinkRequest` 등은 새 위치에서 다시 내보내 기존 시험을 바꾸지 않음.
-- 4-3(`handler` 안쪽) 방식: 코드 묶음을 내용 그대로 함수로 감싸 새 모듈에 두고, 결과를 같은 이름으로 받음(`const { english, gate, … } = await readConversation({ req, messages, meta })`). `handler`가 다시 바꾸는 이름(`leadSent`)은 `let`으로 받음.
+- 4-3(`handler` 안쪽) 방식: 코드 묶음을 내용 그대로 함수로 감싸 새 모듈에 두고, 결과를 같은 이름으로 받음(`const { english, gate, … } = await readConversation({ req, messages, meta })`). `handler`가 다시 바꾸는 이름(`leadSent`)은 `let`으로 받고, 받아서 고친 뒤 돌려주는 값(`reply`)은 인자로 넘기고 결과를 같은 변수에 다시 넣음. 옮긴 코드가 받은 이름에 다시 대입하면 분리 스크립트가 멈춤(값이 `handler`로 안 돌아가는 실수 방지).
 - 4-3 검증(조각마다 전부):
   - `node --test test/` 통과
   - 결과 기록 비교: 시험이 돌리는 대화 턴마다 입력·모델에 보낸 요청 전체·알림/시트/상담 기록에 보낸 내용·응답을 기록해, 옮기기 전과 한 글자도 다르지 않을 것
