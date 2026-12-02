@@ -140,7 +140,8 @@ test('#113: 전기 변경 알림의 문의 칸에 예전 시간 변경 이야기
   assert.match(sms, /문의:[^\n]*전기 사용 여부 모름/);
 });
 
-test('#87: 자동 전달(계산 있음)·계산 없는 추가 접수에도 날짜·시간 줄에 행사 날짜', async () => {
+test('#87: 자동 전달(계산 있음)·계산 없는 추가 접수에도 날짜·시간 줄에 행사 날짜', async (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 2, 3));
   const msgs = [U('12월 24일 용인 간편세트 커피 400잔, 12시 시작, 전기 가능해요. 010-5555-0199'), A('**합계 1,420,000원** (확정 전 예상 금액)\n\n' + MARK), U('300잔으로 줄여 주세요')];
   const auto = await run({ messages: msgs, state: STATE_OK, script: [tool('calculate_quote', Object.assign({}, CALC400, { items: [{ name: '간편세트(커피음료 4종)', servings: 300 }] })), text('**합계 1,090,000원** (확정 전 예상 금액)')] });
   assert.match(auto.calls.sms[0], /날짜·시간: 2026-12-24 12:00~15:00/);

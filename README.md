@@ -34,7 +34,7 @@ src/
   notification/   lead-notify.js(상담 접수 알림) · slack-alert.js(장애 알림)
   integrations/   capacity.js(날짜별 차량 여유) · chat-log.js(대화 기록) · sheet-log.js(구글시트 기록)
   utils/          rate-limit.js(호출 횟수 제한) · urgent-event.js(급건 행사 날짜)
-test/             node --test test/
+test/             Node 내장 테스트 러너로 실행하는 서비스 자동 회귀
 docs/             architecture · policies · guides · research
 ```
 
@@ -48,6 +48,32 @@ vercel link            # Vercel 프로젝트 foodtruck-quote 선택
 vercel env pull .env   # 환경변수 받기 (.env는 커밋하지 않음)
 vercel dev             # http://localhost:3000
 ```
+
+## 자동 회귀 테스트
+
+지원 버전은 **Node.js 22.x, 24.x, 26.x**입니다. Node 내장 `node:test`를 사용하므로 패키지 설치나 운영 환경변수 설정 없이 저장소 루트에서 실행할 수 있습니다.
+
+```sh
+node --test --test-reporter=spec "test/**/*.test.js"
+node --test --test-reporter=spec test/lead-flow.test.js
+```
+
+| 테스트 | 확인 범위 |
+|---|---|
+| `lead-flow`, `basic-menu`, `menu-off`, `min-block` | 견적 계산, 메뉴판과 사본, 최소 주문, 연락처 검증 및 접수 결과 |
+| `inquiry`, `slack-only-notify` | 문의 유형과 상담 상태, 알림 경로와 실패 처리 |
+| `banner-ex`, `drink-wish`, `indoor-site`, `travel-buffet-info`, `urgent-event` | 현수막, 음료, 실내 행사, 출장비·뷔페 안내, 급건·날짜 경계 |
+| `qa3`, `qa4`, `qa5`, `policy-1202` | 과거 고객 흐름과 정책 변경의 회귀 |
+
+테스트 파일은 가상의 대화·연락처, `.test` 주소와 메뉴판 사본 또는 가상 보드 응답을 사용합니다. HTTP 경로를 검증할 때는 `fetch`를 테스트 응답으로 대체합니다. 새 테스트용 환경변수도 운영 값과 분리하고, 테스트에 운영 키나 실제 고객 자료를 넣지 않습니다.
+
+로컬에서 CI와 같은 네트워크 차단 조건을 재현하려면 Linux 컨테이너 모드의 Docker에서 다음 명령을 실행합니다. 예시는 Node.js 24이며, 이미지 태그를 `22-bookworm-slim` 또는 `26-bookworm-slim`으로 바꿔 다른 지원 버전을 확인할 수 있습니다.
+
+```sh
+docker run --rm --network none --user node --mount "type=bind,source=$PWD,target=/repo,readonly" --workdir /repo node:24-bookworm-slim node --test --test-reporter=spec "test/**/*.test.js"
+```
+
+GitHub Actions는 `dev` 또는 `main`을 대상으로 하는 PR의 병합 결과에서 세 버전을 각각 검사합니다. 운영 키를 컨테이너에 전달하지 않으며 테스트 실행 중 외부 네트워크를 차단합니다. 실패하면 PR의 **Checks**에서 해당 `Offline regressions (Node.js …)` 작업을 열어 실패한 테스트 이름, 기대값과 실제값, 스택을 확인할 수 있습니다.
 
 ## 환경변수
 
