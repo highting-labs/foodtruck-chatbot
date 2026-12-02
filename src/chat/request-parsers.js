@@ -74,6 +74,8 @@ function extrasSaid(extras, userTexts) {
   const out = [];
   const texts = (userTexts || []).map((t) => String(t || ''));
   for (const x of extras || []) {
+    // 세트 음료와 이름이 같은 추가 메뉴(보드 '기타 메뉴'의 아메리카노 등)는 세트 음료 이야기로 봄 — "아메리카노 대신 카페라떼"가 추가 요청 메뉴로 잡히던 일(테스터 G24-1 #2)
+    if (DRINK_SET.has(x.name.replace(/\s+/g, ''))) continue;
     const full = x.name.replace(/\s+/g, ''), base = full.replace(/\(.*$/, ''), inner = (full.match(/\(([^)]*)\)/) || [])[1];
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
@@ -106,19 +108,27 @@ function drinkPicker(reply) {
 const MILK = /라떼|마끼아또|마키아토|모카|초코|밀크|우유|카푸치노|아인슈페너|쉐이크|셰이크|코코아/;
 function milkWish(userTexts) {
   let out = [];
+  const ASK = /\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/, WANT = /넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/;
+  const DROP = /빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/;
   for (const t of (userTexts || []).map((x) => String(x || ''))) {
-    const found = drinkTokens(t).filter((d) => MILK.test(d));
-    if (!found.length) continue;
-    const swap = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
-    if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
-      const from = drinkTokens(swap[1])[0], to = drinkTokens(swap[2])[0];
-      if (from) out = out.filter((d) => d !== from);
-      if (to && MILK.test(to) && !out.includes(to)) out.push(to);
-      continue;
+    // 세트 기본 구성으로 돌아오면("기본 구성으로 해 주세요") 앞서 원한 우유 음료를 지움 — drinkRequest의 DRINK_RESET과 같은 기준(Codex 리뷰 #156)
+    if (DRINK_RESET.test(t) && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t)) { out = []; continue; }
+    if (!drinkTokens(t).some((d) => MILK.test(d))) continue;
+    if (ASK.test(t) && !WANT.test(t)) continue;   // 묻기만 함("아메리카노 대신 카페라떼도 되나요?" 포함 — Codex 리뷰 #156)
+    // "카페라떼는 빼고 바닐라라떼 넣어 주세요"처럼 빼기와 넣기가 한 말에 있으면 마디별로(Codex 리뷰 #156)
+    for (const c of t.split(/(?<=빼고|빼시고|제외하고|없이)\s+/)) {
+      const found = drinkTokens(c).filter((d) => MILK.test(d));
+      const swap = c.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || c.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+      if (swap) {   // "A 대신 B" — B만 원함, A는 뺌
+        const from = drinkTokens(swap[1])[0], to = drinkTokens(swap[2])[0];
+        if (from) out = out.filter((d) => d !== from);
+        if (to && MILK.test(to) && !out.includes(to)) out.push(to);
+        continue;
+      }
+      if (!found.length) continue;
+      if (DROP.test(c)) { out = out.filter((d) => !found.includes(d)); continue; }
+      found.forEach((d) => { if (!out.includes(d)) out.push(d); });
     }
-    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { out = out.filter((d) => !found.includes(d)); continue; }
-    if (/\?|있나요|있어요\?|되나요|돼요\?|가능한가요|가능해요\?|뭐가|어떤/.test(t) && !/넣어|추가|바꿔|변경|으로\s?(해|할)|로\s?(해|할)/.test(t)) continue;   // 묻기만 함
-    found.forEach((d) => { if (!out.includes(d)) out.push(d); });
   }
   return out;
 }

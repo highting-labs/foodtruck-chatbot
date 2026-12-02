@@ -101,3 +101,25 @@ test('계산 규칙: 실내부스는 수량을 넣어도 1회 금액', () => {
   assert.equal(calc({ items, boothQty: 3 }, { booth: 150000 }).booth, 150000);
   assert.equal(calc({ items, boothQty: 0 }, { booth: 150000 }).booth, 0);
 });
+
+// ── #156 후속(Codex 리뷰·테스터 G24) ──
+test('우유 음료: 기본 구성으로 되돌림·"대신 ○○도 되나요?" 질문은 가격을 올리지 않고, 빼기와 넣기가 한 말에 있으면 넣은 것만', () => {
+  const { milkWish } = require('../src/chat/request-parsers.js');
+  assert.deepEqual(milkWish(['바닐라라떼 넣어 주세요', '기본 구성으로 해 주세요']), []);
+  assert.deepEqual(milkWish(['아메리카노 대신 카페라떼도 되나요?']), []);
+  assert.deepEqual(milkWish(['카페라떼는 빼고 바닐라라떼 넣어 주세요']), ['바닐라라떼']);
+  assert.deepEqual(milkWish(['아메리카노 대신 카페라떼로 바꿔 주세요']), ['카페라떼']);
+});
+
+test('G24-1 #2: 보드 기타 메뉴의 "아메리카노"처럼 세트 음료와 이름이 같은 추가 메뉴는 추가 요청 메뉴로 잡지 않음', () => {
+  const { extrasSaid } = require('../src/chat/request-parsers.js');
+  const extras = [{ name: '아메리카노', cat: '기타 메뉴' }, { name: '랍스터롤', cat: '기타 메뉴' }];
+  assert.deepEqual(extrasSaid(extras, ['실속세트 200잔, 아메리카노 대신 카페라떼로 바꿔 주세요']), []);
+  assert.deepEqual(extrasSaid(extras, ['랍스터롤도 되나요?']), ['랍스터롤']);
+});
+
+test('G24-1 #2: 모델이 quote에 "최소 금액 미달 아님"이라고 써도 상태 줄에 최소 금액 미달을 붙이지 않음', async () => {
+  const r = await run({ messages: [U(`실속세트 200잔 12월 24일 강남구 14시 전기 돼요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC('실속세트(커피음료 2종)'), tool('submit_lead', { contactName: '미기재', phone: PHONE, quote: '700,000원 (최소 금액 미달 아님)' }), text('**합계 700,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.calls.sms[0].split('\n')[1], /최소 금액 미달/);
+});
