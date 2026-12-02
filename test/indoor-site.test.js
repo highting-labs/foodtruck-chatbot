@@ -100,6 +100,19 @@ test('#136: 경사·지하 주차장 이야기를 하면 모델에게 규격(약
   assert.match(r.calls.sms[0], /빈 칸:[^\n]*배치 공간\(경사·진입 높이\)/);
 });
 
+test('경사·진입 조건이 "없다"고 한 말은 배치 조건 언급으로 보지 않음 — 모델 안내·알림 모두, 모르겠다는 말은 그대로 경고(테스터 #168)', async () => {
+  const { siteSaid, SLOPE_SAID, ENTRY_SAID } = require('../src/chat/site-checks.js');
+  assert.equal(siteSaid(ENTRY_SAID, '진입 제한 없어요'), false);
+  assert.equal(siteSaid(ENTRY_SAID, '지하 주차장 아니에요'), false);
+  assert.equal(siteSaid(SLOPE_SAID, '경사는 없고 평지예요'), false);
+  assert.equal(siteSaid(ENTRY_SAID, '높이 제한이 있는지 모르겠어요'), true);
+  assert.equal(siteSaid(ENTRY_SAID, '경사 괜찮아요. 근데 지하 주차장이에요'), true);
+  const r = await run({ messages: [U(`간편세트 200잔 12월 24일 강남구, 14시 전기 돼요. 경사 없는 평지이고 진입 제한 없어요. ${PHONE}`)], state: { type: 'catering' },
+    script: [CALC(), tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('**합계 760,000원** (확정 전 예상 금액)')] });
+  assert.doesNotMatch(r.sys, /경사·진입 높이·지하 이야기를 했어요/);
+  assert.doesNotMatch(r.calls.sms[0], /⚠ 배치 조건 언급/);
+});
+
 // ── 테스터 G20 재현 ──
 test('G20 ②: 접수 뒤 "부스는 2개로" — 실내부스는 행사 1건당 1회라 그대로 1회(12-02 실무 확정)', async () => {
   const first = `12월 24일 강남구 회사 강당에서 실내 행사 해요. 간편세트 200잔, 14시 시작, 전기 돼요. ${PHONE}`;

@@ -7,7 +7,7 @@ const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
 const { endsWithLeadMark, endsWithSentMark, alreadyDelivered } = require('./lead-marks.js');
-const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked } = require('./site-checks.js');
+const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
@@ -66,7 +66,7 @@ async function readConversation({ req, messages, meta }) {
   const indoorSaid = INDOOR_SAID.test(userAll);
   const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
   const boothQty = 1;   // 실내부스 세팅 비용은 행사 1건당 1회(12-02 실무 확정) — 손님이 부스 수를 말해도 1
-  const slopeSaid = SLOPE_SAID.test(userAll), entrySaid = ENTRY_SAID.test(userAll);
+  const slopeSaid = siteSaid(SLOPE_SAID, userAll), entrySaid = siteSaid(ENTRY_SAID, userAll);   // "없어요"라고 한 말은 빼고
   const boothFee = ((await getMenuData()).fees || {}).booth;
   const truckN = trucksAsked(userAll);
   const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
