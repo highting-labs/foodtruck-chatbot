@@ -184,6 +184,16 @@ const COMMON = `당신은 푸드트럭하우스 상담 챗봇입니다. 정중�
 // 기업 렌탈 비용·문의 기한(12-02 실무 확정 — 챗대화 수정.xlsx J199~J202, 이슈 #135). 렌탈은 계산하지 않고 안내만 해서
 // 보드 견적 메뉴판(케이터링용)에 없고 여기 한 곳에만 둔다 — docs/policies/README.md
 const WRAP_RENTAL = { day: '1,000,000원', wrap: '3,500,000원', leadWeeks: 2 };
+// 렌탈 비용을 안내한 답에 문의 기한이 빠졌으면 서버가 한 줄 붙임(모델이 첫 답에서 빠뜨림 — 테스터 G22-rental 1턴)
+const RENTAL_LEAD_LINE = {
+  ko: `기업 렌탈은 최소 ${WRAP_RENTAL.leadWeeks}주 전에 문의해 주셔야 해요.`,
+  en: `Please contact us at least ${WRAP_RENTAL.leadWeeks} weeks before the event for corporate rentals.`,
+};
+function withRentalLeadTime(reply, type, lang) {
+  const r = String(reply || '');
+  if (type !== 'rental_event' || !/1,000,000\s?(원|KRW|won)/i.test(r) || /\d\s?주\s?(전|이상)|\d+\s?weeks?/i.test(r)) return r;
+  return r + '\n\n' + (RENTAL_LEAD_LINE[lang] || RENTAL_LEAD_LINE.ko);
+}
 
 const TYPE_GUIDE = {
   sales: `# 일반판매 상담(방문객이 직접 구매)
@@ -250,4 +260,4 @@ function stripCatering(reply, type) {
 }
 
 module.exports = { cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
-  inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering };
+  inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime };
