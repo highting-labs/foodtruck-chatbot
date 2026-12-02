@@ -203,4 +203,4 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   };
 }
 
-module.exports = { calculateQuote };
+module.exports = { calculateQuote, resolveRegion, REGION_KEYWORDS };
