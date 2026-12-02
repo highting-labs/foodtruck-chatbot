@@ -661,7 +661,7 @@ async function handleLead(input, ctx = {}) {
   const venueOnly = !!p.address && !inqT && !String(p.address).match(DETAIL);
   // 실내 행사·배치 조건(이슈 #134·#136): 담당자가 진행 가능 여부와 현장 조건을 확인하게 표시(챗봇은 확약하지 않음)
   const uAll = (ctx.userTexts || []).join(' ');
-  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 1회 기준으로 반영(부스 수·여러 날 적용 단위 확인) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
+  if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 ${(() => { const m = [...uAll.matchAll(new RegExp(BOOTH_N, 'g'))].pop(); return m ? Number(m[1]) : 1; })()}회 기준으로 반영(부스 수·여러 날 적용 단위 확인) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
   if (!inqT && (SLOPE_SAID.test(uAll) || ENTRY_SAID.test(uAll))) warn.push(`⚠ 배치 조건 언급(${[SLOPE_SAID.test(uAll) && '경사', ENTRY_SAID.test(uAll) && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`);
   const missing = [];
   if (!p.company) missing.push('행사명·회사');
