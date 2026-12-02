@@ -82,6 +82,21 @@ test('"최소 금액에 맞추지 말고 그냥 진행"은 모델 호출 없이 
   assert.equal(go.calls.sms.length + no.calls.sms.length, 0);
 });
 
+test('코드에 금액을 적지 않음: 최소 주문 안내(한국어·영어)와 지식 글의 금액은 계산 규칙 RULES·보드 메뉴판 값에서 옴', async () => {
+  const { RULES } = require('../src/quote/quote-calc.js');
+  const { knowledgeText } = require('../src/knowledge/knowledge.js');
+  const k = knowledgeText({ fees: { print: 25000 } });   // 보드 출력물 가격이 바뀌면 안내 글도 바뀜
+  assert.match(k, /따로 제작은 1장당 25,000원이에요/);
+  assert.match(k, /좌·우 현수막 2장 — 50,000원/);
+  assert.doesNotMatch(k, /20,000원|40,000원|\{\{/);
+  assert.match(k, new RegExp(`음식값 ${RULES.MIN_FOOD / 10000}만 원`));
+  assert.match(knowledgeText({ fees: {} }), /1장당 메뉴판 '출력물' 가격이에요/);   // 보드·사본 모두 없으면 지어내지 않음
+  const base = [U('We need 50 cups of the 4-drink set and 50 churros'), A(MIN_ASK)];
+  const go = await run({ messages: [...base, U('그냥 진행 please, just go ahead anyway')], script: [] });   // 영어 손님(한글 몇 자 섞임)
+  assert.equal(go.calls.model, 0);
+  assert.match(go.reply, new RegExp(`^Sorry, we cannot run an event below the minimum order \\(food total of ${RULES.MIN_FOOD.toLocaleString('en-US')} KRW`));
+});
+
 test('미달 상태에서 번호를 줘도 서버가 대신 접수하지 않음 — 손님이 연락을 분명히 요청하면 예외(기존 정책)', async () => {
   const msgs = (last) => [U('간편세트 50잔이랑 츄러스 50인분이요'), A(MIN_ASK), U(last)];
   const plain = await run({ messages: msgs('010-5555-0199 이거 제 번호예요'), state: { type: 'catering', quote: 'below_minimum' }, script: [text('번호 확인했어요. 두 방법 중 어떻게 할까요?')] });

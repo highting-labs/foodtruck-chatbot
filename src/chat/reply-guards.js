@@ -1,7 +1,7 @@
 // src/chat/reply-guards.js — 최종 답 조립·보정(도구 전 글 합치기, 지어낸 금액·연락처 재요청·중복 문장 빼기, 배식 시간·세트 메뉴판·희망 구성 줄 보장 등)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { amounts } = require('../notification/quote-spec.js');
-const { SYSTEM_KNOWLEDGE } = require('../knowledge/knowledge.js');
+const { knowledgeText } = require('../knowledge/knowledge.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
@@ -42,7 +42,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, messag
       if (Number(n) > 0) [1, 0.1].forEach((k) => known.add(Math.round(Number(n) * k)));   // 부가세 액수(10%)까지만 — 부가세 포함 금액은 손님에게 말하지 않음(대표 결정 11-25)
     }));
     messages.forEach((m) => addNums(typeof m.content === 'string' ? m.content : ''));
-    addNums(menuText); addNums(SYSTEM_KNOWLEDGE);
+    addNums(menuText); addNums(knowledgeText(await getMenuData()));
     let dropped = false;
     const cleaned = reply.split('\n').map((line) => {
       if (!amounts(line).some((n) => n >= 100000 && !known.has(Math.round(n)))) return line;
