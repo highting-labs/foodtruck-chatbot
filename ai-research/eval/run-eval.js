@@ -51,12 +51,12 @@ function stub(rel, exports) {
   const m = new Module(p); m.filename = p; m.loaded = true; m.exports = exports;
   require.cache[p] = m;
 }
-stub('lib/lead-notify.js', { sendLeadAlert: async (t) => { captured.leads.push(t); return { ok: true }; } });
-stub('lib/sheet-log.js', { logLead: async (r) => { captured.sheet.push(r); return { ok: true }; } });
-stub('lib/chat-log.js', { logChat: async (x) => { captured.metas.push(x && x.meta); return { ok: true }; } });
+stub('src/notification/lead-notify.js', { sendLeadAlert: async (t) => { captured.leads.push(t); return { ok: true }; } });
+stub('src/integrations/sheet-log.js', { logLead: async (r) => { captured.sheet.push(r); return { ok: true }; } });
+stub('src/integrations/chat-log.js', { logChat: async (x) => { captured.metas.push(x && x.meta); return { ok: true }; } });
 
 const handler = require(path.join(REPO, 'api', 'chat.js'));
-const { getMenuData, menuPromptText } = require(path.join(REPO, 'lib', 'menu-source.js'));
+const { getMenuData, menuPromptText } = require(path.join(REPO, 'src', 'menu', 'menu-source.js'));
 
 function callHandler(messages, sid) {
   return new Promise((resolve) => {
@@ -83,7 +83,7 @@ const won = (s) => (String(s).match(/\d{1,3}(?:,\d{3})+|\d+\s*만\s*원/g) || []
 (async () => {
   const qs = JSON.parse(fs.readFileSync(path.join(__dirname, 'questions.json'), 'utf8')).cases
     .filter((c) => !only || only.split(',').includes(c.id));
-  const { SYSTEM_KNOWLEDGE } = require(path.join(REPO, 'lib', 'knowledge.js'));
+  const { SYSTEM_KNOWLEDGE } = require(path.join(REPO, 'src', 'knowledge', 'knowledge.js'));
   const menuNums = new Set(won(menuPromptText(await getMenuData()) + '\n' + SYSTEM_KNOWLEDGE));   // 메뉴판 + 규칙 글(최소 주문액 600,000원 등)
   fs.mkdirSync(outDir, { recursive: true });
   const results = [];

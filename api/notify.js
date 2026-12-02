@@ -1,8 +1,8 @@
 const crypto = require('crypto');
-const { logLead } = require('../lib/sheet-log.js');
-const { logChat } = require('../lib/chat-log.js');
-const { checkRate } = require('../lib/rate-limit.js');
-const { alertFailure, postLead, smsEnabled } = require('../lib/slack-alert.js');
+const { logLead } = require('../src/integrations/sheet-log.js');
+const { logChat } = require('../src/integrations/chat-log.js');
+const { checkRate } = require('../src/utils/rate-limit.js');
+const { alertFailure, postLead, smsEnabled } = require('../src/notification/slack-alert.js');
 // 간편 견적 접수 문자가 안 나가면 담당자가 모름 → 슬랙으로 바로 알림(손님 이름·번호는 빼고, 11-23 잔액 0원 사고)
 const smsFail = (reason) => alertFailure('sms', { where: '간편 견적 접수', reason });
 

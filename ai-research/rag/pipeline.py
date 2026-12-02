@@ -4,7 +4,7 @@
 - 원본 파일은 읽기만 한다(쓰기 없음). 결과는 --out 폴더에만 쓴다.
 - 금액은 '확정' 근거(직원 말의 확정·접수·입금 확인 등)가 있을 때만 confirmed, 아니면 quoted/negotiating.
 
-python -I ai-research/rag/pipeline.py <CSV 폴더> --out <출력 폴더> [--menu lib/menu-snapshot.json]
+python -I ai-research/rag/pipeline.py <CSV 폴더> --out <출력 폴더> [--menu src/menu/menu-snapshot.json]
 """
 import argparse, csv, glob, json, os, re
 from datetime import datetime
@@ -228,7 +228,7 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('src')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--menu', default=os.path.join(os.path.dirname(__file__), '..', '..', 'lib', 'menu-snapshot.json'))
+    ap.add_argument('--menu', default=os.path.join(os.path.dirname(__file__), '..', '..', 'src', 'menu', 'menu-snapshot.json'))
     a = ap.parse_args()
     if os.path.abspath(a.out).startswith(os.path.abspath(a.src)):
         raise SystemExit('출력 폴더를 원본 폴더 안에 두지 않습니다.')

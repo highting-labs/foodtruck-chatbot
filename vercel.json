@@ -1,5 +1,14 @@
 {
   "redirects": [
-    { "source": "/lib/:path((?!quote-calc\\.js$).*)", "destination": "/", "permanent": false }
+    { "source": "/lib/:path((?!quote-calc\\.js$).*)", "destination": "/", "permanent": false },
+    { "source": "/src/:path((?!quote/quote-calc\\.js$).*)", "destination": "/", "permanent": false },
+    { "source": "/chatbot.html", "destination": "/", "permanent": true }
+  ],
+  "rewrites": [
+    { "source": "/lib/quote-calc.js", "destination": "/src/quote/quote-calc.js" },
+    { "source": "/:name(menu-[a-z-]+-(?:chat|zoom)\\.jpg)", "destination": "/images/menus/:name" },
+    { "source": "/:name(banner-(?:ex-t\\d+-[a-z]+|guide)-(?:chat|zoom)\\.jpg)", "destination": "/images/banners/:name" },
+    { "source": "/banner-guide.jpg.png", "destination": "/images/banners/banner-guide.png" },
+    { "source": "/canopy-rain.jpg", "destination": "/images/events/canopy-rain.jpg" }
   ]
 }

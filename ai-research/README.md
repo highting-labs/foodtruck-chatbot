@@ -1,6 +1,6 @@
 # ai-research — 사내 AI 전환 PoC (운영 코드와 분리)
 
-운영 챗봇(`api/`, `lib/`)은 고치지 않는다. 이 폴더는 사이트에 올라가지 않는다(`.vercelignore`). 문서는 `docs/ai-research/`.
+운영 챗봇(`api/`, `src/`)은 고치지 않는다. 이 폴더는 사이트에 올라가지 않는다(`.vercelignore`). 문서는 `docs/research/ai-research/`.
 
 | 경로 | 내용 |
 |---|---|
@@ -12,7 +12,7 @@
 | `rag/pipeline.py` | 정제: 익명화 → 상담 분리 → 정보 추출 → 검증 → jsonl |
 | `rag/rag.py` | BM25 + 벡터 + 메타 RRF 검색, 견적 엔진 호출, 근거 답변 JSON, 근거 없는 금액 자동 보류 |
 | `rag/store_pg.py`, `rag/schema.sql`, `docker-compose.yml` | 로컬 pgvector(127.0.0.1:5433) 적재·하이브리드 SQL 검색 |
-| `rag/quote_bridge.js` | 파이썬에서 기존 `lib/quote-engine.js` 호출(네트워크 차단) |
+| `rag/quote_bridge.js` | 파이썬에서 기존 `src/quote/quote-engine.js` 호출(네트워크 차단) |
 
 ## 실행 (Windows, 이 PC 기준)
 ```

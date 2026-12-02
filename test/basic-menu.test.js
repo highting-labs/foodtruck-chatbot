@@ -9,15 +9,15 @@ Object.assign(process.env, {
 });
 delete process.env.SLACK_WEBHOOK_LEAD;
 // 보드 메뉴판: 사본에 지금 보드에만 있는 메뉴(고구마라떼·떡어 세트·뿌링클호떡)를 더한 것
-const rows = [...require('../lib/menu-snapshot.json').rows,
+const rows = [...require('../src/menu/menu-snapshot.json').rows,
   { category: '커피음료', name: '고구마라떼', spec: '인', unit_price: 4000, type: 'menu', note: '', sort_order: 15 },
   { category: '분식류', name: '떡어 세트', spec: '인', unit_price: 6000, type: 'menu', note: '', sort_order: 999 },
   { category: '겨울간식', name: '뿌링클호떡', spec: '인', unit_price: 3000, type: 'menu', note: '', sort_order: 999 }];
 
 const handler = require('../api/chat.js');
 const { extrasSaid } = handler;
-const { calculateQuote } = require('../lib/quote-engine.js');
-const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+const { calculateQuote } = require('../src/quote/quote-engine.js');
+const { getMenuData, menuPromptText } = require('../src/menu/menu-source.js');
 
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 let tid = 0;

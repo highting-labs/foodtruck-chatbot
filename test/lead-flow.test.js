@@ -14,8 +14,8 @@ Object.assign(process.env, {
 delete process.env.SLACK_WEBHOOK_LEAD;
 
 const handler = require('../api/chat.js');
-const { calculateQuote } = require('../lib/quote-engine.js');
-const { ownContacts, vetContact } = require('../lib/contact.js');
+const { calculateQuote } = require('../src/quote/quote-engine.js');
+const { ownContacts, vetContact } = require('../src/inquiry/contact.js');
 
 const MARK = '✅ 상담 접수 완료 — 담당자에게 전달됐어요';
 const MARK_UPDATE = '✅ 추가 정보 전달 완료 — 담당자에게 전달됐어요';
@@ -131,7 +131,7 @@ test('차량: 커피 300잔 + 츄러스 300인분도 차량 1대 기준 — 출�
 });
 
 test('차량: 대수가 정해진 계산은 현수막·출장비가 대수만큼(#78 연동 유지) — 2대 한쪽 40,000원, 양쪽 80,000원', () => {
-  const { calc } = require('../lib/quote-calc.js');
+  const { calc } = require('../src/quote/quote-calc.js');
   const base = { items: [{ name: 'A', price: 3500, qty: 500 }], region: '강남구', travel: { 강남구: 100000 } };
   const one = calc(Object.assign({}, base, { trucks: 2, sides: { 우: true } }), { print: 20000 });
   const both = calc(Object.assign({}, base, { trucks: 2, sides: { 좌: true, 우: true } }), { print: 20000 });
@@ -143,7 +143,7 @@ test('차량: 대수가 정해진 계산은 현수막·출장비가 대수만큼
 });
 
 test('할인: 차량 1대 매출 기준으로만 안내하고 기준 금액은 말하지 않음, 여러 대 총액은 운영 확인으로', async () => {
-  const { calc, DISCOUNT_NOTICE, RULES } = require('../lib/quote-calc.js');
+  const { calc, DISCOUNT_NOTICE, RULES } = require('../src/quote/quote-calc.js');
   assert.equal(RULES.TWO_TRUCK_SERVINGS, undefined);
   assert.ok(!/200만|2,000,000|\d+\s?%/.test(DISCOUNT_NOTICE));
   const hi = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 600 }], region: '강남구' });   // 210만 + 출장비, 1대
@@ -193,7 +193,7 @@ test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아�
 });
 
 test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
-  const { sideBannerCost, RULES } = require('../lib/quote-calc.js');
+  const { sideBannerCost, RULES } = require('../src/quote/quote-calc.js');
   assert.equal(RULES.SIDE_FREE, undefined);
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(1, t, 20000)), [20000, 40000, 60000]);
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(2, t, 20000)), [40000, 80000, 120000]);
@@ -423,7 +423,7 @@ test('배식 시간: 답에 끝 시각이 없으면 범위 줄을 붙이고, 접
 });
 
 test('장소: 문구는 "트럭 배치 장소", 학교 이름만으로는 허가 안내를 붙이지 않고 실제 미정·허가 이야기는 유지', async () => {
-  const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../lib/quote-calc.js');
+  const { VENUE_NOTICE_SHORT, VENUE_NOTICE_FULL } = require('../src/quote/quote-calc.js');
   assert.match(VENUE_NOTICE_SHORT, /^트럭 배치 장소는 고객사에서 섭외/);
   assert.match(VENUE_NOTICE_FULL, /^트럭 배치 장소는 따로 섭외드리고 있지 않습니다/);
   assert.ok(!/행사장소|행사 장소/.test(VENUE_NOTICE_SHORT + VENUE_NOTICE_FULL));
@@ -446,7 +446,7 @@ test('최소 수량 안내: 혼합 가능 문의에 "각 50인분부터" 문장�
   assert.match(r.reply, /함께 주문하실 수 있어요/);
   assert.match(r.reply, /음식값 60만 원\(부가세 별도\) 이상부터/);   // 전체 최소 주문 금액 안내는 유지
   assert.equal(r.meta.perMenuMinGuard, true);
-  const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+  const { getMenuData, menuPromptText } = require('../src/menu/menu-source.js');
   assert.ok(!/※ \d+인분 이상부터/.test(menuPromptText(await getMenuData())));
 });
 
@@ -953,7 +953,7 @@ test('음료 고르기 버튼: 베이직(7종)에만 뜨고 26종에서 고름, 
 });
 
 test('커피 세트 구성: 보드 DB 비고가 예전 것이어도 사무실 기본 구성으로 안내(가격은 DB 그대로)', async () => {
-  const { getMenuData, seasonNote } = require('../lib/menu-source.js');
+  const { getMenuData, seasonNote } = require('../src/menu/menu-source.js');
   const d = await getMenuData();
   const note = (n) => d.menus.find((m) => m.name === n).note;
   assert.match(note('실속세트(커피음료 2종)'), /동절기: 아메리카노·유자차$/);
@@ -966,7 +966,7 @@ test('커피 세트 구성: 보드 DB 비고가 예전 것이어도 사무실 �
       assert.equal(list.length, kinds, n + ' ' + season);
       assert.equal(new Set(list).size, kinds, n + ' ' + season + ' 중복');
       // 모든 음료가 고를 수 있는 26종 안에 있음
-      const { CLASSIC_DRINKS } = require('../lib/knowledge.js');
+      const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
       for (const x of list) assert.ok(CLASSIC_DRINKS.includes(x), n + ' ' + season + ': ' + x);
     }
   }
@@ -1139,7 +1139,7 @@ test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견
   assert.doesNotMatch(sms2, /1,000,000원 아님/);
   assert.match(sms2, /바뀐 내용: 커피: 400잔 → 300잔\n/);
   // 상태로 받은 조건은 정해진 값만(엉뚱한 값은 버림)
-  const inquiry = require('../lib/inquiry.js');
+  const inquiry = require('../src/inquiry/inquiry.js');
   assert.deepEqual(inquiry.cleanState({ cond: { power: 'maybe', sides: ['좌', '<b>'], start: '25:99' } }), {});
 });
 

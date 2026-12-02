@@ -21,22 +21,21 @@
 
 ```
 index.html        홈페이지 견적 화면 ([간편 견적] · [대화 상담] 탭)
-chatbot.html      예전 대화형 단독 화면 (지금은 안 씀)
-*.jpg             챗봇이 보여 주는 메뉴판 · 현수막 · 캐노피 사진
+images/           menus(메뉴판) · banners(현수막 예시·배치도) · events(행사 사진) — 옛 루트 주소는 vercel.json 리라이트
 api/
   chat.js         대화 상담 (Claude 호출, 견적 계산 · 상담 접수 도구 실행)
   menu.js         간편 견적 화면용 메뉴판
   notify.js       간편 견적 상담 신청 알림
-lib/
-  quote-calc.js   견적 계산 (간편 견적 · 챗봇 공통)
-  quote-engine.js 챗봇용 견적 도구
-  menu-source.js  메뉴판 읽기 (5분 캐시, 실패 시 menu-snapshot.json)
-  knowledge.js    챗봇 응대 규칙 · 자주 묻는 질문 · 말투
-  capacity.js     날짜별 차량 여유 확인
-  chat-log.js     대화 기록 저장
-  rate-limit.js   호출 횟수 제한
-  lead-notify.js  상담 접수 문자
-  sheet-log.js    구글시트 기록
+src/
+  quote/          quote-calc.js(견적 계산 — 간편 견적 · 챗봇 공통, 브라우저도 읽음) · quote-engine.js(챗봇용 견적 도구)
+  inquiry/        inquiry.js(문의 유형 · 상담 상태) · contact.js(연락처 판정)
+  menu/           menu-source.js(메뉴판 읽기, 5분 캐시, 실패 시 menu-snapshot.json) · basic-menu.js(기본 메뉴 목록)
+  knowledge/      knowledge.js(챗봇 응대 규칙 · 자주 묻는 질문 · 말투)
+  notification/   lead-notify.js(상담 접수 알림) · slack-alert.js(장애 알림)
+  integrations/   capacity.js(날짜별 차량 여유) · chat-log.js(대화 기록) · sheet-log.js(구글시트 기록)
+  utils/          rate-limit.js(호출 횟수 제한) · urgent-event.js(급건 행사 날짜)
+test/             node --test test/
+docs/             architecture · policies · guides · research
 ```
 
 ## 시작하기
@@ -63,7 +62,7 @@ vercel dev             # http://localhost:3000
 | `LEAD_SMS_ENABLED` | 기본 미설정 또는 `false`: Slack만 발송. `true`일 때만 기존 SOLAPI 경로 사용 |
 | `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER` · `ALERT_TO` | 문자 재활성화 시에만 필요 |
 | `KAKAO_PFID` · `KAKAO_TEMPLATE_ID` | 카카오 알림톡 |
-| `SHEET_WEBHOOK_URL` | 구글시트 기록 (`리드저장_구글시트_설정.md` 참고) |
+| `SHEET_WEBHOOK_URL` | 구글시트 기록 (`docs/guides/google-sheet-lead-setup.md` 참고) |
 | `RL_*` · `CHAT_MAX_TURNS` | 호출 제한 기준 변경 (선택) |
 
 키는 Vercel 환경변수에만 둡니다. 화면 코드나 저장소에 넣지 않습니다.
@@ -74,11 +73,13 @@ vercel dev             # http://localhost:3000
 
 ## 주의사항
 
-- 가격은 AI가 만들지 않습니다. 모든 금액은 `lib/quote-calc.js`에서만 계산합니다.
+- 가격은 AI가 만들지 않습니다. 모든 금액은 `src/quote/quote-calc.js`에서만 계산합니다.
 - 가격은 이 저장소에 적지 않습니다. 행사 보드의 견적 메뉴판에서만 고칩니다.
 
 ## 관련 문서
 
-- `CLAUDE.md`: 처음 만들 때의 설계 · 규칙
-- `챗봇_로드맵_메모.md`, `챗봇_채울내용.md`: 진행 메모
-- `리드저장_구글시트_설정.md`: 구글시트 연결 방법
+- `AGENTS.md`: 에이전트·개발 공통 규칙(작업 전 필독), `CLAUDE.md`: Claude Code 메모
+- `docs/architecture/restructure-plan.md`: 파일 역할·의존 관계·구조 개선 단계
+- `docs/policies/README.md`: 가격·운영 정책 원본 위치
+- `docs/research/chatbot-roadmap-memo.md`, `docs/research/chatbot-content-todo.md`: 진행 메모
+- `docs/guides/google-sheet-lead-setup.md`: 구글시트 연결 방법

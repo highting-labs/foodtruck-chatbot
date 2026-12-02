@@ -1,0 +1,49 @@
+// src/chat/lead-marks.js — 접수 표시 문구·전달 상태·변경 요청 판정
+// api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
+
+// 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
+// (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
+const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐어요', koUpdate: '✅ 추가 정보 전달 완료 — 담당자에게 전달됐어요', koChange: '✅ 변경 요청 전달 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been sent to our staff.' };
+// 담당자 알림(문자·슬랙)은 실패했지만 기록(구글 시트·보드 상담 기록)에는 남은 접수 — "전달됐어요"라고 하지 않음(11-27)
+const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
+// 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
+const LEAD_FAIL = { ko: '죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 1877-6901로 연락 주세요.', en: 'Sorry, your request could not be delivered just now. Please send it again in a moment or call us at 1877-6901.' };
+const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
+// 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
+const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.sheet === 'ok') ? 'stored' : 'pending');
+// 판단은 챗봇 답의 '마지막 줄'이 표시 줄과 정확히 같을 때만 — 모델이 문장 안에서 인용하거나 손님이 붙여 넣은 문구로 잘못 판단하지 않게
+// (예전의 "접수됐어요" 같은 문장 판단은 모델이 접수 없이 말해도 걸려서 쓰지 않음)
+const LEAD_MARKS = [...Object.values(LEAD_MARK), ...Object.values(LEAD_MARK_STORED)];
+const endsWithLeadMark = (s) => { const ls = String(s || '').trim().split('\n'); return LEAD_MARKS.includes(ls[ls.length - 1].trim()); };
+// 담당자 알림까지 간 접수 표시만(알림은 실패하고 기록에만 남은 'stored' 표시는 아님) — 실패 뒤 재전송을 막지 않으려고(테스터 G18)
+const endsWithSentMark = (s) => { const ls = String(s || '').trim().split('\n'); return Object.values(LEAD_MARK).includes(ls[ls.length - 1].trim()); };
+const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료|추가 정보 접수 완료|변경 요청 전달 완료|변경 요청 접수 완료|Your request has been sent|Your request has been received\. Our staff will check)/g;   // 모델이 직접 쓴 표시 문구는 ✅만 뗌(문장은 살리고, 표시 줄로는 못 보이게 — 서버만 붙임)
+
+// 담당자 알림이 실제로 가지 않았는데 모델이 "담당자에게 전달했어요"라고 쓴 부분 → 기록에 남은 사실대로(5차 검수: 실제 전달 여부와 손님 답 일치)
+const DELIVERED_CLAIM = /담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|잘\s?|모두\s?)?(?:전달|전송)(?:했|됐|드렸|되었|해\s?드렸|해\s?두었|해\s?뒀)(?:어요|습니다|어|다)?/g;
+const fixDeliveredClaim = (s) => String(s).replace(DELIVERED_CLAIM, '담당자가 확인할 수 있게 접수해 두었어요');
+
+// 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
+const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
+const CHANGE_FIELD = /시간|시각|\d{1,2}\s*시|오전|오후|날짜|일정|\d{1,2}\s*월|\d{1,2}\s*일|요일|장소|주소|위치|메뉴|음료|\d{1,2}\s*종|수량|인분|인원|\d+\s*(명|잔|개)/;
+const CHANGE_EN = /\b(change|reschedul\w*|move|switch|instead|postpone|push back|bring forward)\b/i;
+const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|people|guests?|cups?|\d{1,2}\s?(am|pm)|\d{1,2}:\d{2})\b/i;
+// 묻기만 하는 말("메뉴 바꿀 수 있나요?", "날짜 변경도 가능한가요?", "시간 변경하면 추가 비용 있나요?")은 변경 요청이 아님 — 바꿀 값(숫자·"○○(으)로")이 없는 질문은 뺌
+// ("14시에서 17시로 변경 가능할까요?"처럼 바꿀 값이 있으면 질문 모양이어도 변경 요청)
+const isQuestion = (s) => /[?？]\s*$|(나요|가요|까요|ㄹ까요|을까요|는지요?|can i|could i|is it possible|how much)[\s.!~]*$/i.test(String(s || '').trim());
+const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''));
+const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
+// 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
+const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
+// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
+// (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
+const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
+function alreadyDelivered(messages) {
+  const lastIdx = messages.map((m) => m.role).lastIndexOf('user');
+  if (lastIdx < 0) return false;
+  const key = sameText(messages[lastIdx].content);
+  if (key.length < 10) return false;
+  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
+}
+
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
