@@ -260,5 +260,16 @@ function stripCatering(reply, type) {
   return { reply: out, hit };
 }
 
-module.exports = { cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
+// 목적은 한 번만 물음(12-02 사용자 결정): 앞서 목적 질문을 보냈는데도 분류가 '모호'면 다시 묻지 않고 이어서 진행
+// 회사·브랜드·행사 목적의 차량 렌탈 말이 있으면 행사 렌탈, 그 밖은 기본 상담(케이터링) 흐름
+function askedPurpose(botTexts) {
+  const heads = [ASK_PURPOSE.ko, ASK_PURPOSE.en].map((q) => q.split('\n')[0]);
+  return (botTexts || []).some((t) => heads.some((h) => String(t || '').includes(h)));
+}
+function afterAskType(userTexts) {
+  const s = (userTexts || []).join(' ');
+  return /렌탈|렌트|대여|빌리|빌려|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s) ? 'rental_event' : 'catering';
+}
+
+module.exports = { askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
   inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime };

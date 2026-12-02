@@ -250,6 +250,19 @@ test('모호한 문의: 목적을 한 번 정해진 질문으로 확인하고(�
   assert.equal(next.body.state.type, 'rental_event');
 });
 
+test('목적 질문은 한 번만(12-02 사용자 결정, 테스터 G24-7): 물은 뒤에도 분류가 모호면 다시 묻지 않고 이어서 진행', async () => {
+  const first = await run({ messages: [U('회사 행사로 차량만 하루 렌탈하고 싶어요')], script: [text('TYPE: unclear')] });
+  assert.match(first.reply, /어떤 목적으로 문의 주셨는지/);
+  const conv = [U('회사 행사로 차량만 하루 렌탈하고 싶어요'), A(first.reply), U('그냥 차량만 하루 쓰려고요')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), tool('note_inquiry', { purpose: '회사 행사 차량 렌탈' }), text('행사 일자와 장소를 알려 주시겠어요?')] });
+  assert.equal(r.body.state.type, 'rental_event');
+  assert.equal(r.meta.inquiry.afterAsk, 'rental_event');
+  assert.doesNotMatch(r.reply, /어떤 목적으로|목적을/);
+  // 렌탈 말이 없으면 기본 상담 흐름으로
+  assert.equal(inquiry.afterAskType(['차만 빌려서 저희 상품을 팔고 싶어요', '음 아직 잘 모르겠어요']), 'catering');
+  assert.equal(inquiry.askedPurpose(['안녕하세요']), false);
+});
+
 test('밥차: 가격을 만들지 않고 정보 수집 뒤 담당자 확인으로 연결', async () => {
   const r = await run({ messages: [U('밥차 문의드려요. 300명 점심이요')], script: [text('TYPE: meal'), tool('note_inquiry', { headcount: '300명', hours: '점심' }), text('밥차는 담당자가 조건을 확인해서 안내드려요. 행사 일자와 장소를 알려 주시겠어요?\n**합계 3,000,000원**')] });
   assert.equal(r.body.state.type, 'meal');

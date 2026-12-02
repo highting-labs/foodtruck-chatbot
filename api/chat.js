@@ -118,6 +118,11 @@ module.exports = async function handler(req, res) {
         if (t && !(t === 'unclear' && pl.keep && pl.keep !== 'unclear')) inqType = t;
       }
       if (pl.rule) meta.inquiry = { rule: pl.rule, before: stateType0 };
+      // 목적 질문을 이미 한 번 했으면 다시 묻지 않음(12-02 사용자 결정, 테스터 G24-7: 1·2턴 두 번 물음)
+      if (inqType === 'unclear' && inquiry.askedPurpose(messages.filter((m) => m.role === 'assistant').map((m) => m.content))) {
+        inqType = inquiry.afterAskType(allUserTexts);
+        meta.inquiry = Object.assign({}, meta.inquiry, { afterAsk: inqType });
+      }
       if (inqType !== 'catering') meta.inquiryType = inqType;
     }
     if (inqType !== 'catering') {
