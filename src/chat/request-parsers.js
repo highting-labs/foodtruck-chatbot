@@ -1,0 +1,104 @@
+// src/chat/request-parsers.js — 손님 말에서 음료 구성·추가 메뉴 찾기, 음료 고르기 화면 데이터
+// api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
+const { BASIC_MENU } = require('../menu/basic-menu.js');
+const { CLASSIC_DRINKS } = require('../knowledge/knowledge.js');
+
+// 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
+// 반환: { count, names(음료 26종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
+const STD_DRINK_COUNTS = [2, 4, 7, 15];
+// 손님 희망 음료 목록(이슈 #87): 메뉴판 음료 목록과 따로, 손님 말을 차례대로 다시 읽어 최신 구성을 만듦
+// - 메뉴판에 없는 음료(초코라떼·딸기라떼 등)도 손님 표현 그대로 보존(제공 가능 여부는 담당자 확인)
+// - 여러 개를 한 번에 말하면 전체 재지정, "○○도 추가"는 추가, "○○ 빼고/빼 주세요"는 삭제, "○○ 대신 △△"·"○○를 △△로 바꿔"는 교체
+// - 가격 기준만 바꾸는 말("베이직세트 가격 기준으로")은 목록을 바꾸지 않음
+const DRINK_SUFFIX = /(라떼|티|차|에이드|아메리카노|커피|초코|스무디|주스|쥬스|모카|마끼아또|마키아토|코코아|에스프레소|프라페|쉐이크|셰이크|요거트|밀크티|캐모마일|아인슈페너|콜드브루|카푸치노|식혜|수정과|뱅쇼|레모네이드)$/;
+const NOT_DRINK = /^(커피|음료|차|커피차|커피음료|세트|커피세트|티|녹차세트|분식|간식)$/;
+const DRINK_SET = new Set(CLASSIC_DRINKS.map((d) => d.replace(/\(.*?\)/g, '')));
+const PARTICLE = /(이랑|하고|까지|으로|에도|에서|이요|로|랑|와|과|도|를|을|는|은|이|가|만|요|고)$/;
+function drinkTokens(t) {
+  const out = [];
+  for (let w of String(t || '').split(/[\s,，、·/()\[\]]+|그리고|및/)) {
+    w = w.replace(/[.!?~"'“”‘’]/g, '').trim();
+    for (let k = 0; k < 2 && w.length > 2 && !DRINK_SET.has(w) && !DRINK_SUFFIX.test(w); k++) w = w.replace(PARTICLE, '');
+    if (!w || NOT_DRINK.test(w) || /세트$|\d/.test(w)) continue;
+    if (DRINK_SET.has(w) || (w.length >= 3 && DRINK_SUFFIX.test(w)) || /^(녹차|홍차|식혜)$/.test(w)) { if (!out.includes(w)) out.push(w); }
+  }
+  return out;
+}
+// 메뉴판 세트의 기본 구성으로 돌아오는 말("베이직 7종 전체로 할게요", "기본 구성으로 해 주세요") — 비표준 희망 구성을 지움(5차 검수 #87)
+const STD_SET_COUNT = { 실속: 2, 간편: 4, 베이직: 7, 클래식: 15 };
+const DRINK_RESET = /(실속|간편|베이직|클래식)\s?(?:세트)?[^.?!\n]{0,15}?(?:기본|표준|원래|전체|전부|그대로|다\s?(?:넣|포함|해))|(?:기본|원래|표준)\s?(?:구성|음료|세트)\s?(?:으로|대로|그대로)|(\d{1,2})\s?종\s?(?:전체|전부|다|그대로|기본)/;
+function drinkRequest(userTexts) {
+  const texts = (userTexts || []).map((t) => String(t || ''));
+  let count = 0, said = '', names = [], base = null, mods = [];   // base: 기본 구성으로 돌아온 세트, mods: 그 기본 구성에서 바꾼 것
+  for (const t of texts) {
+    const rs = t.match(DRINK_RESET);
+    const resetSet = rs && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t) && (rs[1] || (rs[2] ? Object.keys(STD_SET_COUNT).find((k) => STD_SET_COUNT[k] === Number(rs[2])) : (count || names.length ? 'cur' : null)));   // "6종 다 넣어"처럼 비표준 가짓수는 복귀 아님
+    if (resetSet) { base = resetSet === 'cur' ? base : resetSet; count = 0; names = []; mods = []; said = ''; continue; }
+    const found = drinkTokens(t);
+    // 기본 구성으로 돌아온 뒤 음료를 바꾸면 다시 희망 구성(기본 구성에서 바꾼 것만 기록 — 기본 구성 음료는 계절마다 달라 서버가 목록을 만들지 않음)
+    if (base && !count && !names.length && found.length) {
+      const sw = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+      const a = sw ? drinkTokens(sw[1])[0] : null, b = sw ? drinkTokens(sw[2])[0] : null;
+      if (a && b) { mods.push(`${a} → ${b}`); said = t; continue; }
+      if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { mods.push(...found.map((n) => `${n} 빼기`)); said = t; continue; }
+      if (/추가|더\s?(넣|해)|넣어|포함/.test(t)) { mods.push(...found.map((n) => `${n} 추가`)); said = t; continue; }
+    }
+    // 이미 음료 요청이 있는 대화면 "6종으로 늘려 주세요"처럼 가짓수만 말해도 반영
+    const hasCount = /음료|커피|세트|실속|간편|베이직|클래식|라떼|에이드|티\b|차\b|종류/.test(t) || found.length || (count || names.length);
+    let countHere = false;   // 이 말에 가짓수가 들어 있는지 — 없으면 아래 삭제·추가·재지정 뒤 가짓수를 목록에 맞춤
+    if (hasCount) for (const m of t.matchAll(/(\d{1,2})\s?(?:종|가지)/g)) { const n = Number(m[1]); if (n > 1 && n < 30 && !STD_DRINK_COUNTS.includes(n)) { count = n; said = t; countHere = true; } }
+    if (!found.length) continue;
+    // 손님이 가짓수 없이 목록만 줄이거나 늘리거나 다시 정하면 가짓수도 그 목록 수로(테스터 G10-112B·112D: "초코라떼는 빼 주세요" 뒤에도 '5종'·가짓수 확인 필요로 남음)
+    const matched = count > 0 && names.length === count;
+    const follow = () => { if (!countHere && count && (matched || !names.length)) count = names.length; };
+    const swap = t.match(/(\S+?)\s?(?:대신(?:에)?|말고)\s?(\S+?)(?:으로|로)?(?:\s|$|[,.!?])/) || t.match(/(\S+?)(?:을|를)\s?(\S+?)(?:으로|로)\s?(?:바꿔|변경|교체)/);
+    const swapFrom = swap ? drinkTokens(swap[1])[0] : null, swapTo = swap ? drinkTokens(swap[2])[0] : null;
+    if (swapFrom && swapTo) { const i = names.indexOf(swapFrom); if (i >= 0) names[i] = swapTo; else if (!names.includes(swapTo)) names.push(swapTo); said = t; continue; }
+    if (/빼\s?(고|주|줘|도|면)|빼요|제외|없이|빼서/.test(t)) { names = names.filter((n) => !found.includes(n)); follow(); said = t; continue; }
+    if (/추가|더\s?(넣|해)|넣어|포함/.test(t) && names.length) { found.forEach((n) => { if (!names.includes(n)) names.push(n); }); follow(); said = t; continue; }
+    if (found.length >= 2) { const had = names.length > 0; names = found; if (!countHere && count && had) count = names.length; said = t; continue; }   // 여러 개를 한 번에 말함 = 전체 재지정
+    if (!names.length && count) { names = found; said = t; }
+  }
+  if (!count && base && mods.length) {   // 기본 구성에서 음료를 바꿈 — 가짓수는 기본 + 추가 − 빼기
+    const n = STD_SET_COUNT[base] + mods.filter((m) => / 추가$/.test(m)).length - mods.filter((m) => / 빼기$/.test(m)).length;
+    return { count: n, names: [], said, mismatch: false, base, mods };
+  }
+  if (!count) return null;
+  // 손님이 말한 가짓수와 적은 음료 수가 다르면 임의로 채우거나 빼지 않고 그대로 두고 표시만(담당자 확인)
+  return { count, names, said, mismatch: names.length > 0 && names.length !== count };
+}
+
+// 손님 말에 나온 추가 요청 메뉴(기본 메뉴판 밖) 이름들 — 접수 알림 표시용
+// "꿀고구마라떼"(클래식 음료) 속 "고구마라떼"처럼 다른 말의 일부는 빼고, 기본 메뉴와 괄호 앞 이름이 같은 것("아츄(젤라또)")은 괄호 속 말도 같이 나와야 봄
+function extrasSaid(extras, userTexts) {
+  const out = [];
+  const texts = (userTexts || []).map((t) => String(t || ''));
+  for (const x of extras || []) {
+    const full = x.name.replace(/\s+/g, ''), base = full.replace(/\(.*$/, ''), inner = (full.match(/\(([^)]*)\)/) || [])[1];
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
+    const re = new RegExp('(?<![가-힣])' + [...base].map(esc).join('\\s?'));
+    const sharedBase = BASIC_MENU.some((b) => b.replace(/\s+/g, '').replace(/\(.*$/, '') === base);   // 기본 메뉴(아츄(스쿱))와 괄호 앞 이름이 겹침
+    const hit = texts.some((t) => (x.cat === '뷔페' ? /뷔페/.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
+    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페' : x.name);
+  }
+  return [...new Set(out)];
+}
+
+// 커피 세트(2·4·7종) 견적에서 음료 구성을 묻는 답 → { kind:'drinks', count, defaults, options }
+function drinkPicker(reply) {
+  const t = String(reply || '');
+  if (!/음료는 기본 구성|바꾸고 싶은 음료|원하시는 음료로|음료를 골라|음료 구성/.test(t) || !/\?|말씀해 주세요|정하셔도/.test(t)) return null;
+  const m = t.match(/\(커피음료\s*(7)종\)[^\n]*\n\s*└\s*([^\n]+)/);   // 베이직(7종)만 — 2종은 변경 불가, 4종은 담당자 확인(사용자 결정 11-27)
+  if (!m) return null;
+  const count = Number(m[1]);
+  const base = (x) => x.replace(/\(아이스\)/g, '').trim();
+  const line = m[2].includes('기본') ? m[2].split(/기본[:：]?/).pop() : m[2];   // "15종 중 7가지 선택 (기본: …)" → 기본 뒤만
+  const defaults = line.replace(/[()*]/g, ' ').split(/[·,/]/).map((x) => x.trim()).filter((x) => x && x.length <= 14)
+    .map((x) => (base(x) === '아이스티' ? '복숭아아이스티' : x))   // 아이스티는 복숭아 하나뿐이라 합침(레몬 등이 생기면 따로 구분)
+    .map((x) => CLASSIC_DRINKS.find((c) => base(c) === base(x)) || x);   // "아샷추" → 목록 이름 "아샷추(아이스)"
+  const options = [...new Set([...defaults, ...CLASSIC_DRINKS])];
+  return { kind: 'drinks', count, defaults: defaults.slice(0, count), options };
+}
+
+module.exports = { STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker };

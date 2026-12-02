@@ -47,7 +47,7 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 | 알림(Slack 등) | `src/notification/` |
 | 보드·시트 등 외부 연동 | `src/integrations/` |
 | 공통 함수(날짜·호출 제한 등) | `src/utils/` |
-| 대화 처리 로직 | 지금은 `api/chat.js` 안 → 4단계부터 `src/chat/` |
+| 대화 처리 로직 | `src/chat/`(연락처 카드·접수 표시·손님 말 해석·답 보정 등). 요청 처리 흐름(`handler`)은 아직 `api/chat.js` — 4단계에서 옮기는 중 |
 | 시험 | `test/<주제>.test.js` |
 | 운영 점검 SQL·자동화 | `scripts/` |
 | 문서 | `docs/{architecture,policies,guides,research,qa}/` |
