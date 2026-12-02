@@ -1,6 +1,6 @@
 # ai-research — 사내 AI 전환 PoC (운영 코드와 분리)
 
-운영 챗봇(`api/`, `lib/`)은 고치지 않는다. 이 폴더는 사이트에 올라가지 않는다(`.vercelignore`). 문서는 `docs/ai-research/`.
+운영 챗봇(`api/`, `lib/`)은 고치지 않는다. 이 폴더는 사이트에 올라가지 않는다(`.vercelignore`). 문서는 `docs/research/ai-research/`.
 
 | 경로 | 내용 |
 |---|---|

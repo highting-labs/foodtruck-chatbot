@@ -6,7 +6,7 @@
 
 ## ✅ A. 연락처 수집 + 직원 알림 — **완료(구현됨)**
 - 챗봇이 상담 끝에 **성함(회사명) + 연락처**를 받으면, 담당자에게 **문자(LMS)로 자동 전달**.
-- 구조: 챗봇이 `submit_lead` 도구 호출 → [lib/lead-notify.js](lib/lead-notify.js)가 솔라피(SOLAPI)로 문자 발송.
+- 구조: 챗봇이 `submit_lead` 도구 호출 → [lib/lead-notify.js](../../lib/lead-notify.js)가 솔라피(SOLAPI)로 문자 발송.
 - ⚠️ **작동 조건**: Vercel에 아래 환경변수가 있어야 문자가 실제로 나감. (없으면 대화상 접수는 되지만 문자 미발송)
   - `SOLAPI_API_KEY`, `SOLAPI_API_SECRET`, `SOLAPI_SENDER`(발신번호), `ALERT_TO`(직원 수신번호)
   - 이미 기존 견적폼(api/notify.js)에서 쓰던 값 → **Preview 환경에도 적용돼 있는지 확인 필요**.
@@ -15,7 +15,7 @@
 
 ## 🟡 B. 리드 자동저장 (구글시트) — **✅ 코드 구현·배포 완료 / 시트 세팅만 남음 (2026-08-11)**
 - 구현: `lib/sheet-log.js`(SHEET_WEBHOOK_URL로 append) + `api/notify.js`(선택형) + `api/chat.js`(대화형)에서 저장.
-- 남은 것: 사장님이 구글시트+Apps Script 웹앱 만들고 `SHEET_WEBHOOK_URL` 환경변수 등록 → 재배포. **가이드: [리드저장_구글시트_설정.md](리드저장_구글시트_설정.md)**
+- 남은 것: 사장님이 구글시트+Apps Script 웹앱 만들고 `SHEET_WEBHOOK_URL` 환경변수 등록 → 재배포. **가이드: [google-sheet-lead-setup.md](../guides/google-sheet-lead-setup.md)**
 - env 없으면 저장은 건너뛰고 문자 알림은 그대로(안전). 세팅 후 E2E 테스트 예정.
 - (아래는 원래 Supabase 계획 — 규모 커지면 이관 고려)
 
@@ -44,7 +44,7 @@
 2. `leads` 테이블 생성(위 컬럼).
 3. 프로젝트의 **URL + service_role 키**를 Vercel 환경변수로 등록
    (`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`).
-4. [api/chat.js](api/chat.js)의 `submit_lead` 처리부에서 문자 발송과 **동시에** Supabase에 insert.
+4. [api/chat.js](../../api/chat.js)의 `submit_lead` 처리부에서 문자 발송과 **동시에** Supabase에 insert.
    → 즉 A와 같은 지점에서 "문자 보내기 + DB 저장"을 함께 실행하면 됨.
 5. (선택) Supabase 대시보드에서 바로 리드 목록 조회, 또는 관리자 페이지 별도 제작.
 

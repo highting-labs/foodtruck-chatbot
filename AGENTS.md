@@ -1,0 +1,75 @@
+# AGENTS.md — 푸드트럭하우스 견적 챗봇
+
+AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 먼저 읽는다. Claude 전용 메모는 `CLAUDE.md`.
+
+## 1. 작업 전에 읽을 것
+1. 이 문서
+2. `docs/architecture/restructure-plan.md` — 파일 역할·의존 관계·구조 개선 단계(지금 몇 단계인지)
+3. `docs/policies/README.md` — 가격·운영 정책의 원본 위치(값을 어디서 고치는지)
+4. 맡은 이슈 본문과, 같은 파일을 고치는 **열린 PR** (`gh pr list`) — 충돌 피하기
+5. 대화 동작을 바꾸면 `lib/knowledge.js`의 같은 주제 규칙
+
+## 2. 절대 규칙
+- **금액은 AI가 만들지 않는다.** 모든 금액은 `calculate_quote`(= `lib/quote-engine.js` → `lib/quote-calc.js`)로만.
+- **가격을 저장소에 적지 않는다.** 원본은 행사 보드 견적 메뉴판. 계산 기준은 `lib/quote-calc.js` `RULES`.
+- **확인되지 않은 운영 정책·사진·수치를 만들지 않는다.** PR 본문 "확인되지 않은 운영 정책"에 적고 담당자 확인으로 둔다.
+- 키·토큰은 Vercel 환경변수로만. 코드·문서·PR·로그에 값을 쓰지 않는다(변수 이름만).
+- 실제 고객 정보·대화 원문을 시험·문서·커밋에 쓰지 않는다.
+- 시험·검수에서 실제 운영 알림(Slack·문자·시트)을 보내지 않는다. 시험은 바깥 주소를 모두 가짜로.
+- Vercel 주소를 바꾸지 않는다: `/api/chat`·`/api/menu`·`/api/notify`, `/lib/quote-calc.js`(브라우저가 직접 읽음), 루트 이미지 주소(`/menu-*-chat.jpg` 등).
+
+## 3. 브랜치·PR
+- 흐름: `종류/짧은-설명` 브랜치 → **dev 대상 PR** → 사용자가 dev 머지 → dev → main PR → 사용자가 main 머지 = 운영 배포.
+- 종류: `feat`·`fix`·`refactor`·`chore`·`docs`. 작업 하나에 브랜치 하나, PR 하나에 목적 하나.
+- PR 제목: `이모지 종류: 설명` (✨ feat · 🐛 fix · ♻️ refactor · 🔧 chore · 📝 docs).
+- PR 본문: 무엇을·왜 / 어떻게 검증했는지와 결과 / 검증 못 한 것 / 확인되지 않은 운영 정책 / 관련 이슈.
+- 머지·운영 배포는 사람만. 에이전트는 `gh pr merge`·PR 닫기·force push를 하지 않는다.
+- 이미 머지된 PR 브랜치에 이어 push하지 않는다(`gh pr view N --json state`로 확인 → 머지됐으면 새 브랜치·새 PR).
+- 리뷰 반영은 같은 브랜치에 새 커밋(amend·force push 없음).
+
+## 4. 역할
+| 역할 | 하는 일 |
+|---|---|
+| 기술 리드(검수·배정) | 이슈 작성·우선순위, PR 검수, 머지 판단 요청 |
+| 리뷰어 | 코드 리뷰 코멘트 |
+| 디벨로퍼 | 구현, 시험, 여러 변경 조율, PR 작성 |
+| 테스터 | 시험장(`foodtruck-chatbot-test`)에서 실제 모델 대화 검수 — 요청받은 시나리오만 |
+| 사용자(사람) | 운영 정책 결정, dev·main 머지, 배포 |
+
+## 5. 새 파일 두는 곳
+| 만들려는 것 | 위치(지금) | 구조 개선 2단계 뒤 |
+|---|---|---|
+| Vercel 서버 함수(새 주소) | `api/<이름>.js` | 같음 |
+| 견적 계산·검증 | `lib/` | `src/quote/` |
+| 문의 유형·상담 상태·연락처 | `lib/` | `src/inquiry/` |
+| 메뉴 데이터 | `lib/` | `src/menu/` |
+| 시스템 프롬프트·안내 규칙 | `lib/knowledge.js` | `src/knowledge/` |
+| 알림(Slack 등) | `lib/` | `src/notification/` |
+| 보드·시트 등 외부 연동 | `lib/` | `src/integrations/` |
+| 공통 함수 | `lib/` | `src/utils/` |
+| 대화 처리 로직 | `api/chat.js` 안 | `src/chat/` (4단계) |
+| 시험 | `test/<주제>.test.js` | 같음 |
+| 운영 점검 SQL·자동화 | `scripts/` | 같음 |
+| 문서 | `docs/{architecture,policies,guides,research,qa}/` | 같음 |
+| 로컬 LLM·RAG 실험 | `ai-research/` (배포 제외) | 같음 |
+- 파일·폴더 이름은 영어 소문자 kebab-case. 문서도 같음.
+- 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 구조 개선 3단계 전까지 루트 기존 규칙(`<주제>-chat.jpg` + `<주제>-zoom.jpg`)을 따르고, 새 이미지는 추가 전에 위치를 PR에서 정한다.
+
+## 6. 시험과 완료 기준
+- 문법: 바꾼 JS마다 `node --check <파일>`
+- 전체 시험: `node --test test/` — 전부 통과해야 PR. 시험은 바깥 서비스를 모두 가짜로 쓴다.
+- 버그 수정: 재현 시험을 먼저 쓰고, **수정 전 코드에서 실패**하는 것을 확인.
+- 대화 동작 변경: 관련 시험 추가 + 필요하면 테스터 통합 시나리오 1건. 이미 검증된 기능을 반복 수동 검수하지 않는다.
+- 견적 규칙 변경: 대표 케이스 3개(최소 미달 / 확정가 / 큰 행사 범위) 재계산.
+- 완료 = 시험 통과 + PR 본문 작성(검증·남은 일·확인 대기 정책) + 열린 PR과 충돌 없음.
+
+## 7. 구조 한눈에
+```
+api/chat.js ── 대화 처리(모델 호출·도구 루프·답 보정·접수)
+   ├ lib/knowledge.js        시스템 프롬프트
+   ├ lib/quote-engine.js ─ lib/quote-calc.js(계산 규칙, 브라우저 공용) · lib/menu-source.js(보드 메뉴판)
+   ├ lib/inquiry.js · lib/contact.js   문의 유형·상담 상태·연락처
+   └ lib/lead-notify.js · slack-alert.js · sheet-log.js · chat-log.js · capacity.js · rate-limit.js
+index.html ── 빠른 견적 + 대화 상담 화면
+```
+자세한 표는 `docs/architecture/restructure-plan.md` §1.
