@@ -5,13 +5,13 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 ## 1. 작업 전에 읽을 것
 1. 이 문서
 2. `docs/architecture/restructure-plan.md` — 파일 역할·의존 관계·구조 개선 단계(지금 몇 단계인지)
-3. `docs/policies/README.md` — 가격·운영 정책의 원본 위치(값을 어디서 고치는지)
+3. `docs/policies/README.md` — 가격·운영 정책의 원본 위치(값을 어디서 고치는지), `docs/policies/status.md` — 실무 정책별 상태(확정은 다시 묻지 않고, 확인 대기·자료 대기는 만들지 않음)
 4. 맡은 이슈 본문과, 같은 파일을 고치는 **열린 PR** (`gh pr list`) — 충돌 피하기
 5. 대화 동작을 바꾸면 `src/knowledge/knowledge.js`의 같은 주제 규칙
 
 ## 2. 절대 규칙
 - **금액은 AI가 만들지 않는다.** 모든 금액은 `calculate_quote`(= `src/quote/quote-engine.js` → `src/quote/quote-calc.js`)로만.
-- **가격을 저장소에 적지 않는다.** 원본은 행사 보드 견적 메뉴판. 계산 기준은 `src/quote/quote-calc.js` `RULES`.
+- **가격을 저장소에 적지 않는다.** 원본은 행사 보드 견적 메뉴판. 계산 기준은 `src/quote/quote-calc.js` `RULES`. 예외: 계산하지 않고 안내만 하는 기업 렌탈 비용은 `src/inquiry/inquiry.js` `WRAP_RENTAL` 한 곳(12-02 결정).
 - **확인되지 않은 운영 정책·사진·수치를 만들지 않는다.** PR 본문 "확인되지 않은 운영 정책"에 적고 담당자 확인으로 둔다.
 - 키·토큰은 Vercel 환경변수로만. 코드·문서·PR·로그에 값을 쓰지 않는다(변수 이름만).
 - 실제 고객 정보·대화 원문을 시험·문서·커밋에 쓰지 않는다.

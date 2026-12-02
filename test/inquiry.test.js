@@ -263,3 +263,18 @@ test('케이터링 회귀: 단서 없는 보통 문의는 분류 호출 없이 �
   assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
   assert.equal(r.body.state, undefined);
 });
+
+test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌탈 상담에만 안내하고 다른 유형에는 금액이 없음', () => {
+  const rental = inquiry.systemFor('rental_event');
+  assert.match(rental, /1일 1,000,000원/);
+  assert.match(rental, /랩핑 비용 3,500,000원이 따로/);
+  assert.match(rental, /최소 2주 전/);
+  assert.match(rental, /합계는 계산하지 않습니다/);
+  assert.match(rental, /사례 사진은 아직 없으니/);
+  for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /1,000,000원|3,500,000원/, t);
+  assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /1,000,000원|3,500,000원/);
+  // 렌탈 금액 안내 줄은 케이터링 누출로 지워지지 않음
+  const r = inquiry.stripCatering('차량 렌탈은 1일 1,000,000원이고, 랩핑을 원하시면 랩핑 비용 3,500,000원이 따로 들어요.', 'rental_event');
+  assert.equal(r.hit, false);
+  assert.match(r.reply, /3,500,000원/);
+});
