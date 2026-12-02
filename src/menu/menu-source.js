@@ -1,7 +1,7 @@
-// lib/menu-source.js
+// src/menu/menu-source.js
 // ★ 메뉴·가격·출장비·기타비용의 원본 = 보드 견적 메뉴판(quote_menus) 하나.
 //   홈페이지는 원가를 뺀 공개용 보기(site_menus)를 읽는다. 보드에서 가격을 고치면 빠른 견적·대화 상담이 같이 바뀐다.
-//   연결이 안 될 때만 lib/menu-snapshot.json(마지막 사본)으로 동작한다 — 사이트가 멈추지 않게.
+//   연결이 안 될 때만 src/menu/menu-snapshot.json(마지막 사본)으로 동작한다 — 사이트가 멈추지 않게.
 
 const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabase.co';          // 운영 보드 DB
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds'; // 공개용(publishable) 키 — 원래 공개해도 되는 키
@@ -76,7 +76,7 @@ function build(rows, source) {
       continue;
     }
     if (r.type !== 'menu' || r.unit_price == null) continue;
-    // 기본 응대 메뉴(엑셀)에 없는 보드 메뉴 = 추가 요청 메뉴: 소개·견적에서 빼고 이름만 따로 둠(담당자 확인으로 넘김 — lib/basic-menu.js)
+    // 기본 응대 메뉴(엑셀)에 없는 보드 메뉴 = 추가 요청 메뉴: 소개·견적에서 빼고 이름만 따로 둠(담당자 확인으로 넘김 — src/menu/basic-menu.js)
     if (!isBasic(r.name)) { extras.push({ name: r.name, cat: r.category }); continue; }
     const ci = catInfo(r.category);
     if (!cats.find(c => c.cat === r.category)) cats.push({ cat: r.category, label: ci.label, min: ci.min });

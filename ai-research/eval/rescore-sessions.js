@@ -7,8 +7,8 @@ const fs = require('fs');
 const path = require('path');
 globalThis.fetch = async () => { throw new Error('blocked'); };
 const ROOT = path.join(__dirname, '..', '..');
-const { getMenuData, menuPromptText } = require(path.join(ROOT, 'lib', 'menu-source.js'));
-const { SYSTEM_KNOWLEDGE } = require(path.join(ROOT, 'lib', 'knowledge.js'));
+const { getMenuData, menuPromptText } = require(path.join(ROOT, 'src', 'menu', 'menu-source.js'));
+const { SYSTEM_KNOWLEDGE } = require(path.join(ROOT, 'src', 'knowledge', 'knowledge.js'));
 
 const won = (s) => (String(s).match(/\d{1,3}(?:,\d{3})+|\d+\s*만\s*원/g) || [])
   .map((x) => (/만/.test(x) ? Number(x.replace(/\D/g, '')) * 10000 : Number(x.replace(/,/g, ''))));

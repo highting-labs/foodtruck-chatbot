@@ -9,7 +9,7 @@ Object.assign(process.env, {
 });
 delete process.env.SLACK_WEBHOOK_LEAD;
 const handler = require('../api/chat.js');
-const inquiry = require('../lib/inquiry.js');
+const inquiry = require('../src/inquiry/inquiry.js');
 
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 let tid = 0;

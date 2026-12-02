@@ -1,15 +1,15 @@
 // test/menu-off.test.js — 보드 견적 메뉴판에서 커피 세트 하나가 꺼져 있을 때(12-01 운영: 실속세트 사용 안 함)의 동작
-// 메뉴 데이터 흐름: 보드 DB quote_menus(사용 중인 것만) → 보기 site_menus → lib/menu-source.js getMenuData → /api/menu·챗봇 메뉴판 글·견적 계산(findMenu)
+// 메뉴 데이터 흐름: 보드 DB quote_menus(사용 중인 것만) → 보기 site_menus → src/menu/menu-source.js getMenuData → /api/menu·챗봇 메뉴판 글·견적 계산(findMenu)
 // 가격은 메뉴판에서만 읽는다. 꺼진 세트는 코드가 가격을 대신 만들어 내지 않는다.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
 Object.assign(process.env, { ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1' });
-const rows = require('../lib/menu-snapshot.json').rows.filter((r) => !/^실속세트/.test(r.name));   // 실속세트가 빠진 실시간 메뉴판
+const rows = require('../src/menu/menu-snapshot.json').rows.filter((r) => !/^실속세트/.test(r.name));   // 실속세트가 빠진 실시간 메뉴판
 
 const handler = require('../api/chat.js');
-const { calculateQuote } = require('../lib/quote-engine.js');
-const { getMenuData, menuPromptText } = require('../lib/menu-source.js');
+const { calculateQuote } = require('../src/quote/quote-engine.js');
+const { getMenuData, menuPromptText } = require('../src/menu/menu-source.js');
 
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });

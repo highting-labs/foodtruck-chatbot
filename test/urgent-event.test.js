@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { urgentEventDays } = require('../lib/urgent-event.js');
+const { urgentEventDays } = require('../src/utils/urgent-event.js');
 
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test', RL_OFF: '1',

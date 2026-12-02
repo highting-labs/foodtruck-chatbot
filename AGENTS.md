@@ -7,16 +7,16 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 2. `docs/architecture/restructure-plan.md` — 파일 역할·의존 관계·구조 개선 단계(지금 몇 단계인지)
 3. `docs/policies/README.md` — 가격·운영 정책의 원본 위치(값을 어디서 고치는지)
 4. 맡은 이슈 본문과, 같은 파일을 고치는 **열린 PR** (`gh pr list`) — 충돌 피하기
-5. 대화 동작을 바꾸면 `lib/knowledge.js`의 같은 주제 규칙
+5. 대화 동작을 바꾸면 `src/knowledge/knowledge.js`의 같은 주제 규칙
 
 ## 2. 절대 규칙
-- **금액은 AI가 만들지 않는다.** 모든 금액은 `calculate_quote`(= `lib/quote-engine.js` → `lib/quote-calc.js`)로만.
-- **가격을 저장소에 적지 않는다.** 원본은 행사 보드 견적 메뉴판. 계산 기준은 `lib/quote-calc.js` `RULES`.
+- **금액은 AI가 만들지 않는다.** 모든 금액은 `calculate_quote`(= `src/quote/quote-engine.js` → `src/quote/quote-calc.js`)로만.
+- **가격을 저장소에 적지 않는다.** 원본은 행사 보드 견적 메뉴판. 계산 기준은 `src/quote/quote-calc.js` `RULES`.
 - **확인되지 않은 운영 정책·사진·수치를 만들지 않는다.** PR 본문 "확인되지 않은 운영 정책"에 적고 담당자 확인으로 둔다.
 - 키·토큰은 Vercel 환경변수로만. 코드·문서·PR·로그에 값을 쓰지 않는다(변수 이름만).
 - 실제 고객 정보·대화 원문을 시험·문서·커밋에 쓰지 않는다.
 - 시험·검수에서 실제 운영 알림(Slack·문자·시트)을 보내지 않는다. 시험은 바깥 주소를 모두 가짜로.
-- Vercel 주소를 바꾸지 않는다: `/api/chat`·`/api/menu`·`/api/notify`, `/lib/quote-calc.js`(브라우저가 직접 읽음), 루트 이미지 주소(`/menu-*-chat.jpg` 등).
+- Vercel 주소를 바꾸지 않는다: `/api/chat`·`/api/menu`·`/api/notify`, `/src/quote/quote-calc.js`(브라우저가 직접 읽음 — 옛 주소 `/lib/quote-calc.js`도 `vercel.json` 리라이트로 유지), 루트 이미지 주소(`/menu-*-chat.jpg` 등).
 
 ## 3. 브랜치·PR
 - 흐름: `종류/짧은-설명` 브랜치 → **dev 대상 PR** → 사용자가 dev 머지 → dev → main PR → 사용자가 main 머지 = 운영 배포.
@@ -37,21 +37,24 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 | 사용자(사람) | 운영 정책 결정, dev·main 머지, 배포 |
 
 ## 5. 새 파일 두는 곳
-| 만들려는 것 | 위치(지금) | 구조 개선 2단계 뒤 |
-|---|---|---|
-| Vercel 서버 함수(새 주소) | `api/<이름>.js` | 같음 |
-| 견적 계산·검증 | `lib/` | `src/quote/` |
-| 문의 유형·상담 상태·연락처 | `lib/` | `src/inquiry/` |
-| 메뉴 데이터 | `lib/` | `src/menu/` |
-| 시스템 프롬프트·안내 규칙 | `lib/knowledge.js` | `src/knowledge/` |
-| 알림(Slack 등) | `lib/` | `src/notification/` |
-| 보드·시트 등 외부 연동 | `lib/` | `src/integrations/` |
-| 공통 함수 | `lib/` | `src/utils/` |
-| 대화 처리 로직 | `api/chat.js` 안 | `src/chat/` (4단계) |
-| 시험 | `test/<주제>.test.js` | 같음 |
-| 운영 점검 SQL·자동화 | `scripts/` | 같음 |
-| 문서 | `docs/{architecture,policies,guides,research,qa}/` | 같음 |
-| 로컬 LLM·RAG 실험 | `ai-research/` (배포 제외) | 같음 |
+| 만들려는 것 | 위치 |
+|---|---|
+| Vercel 서버 함수(새 주소) | `api/<이름>.js` |
+| 견적 계산·검증 | `src/quote/` |
+| 문의 유형·상담 상태·연락처 | `src/inquiry/` |
+| 메뉴 데이터 | `src/menu/` |
+| 시스템 프롬프트·안내 규칙 | `src/knowledge/` |
+| 알림(Slack 등) | `src/notification/` |
+| 보드·시트 등 외부 연동 | `src/integrations/` |
+| 공통 함수(날짜·호출 제한 등) | `src/utils/` |
+| 대화 처리 로직 | 지금은 `api/chat.js` 안 → 4단계부터 `src/chat/` |
+| 시험 | `test/<주제>.test.js` |
+| 운영 점검 SQL·자동화 | `scripts/` |
+| 문서 | `docs/{architecture,policies,guides,research,qa}/` |
+| 로컬 LLM·RAG 실험 | `ai-research/` (배포 제외) |
+| 이미지 | `images/{menus,banners,events,trucks}/` |
+- `lib/` 폴더는 2단계에서 없앴다. 새 파일을 `lib/`에 만들지 않는다.
+- `src/` 주소는 `vercel.json`이 막는다(브라우저용 `src/quote/quote-calc.js`만 예외). 브라우저에서 읽어야 하는 새 파일이 생기면 그 예외를 같이 고친다.
 - 파일·폴더 이름은 영어 소문자 kebab-case. 문서도 같음.
 - 루트에 새 파일(이미지·메모)을 두지 않는다. 이미지는 `images/{menus,banners,events,trucks}/`에 둔다(3단계에서 기존 루트 이미지도 옮기고 옛 주소는 `vercel.json` 리라이트로 유지, `public/` 폴더는 만들지 않음). 이름은 `<주제>-chat.jpg`(대화용) + `<주제>-zoom.jpg`(크게 보기).
 
@@ -66,10 +69,12 @@ AI 에이전트(Claude Code·Codex·ChatGPT 등)와 사람 모두 이 문서를 
 ## 7. 구조 한눈에
 ```
 api/chat.js ── 대화 처리(모델 호출·도구 루프·답 보정·접수)
-   ├ lib/knowledge.js        시스템 프롬프트
-   ├ lib/quote-engine.js ─ lib/quote-calc.js(계산 규칙, 브라우저 공용) · lib/menu-source.js(보드 메뉴판)
-   ├ lib/inquiry.js · lib/contact.js   문의 유형·상담 상태·연락처
-   └ lib/lead-notify.js · slack-alert.js · sheet-log.js · chat-log.js · capacity.js · rate-limit.js
+   ├ src/knowledge/knowledge.js        시스템 프롬프트
+   ├ src/quote/quote-engine.js ─ src/quote/quote-calc.js(계산 규칙, 브라우저 공용) · src/menu/menu-source.js(보드 메뉴판)
+   ├ src/inquiry/inquiry.js · src/inquiry/contact.js   문의 유형·상담 상태·연락처
+   ├ src/notification/  lead-notify.js · slack-alert.js   접수·장애 알림
+   ├ src/integrations/   sheet-log.js · chat-log.js · capacity.js   시트·보드
+   └ src/utils/          rate-limit.js · urgent-event.js
 index.html ── 빠른 견적 + 대화 상담 화면
 ```
 자세한 표는 `docs/architecture/restructure-plan.md` §1.

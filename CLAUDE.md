@@ -3,8 +3,8 @@
 **작업 전에 `AGENTS.md`를 읽는다.** 규칙·브랜치·PR·파일 배치·완료 기준은 모두 거기 있다. 이 파일에는 Claude Code에 필요한 것만 적는다.
 
 ## 이 저장소
-- 빠른 견적 폼(`index.html`)과 대화 상담 챗봇(`api/chat.js` + `lib/`)을 Vercel(프로젝트 `foodtruck-quote`)로 운영한다.
-- 흐름: 손님 말 → `index.html` 대화창 → `api/chat.js`(키 숨김) → Claude API(지식 + 도구) → `calculate_quote`(`lib/quote-engine.js`) / `submit_lead`(접수 알림).
+- 빠른 견적 폼(`index.html`)과 대화 상담 챗봇(`api/chat.js` + `src/`)을 Vercel(프로젝트 `foodtruck-quote`)로 운영한다.
+- 흐름: 손님 말 → `index.html` 대화창 → `api/chat.js`(키 숨김) → Claude API(지식 + 도구) → `calculate_quote`(`src/quote/quote-engine.js`) / `submit_lead`(접수 알림).
 - 구조 개선 진행 중: `docs/architecture/restructure-plan.md`의 현재 단계를 확인하고, 그 단계가 정한 위치에 파일을 둔다.
 
 ## 절대 규칙(요약 — 원문은 AGENTS.md §2)

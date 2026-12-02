@@ -45,7 +45,7 @@ class Extract(unittest.TestCase):
 class Pipeline(unittest.TestCase):
     def test_samples_end_to_end_no_pii(self):
         out = tempfile.mkdtemp()
-        rep = P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'lib', 'menu-snapshot.json'))
+        rep = P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'src', 'menu', 'menu-snapshot.json'))
         self.assertEqual(rep['sessions'], 12)
         self.assertNotIn('개인정보 남음', rep['issues'])
         cases = R.load_jsonl(os.path.join(out, 'cases.jsonl'))
@@ -102,13 +102,13 @@ class Search(unittest.TestCase):
 
     def test_keyword_only_search_on_samples(self):
         out = tempfile.mkdtemp()
-        P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'lib', 'menu-snapshot.json'))
+        P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'src', 'menu', 'menu-snapshot.json'))
         top = [h['case_id'] for h in R.search(out, '부산 해운대 스테이크 덮밥 워크숍', use_vector=False)]
         self.assertEqual(top[0], '대화_S007-0')
 
     def test_no_metadata_query_does_not_favor_file_order(self):
         out = tempfile.mkdtemp()
-        P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'lib', 'menu-snapshot.json'))
+        P.run(os.path.join(HERE, 'sample_data', 'kakao'), out, os.path.join(HERE, '..', '..', 'src', 'menu', 'menu-snapshot.json'))
         top = [h['case_id'] for h in R.search(out, '실내 컨벤션 분식', use_vector=False)]
         self.assertEqual(top[0], '대화_S012-0')
 

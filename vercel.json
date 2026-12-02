@@ -1,5 +1,9 @@
 {
   "redirects": [
-    { "source": "/lib/:path((?!quote-calc\\.js$).*)", "destination": "/", "permanent": false }
+    { "source": "/lib/:path((?!quote-calc\\.js$).*)", "destination": "/", "permanent": false },
+    { "source": "/src/:path((?!quote/quote-calc\\.js$).*)", "destination": "/", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/lib/quote-calc.js", "destination": "/src/quote/quote-calc.js" }
   ]
 }

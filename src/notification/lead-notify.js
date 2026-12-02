@@ -1,4 +1,4 @@
-// lib/lead-notify.js
+// src/notification/lead-notify.js
 // 챗봇 상담 리드는 기본 Slack 전용. LEAD_SMS_ENABLED=true일 때만 기존 문자 발송을 추가한다.
 // 기존 api/notify.js의 솔라피(SOLAPI) 발송 로직과 동일한 방식.
 // 필요한 환경변수: SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, ALERT_TO
