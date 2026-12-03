@@ -77,6 +77,9 @@ test('다회 접수 후 가스 제한 변경: 총액 유지·고객 안내·중�
   const again=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction,{role:'assistant',content:r.reply},user('5곳은 가스 사용 불가입니다')],{state:r.state});
   assert.equal(again.calls.leads.length,0);
   assert.equal(again.state.snap.gas,'no');
+  const updated=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction,{role:'assistant',content:r.reply},user('10곳은 가스 사용 불가입니다')],{state:r.state});
+  assert.equal(updated.state.snap.total,'24500000');
+  assert.match(updated.calls.leads.find(c=>c.text).text,/10곳은 가스 사용 불가/);
   const release=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction,{role:'assistant',content:r.reply},user('모든 장소 가스 사용 가능해요')],{state:r.state});
   assert.equal(release.state.snap.gas,'yes');
   assert.doesNotMatch(release.reply,/메뉴에 제한/);
