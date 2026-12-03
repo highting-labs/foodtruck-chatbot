@@ -23,6 +23,11 @@ const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료
 // 담당자 알림이 실제로 가지 않았는데 모델이 "담당자에게 전달했어요"라고 쓴 부분 → 기록에 남은 사실대로(5차 검수: 실제 전달 여부와 손님 답 일치)
 const DELIVERED_CLAIM = /담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|잘\s?|모두\s?)?(?:전달|전송)(?:했|됐|드렸|되었|해\s?드렸|해\s?두었|해\s?뒀)(?:어요|습니다|어|다)?/g;
 const fixDeliveredClaim = (s) => String(s).replace(DELIVERED_CLAIM, '담당자가 확인할 수 있게 접수해 두었어요');
+// 이번 답에 접수·알림이 없는데 "담당자에게 (바로) 전달해 드릴게요/전달했어요"라고 한 문장 — 실제로 가는 것이 없으므로 뺌
+// (6차 검수: 과거형만 잡음 → 12-03 테스터: 급한 연락 요청에 미래형 약속이 6회 중 3회)
+const RELAY_PROMISE = /담당자(?:님)?(?:에게|께|한테|쪽에|분께)\s?(?:바로\s?|빠르게\s?|즉시\s?|급하게\s?|우선\s?|꼭\s?|잘\s?|모두\s?)?(?:전달|전송|공유|알려)\s?(?:해|하겠|할|드릴|드렸|했|됐|되었)/;
+const dropRelayPromise = (s) => String(s || '').split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((x) => !RELAY_PROMISE.test(x)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+const RELAY_ASK = { ko: '연락처를 남겨 주시면 담당자가 확인해서 연락드릴게요.' };
 
 // 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
 const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
@@ -47,4 +52,4 @@ function alreadyDelivered(messages) {
   return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
 }
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
