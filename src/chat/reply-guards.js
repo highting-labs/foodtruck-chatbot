@@ -4,6 +4,14 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 
+// 여러 지역·여러 곳 행사(12-02 챗봇 강화 확정 정책: 직영 차량 13대, 지역별 현장 일정·소통은 담당자가 조율, 특정 날짜 배정은 약속 안 함)
+const DIRECT_TRUCKS = 13;
+const MULTI_SITE_MARK = `직영 차량 ${DIRECT_TRUCKS}대로 운영해서`;
+const MULTI_SITE_LINE = `${MULTI_SITE_MARK} 여러 지역 일정이 같은 날 겹쳐도 대응할 수 있는 구조예요. 지역별 현장 일정과 소통은 담당자가 직접 조율해 드리고, 날짜별 차량 배정은 담당자가 확인해서 안내드려요.`;
+const MULTI_SITE = /여러\s?(?:지역|곳|장소|지점|군데|현장|매장|캠퍼스)|(?:[2-9]|[1-9]\d+)\s?(?:곳|군데|개\s?(?:지역|지점|장소|현장|매장)|지점|개소)|지역별|지점별|장소별|동시에\s?(?:여러|다른|\d)|같은\s?날.{0,12}(?:여러|다른\s?(?:지역|곳|장소))|전국\s?(?:각지|곳곳|\d)/;
+const CANT_SAY = /(?:가능\s?여부|진행\s?여부|가능한지).{0,12}(?:말씀|안내|확답|답변)\S*\s?(?:드리기|드릴\s?수)\s?(?:어려|없)/;
+const shownBeforeText = (messages, s) => messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes(s));
+
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
 // 걸린 보정은 meta에 표시(상담 기록에서 찾을 수 있게). 바깥으로 보내는 것은 없음(메뉴판 읽기만).
 async function polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts }) {
@@ -246,14 +254,39 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       reply = /menu-coffee-set-chat\.jpg\)/.test(reply) ? reply.replace(/(!\[[^\]]*\]\((?:\/images\/menus)?\/menu-coffee-set-chat\.jpg\))/, '$1\n\n' + img) : reply + '\n\n' + img;
     }
   }
-  // 메뉴판 사진 사이에 낀 글은 첫 사진 위로 올림 — 사진 사이 문장(간식 추천 등)은 손님이 모르고 지나감(사용자 검수 12-02). 사진 순서는 그대로
+  // 여러 지역·여러 곳 행사 문의: "지금 가능 여부 말씀드리기 어려워요"를 빼고 직영 운영 구조를 한 대화에 한 번 안내(12-02 챗봇 강화 확정 정책).
+  // 운영 구조만 말하고 특정 날짜 차량 배정·진행 가능은 약속하지 않음(배정은 담당자 확인)
+  if (!english && MULTI_SITE.test(lastUserText)) {
+    const out = reply.split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => !CANT_SAY.test(s)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (out !== reply && out) { reply = out; meta.multiSiteCantSay = true; }
+    if (!reply.includes(MULTI_SITE_MARK) && !shownBeforeText(messages, MULTI_SITE_MARK)) { reply += '\n\n' + MULTI_SITE_LINE; meta.multiSiteLine = true; }
+  }
+  // 커피차 문의인데 간식 메뉴판만 붙은 답 — 커피 세트 메뉴판을 함께(한 대화에 한 번). 12-02 챗봇 강화 요청: "커피차 말씀드렸는데 디저트 메뉴판만 나옴"
+  const shownBefore = (re) => messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && re.test(m.content));
+  if (!english && /\/menu-snack-chat\.jpg\)/.test(reply) && !/menu-coffee-set-chat\.jpg/.test(reply) && !shownBefore(/menu-coffee-set-chat\.jpg/)
+    && convo.some((m) => m.role === 'user' && typeof m.content === 'string' && /커피|음료|카페|라떼|아메리카노/.test(m.content))) {
+    reply += '\n\n![커피·음료 세트 메뉴판](/images/menus/menu-coffee-set-chat.jpg)';
+    meta.coffeeMenuFirst = true;
+  }
+  // 메뉴판 사진 사이에 낀 글은 첫 사진 위로 올림 — 사진 사이 문장(간식 추천 등)은 손님이 모르고 지나감(사용자 검수 12-02).
+  // 사진은 커피 세트 → 클래식 → 간식 → 식사 순서로(12-02 챗봇 강화 — 커피차 문의에 간식 메뉴판이 먼저 보이던 일)
   {
-    const paras = reply.split(/\n{2,}/), isImg = (p) => /^!\[[^\]]*\]\([^)]*\/menus\/[^)]+\)$/.test(p.trim());
+    const MENU_IMG = /^!\[[^\]]*\]\([^)]*\/menus\/[^)]+\)$/;
+    const isImg = (p) => p.trim().split(/\n|(?<=\))\s+(?=!\[)/).every((l) => MENU_IMG.test(l.trim()));
+    const RANK = ['menu-coffee-set', 'menu-coffee-classic', 'menu-snack', 'menu-meal'];
+    const rank = (l) => { const k = RANK.findIndex((r) => l.includes('/' + r + '-')); return k < 0 ? RANK.length : k; };
+    const paras = reply.split(/\n{2,}/);
     const first = paras.findIndex(isImg), last = paras.length - 1 - [...paras].reverse().findIndex(isImg);
-    if (first >= 0 && last > first && paras.slice(first, last + 1).some((p) => !isImg(p))) {
+    if (first >= 0) {
       const mid = paras.slice(first, last + 1);
-      reply = [...paras.slice(0, first), ...mid.filter((p) => !isImg(p)), ...mid.filter(isImg), ...paras.slice(last + 1)].join('\n\n');
-      meta.menuTextAboveImages = true;
+      const imgs = mid.filter(isImg).flatMap((p) => p.trim().split(/\n|(?<=\))\s+(?=!\[)/).map((l) => l.trim()));
+      const sorted = imgs.map((l, i) => [l, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+      const moved = mid.some((p) => !isImg(p)), reordered = sorted.some((l, i) => l !== imgs[i]);
+      if (moved || reordered) {
+        reply = [...paras.slice(0, first), ...mid.filter((p) => !isImg(p)), ...sorted, ...paras.slice(last + 1)].join('\n\n');
+        if (moved) meta.menuTextAboveImages = true;
+        if (reordered) meta.menuImageOrder = true;
+      }
     }
   }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
