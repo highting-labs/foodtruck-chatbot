@@ -307,14 +307,22 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   }
   // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.
   // 줄 맨 앞 목록은 글 줄이 끼면 다른 목록으로 보고 따로, 한 줄 안에 나열한 것도 따로. 겹침이 없으면 건드리지 않음
+  // 번호 바로 뒤에 조사가 붙은 지칭("②로 하시면"·"'①'이라고"·"②번")은 선택지가 아니라 가리키는 말이라 세지도 바꾸지도 않음(12-03 테스터: "②로 하시면"이 "③로"로 바뀜)
   {
     const C = '①②③④⑤⑥⑦⑧⑨';
+    const REF = /^[①-⑨]['"’”」』]?\s?(?:으로|로|를|을|이라고|이요|이에요|이|가|번|은|는|만|에|와|과|도)/;
+    const isRef = (s) => REF.test(s);
     const renum = (marks) => { if (new Set(marks).size === marks.length) return null; const s = Math.max(0, C.indexOf(marks[0])); return marks.map((_, k) => C[Math.min(s + k, C.length - 1)]); };
     const ls = reply.split('\n'); let fixed = false, group = [];
     const flush = () => { const nm = renum(group.map((i) => ls[i].trim()[0])); if (nm) { group.forEach((i, k) => { ls[i] = ls[i].replace(/^(\s*)[①-⑨]/, '$1' + nm[k]); }); fixed = true; } group = []; };
-    ls.forEach((l, i) => { const t = l.trim(); if (t && C.includes(t[0])) group.push(i); else if (t) flush(); });
+    ls.forEach((l, i) => { const t = l.trim(); if (t && C.includes(t[0]) && !isRef(t)) group.push(i); else if (t) flush(); });
     flush();
-    ls.forEach((l, i) => { const ms = l.match(/[①-⑨]/g) || []; if (ms.length < 2) return; const nm = renum(ms); if (!nm) return; let k = 0; ls[i] = l.replace(/[①-⑨]/g, () => nm[k++]); fixed = true; });
+    ls.forEach((l, i) => {
+      const at = [...l.matchAll(/[①-⑨]/g)].filter((m) => !isRef(l.slice(m.index)));   // 지칭은 빼고 나열된 번호만
+      if (at.length < 2) return; const nm = renum(at.map((m) => m[0])); if (!nm) return;
+      let out = l; for (let k = at.length - 1; k >= 0; k--) out = out.slice(0, at[k].index) + nm[k] + out.slice(at[k].index + 1);
+      ls[i] = out; fixed = true;
+    });
     if (fixed) { reply = ls.join('\n'); meta.circledRenumber = true; }
   }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만

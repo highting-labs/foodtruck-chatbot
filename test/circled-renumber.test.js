@@ -33,3 +33,17 @@ test('겹침이 없으면 그대로, 글로 나뉜 두 목록은 각각 ①부�
   assert.equal(reply, text);
   assert.equal(meta.circledRenumber, undefined);
 });
+
+test('지칭 줄("②로 하시면"·"\'①\'이라고")은 목록으로 세지 않고 바꾸지 않음(12-03 테스터 재현)', async (t) => {
+  const text = '① 모자란 금액을 최소 주문 금액 맞춤으로 더해 진행\n② 메뉴나 수량을 늘려서 맞춤\n②로 하시면 원하는 메뉴와 수량을 알려 주세요.';
+  const { reply, meta } = await polish(t, text);
+  assert.equal(reply, text);
+  assert.equal(meta.circledRenumber, undefined);
+  const text2 = '① 맞춤으로 진행\n② 수량 늘리기\n\n①로 하시려면 \'①\'이라고 답해 주세요. ②를 고르시면 수량을 알려 주세요.';
+  assert.equal((await polish(t, text2)).reply, text2);
+});
+
+test('지칭이 섞인 줄에서도 진짜 겹침만 바로잡음', async (t) => {
+  const { reply } = await polish(t, '① 맞춤 진행 ② 수량 늘리기 ② 메뉴 추가 중에 고르세요. ②번을 고르시면 수량을 알려 주세요.');
+  assert.match(reply, /① 맞춤 진행 ② 수량 늘리기 ③ 메뉴 추가 중에 고르세요\. ②번을 고르시면/);
+});
