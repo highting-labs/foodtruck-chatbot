@@ -99,7 +99,7 @@ function readMultiSite(texts,data) {
       if(mixed){
         ctx.power='unknown';
         // 일부 현장의 제약은 비용과 독립적으로 유지한다. 전화번호/이메일 등은 세부 조건 문자열에 포함하지 않는다.
-        const count=t.match(/(\d+)\s*(?:곳|군데|개\s*(?:장소|지점|현장|사업장))/);
+        const count=[...t.matchAll(/(\d+)\s*(?:곳|군데|개\s*(?:장소|지점|현장|사업장))/g)].at(-1);
         const polarity=/불가|불가능|없|안\s*(?:돼|되)|못\s*쓰/.test(t)?'사용 불가':/가능|있|지원/.test(t)?'사용 가능':'확인 필요';
         ctx.powerDetail=(count?count[1]+'곳':'일부 장소')+' 전기 '+polarity+' · 나머지 장소 별도 확인';
       }else if(UNKNOWN.test(t)){
@@ -181,7 +181,7 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const canSend=!!(own.phones.length||own.emails.length);
   const gasChange=!!ctx.gas && (ctx.gas!==prev?.gas || ctx.gasDetail!==prev?.gasDetail);
   const callbackAsk=CALLBACK.test(latest)&&!NO_CALLBACK.test(latest)&&!CALLBACK_INFO.test(latest);
-  const callbackInfo=CALLBACK_INFO.test(latest)&&/담당|전화|연락|통화|phone|contact/i.test(latest);
+  const callbackInfo=CALLBACK_INFO.test(latest)&&/알려|어디|몇\s*번|뭐|무엇|[?？]|what|where|give me/i.test(latest);
   const callbackChanged=ctx.callback!==!!prev?.callback;
   const conditionChanged=summary!==prevSummary || gasChange;
   const change=leadBefore && !COMPARE.test(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
