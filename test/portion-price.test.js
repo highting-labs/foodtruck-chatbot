@@ -1,0 +1,31 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {eaCount,pricePortion,portionRequest,portionRequests} = require('../src/quote/portion-price.js');
+const mini = {name:'미니붕어빵(5ea)',price:3500};
+const chestnut = {name:'군밤(10ea)',price:3500};
+const drink = {name:'베이직세트(커피음료 7종)',price:3500};
+const cup = {name:'컵과일(12oz)',price:5000};
+const menus = [mini,chestnut,drink,cup,{name:'츄러스(30cm)',price:3000},{name:'컵 닭강정',price:4000}];
+test('12-03: 명시 ea 수량 기준으로만 비례 단가 적용',()=>{
+  assert.equal(eaCount(mini.name),5);
+  assert.equal(eaCount('군밤(10EA)'),10);
+  for(const name of ['닭강정(520cc)','츄러스(30cm)','컵과일(9oz)','베이직세트(7종)','호빵','어떡(어묵1+물떡1)']) assert.equal(eaCount(name),null);
+  assert.deepEqual(pricePortion(mini,3),{status:'ok',name:'미니붕어빵(3ea)',price:2100,base:5,pieces:3});
+  assert.equal(pricePortion(chestnut,5).price,1750);
+  assert.equal(pricePortion(mini,undefined).price,3500);
+  for(const n of [0,-1,1.5,6,'ambiguous']) assert.equal(pricePortion(mini,n).status,'manager');
+  assert.equal(pricePortion(cup,3).status,'manager');
+  assert.equal(pricePortion({name:'테스트(3ea)',price:1000},2).status,'manager');
+});
+test('12-03: 개수와 인분을 분리하고 명시된 변경을 기존 ea 표기보다 우선',()=>{
+  assert.equal(portionRequest('군밤 10개를 5개로 400인분'),5);
+  assert.equal(portionRequest('미니붕어빵(5ea) 3개씩 300인분'),3);
+  assert.equal(portionRequest('군밤 400인분'),undefined);
+  assert.equal(portionRequest('군밤 5~7개씩'),'ambiguous');
+  assert.equal(portionRequests(['미니붕어빵 200인분','3개씩 300인분','시간은 14시'],menus).get('미니붕어빵'),3);
+  assert.equal(portionRequests(['미니붕어빵 3개씩','미니붕어빵 기본 구성으로'],menus).has('미니붕어빵'),false);
+  assert.equal(portionRequests(['군밤 5개씩','미니붕어빵 3개씩'],menus).get('군밤'),5);
+  assert.equal(portionRequests(['군밤과 미니붕어빵 3개씩'],menus).get('군밤'),'ambiguous');
+  assert.equal(portionRequests(['베이직세트 7종 200잔'],menus).size,0);
+  assert.equal(portionRequests(['컵과일 1인분에 3개'],menus).get('컵과일'),'ambiguous');
+});
