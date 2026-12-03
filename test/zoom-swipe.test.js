@@ -17,11 +17,11 @@ const menuSrc = html.slice(c1, c2);   // 간편 견적 "메뉴판 보기"(MENU_P
 function makeEnv() {
   const docListeners = {};
   function el(tag, cls) {
-    const e = { tagName: tag.toUpperCase(), className: cls || '', children: [], listeners: {}, disabled: false, textContent: '', src: '', alt: '', parent: null, dataset: {}, scrollTop: 0,
+    const e = { tagName: tag.toUpperCase(), className: cls || '', children: [], listeners: {}, disabled: false, textContent: '', src: '', alt: '', parent: null, dataset: {}, scrollTop: 0, style: {}, clientHeight: 0, offsetHeight: 0,
       classList: { contains(c) { return e.className.split(/\s+/).includes(c); } },
       appendChild(c) { c.parent = e; e.children.push(c); return c; },
       addEventListener(t, f) { (e.listeners[t] = e.listeners[t] || []).push(f); },
-      querySelector(sel) { const c = sel.replace('.', ''); const find = (n) => { for (const k of n.children) { if (k.classList.contains(c)) return k; const r = find(k); if (r) return r; } return null; }; return find(e); },
+      querySelector(sel) { const c = sel.replace('.', ''), tag = sel[0] !== '.'; const find = (n) => { for (const k of n.children) { if (tag ? k.tagName === sel.toUpperCase() : k.classList.contains(c)) return k; const r = find(k); if (r) return r; } return null; }; return find(e); },
       closest(sel) { let n = e; while (n) { if (sel === 'button' && n.tagName === 'BUTTON') return n; n = n.parent; } return null; },
       remove() { if (e.parent) { e.parent.children = e.parent.children.filter((k) => k !== e); e.parent = null; } },
       get isConnected() { let n = e; while (n.parent) n = n.parent; return n === body; },
@@ -30,6 +30,7 @@ function makeEnv() {
         for (const m of h.matchAll(/<(button|div|img)\b([^>]*)>/g)) {
           const at = m[2], k = el(m[1], (at.match(/class="([^"]*)"/) || [])[1]);
           const dk = at.match(/data-k="(\d+)"/); if (dk) k.dataset.k = dk[1];
+          if (k.className === 'mtabs') k.offsetHeight = 44;
           k.disabled = / disabled/.test(at); k.src = (at.match(/src="([^"]*)"/) || [])[1] || ''; k.alt = (at.match(/alt="([^"]*)"/) || [])[1] || '';
           e.appendChild(k);
         }
@@ -42,11 +43,13 @@ function makeEnv() {
   const document = { body, createElement: (t) => el(t),
     addEventListener(t, f) { (docListeners[t] = docListeners[t] || []).push(f); },
     removeEventListener(t, f) { docListeners[t] = (docListeners[t] || []).filter((x) => x !== f); } };
-  const ctx = { document }; vm.createContext(ctx); vm.runInContext(fnSrc + menuSrc + ';this.zoomImg=zoomImg;this.openMenuPics=openMenuPics;', ctx);
+  const winListeners = {};
+  const window = { addEventListener(t, f) { (winListeners[t] = winListeners[t] || []).push(f); }, removeEventListener(t, f) { winListeners[t] = (winListeners[t] || []).filter((x) => x !== f); } };
+  const ctx = { document, window }; vm.createContext(ctx); vm.runInContext(fnSrc + menuSrc + ';this.zoomImg=zoomImg;this.openMenuPics=openMenuPics;', ctx);
   const view = () => body.children.find((c) => /^imgview/.test(c.className));
   const fire = (node, type, ev) => { const e = Object.assign({ target: node, preventDefault() {} }, ev); for (let n = node; n; n = n.parent) (n.listeners[type] || []).forEach((f) => f(e)); };   // 부모로 전파
   const key = (k) => { const e = { key: k, stopped: false, preventDefault() {}, stopPropagation() { e.stopped = true; } }; (docListeners.keydown || []).slice().forEach((f) => f(e)); return e; };
-  return { zoom: ctx.zoomImg, menu: ctx.openMenuPics, view, fire, key, docListeners };
+  return { zoom: ctx.zoomImg, menu: ctx.openMenuPics, view, fire, key, docListeners, winListeners };
 }
 const PICS = [1, 2, 3].map((n) => ({ src: `/images/menus/m${n}-chat.jpg`, alt: `메뉴판${n}` }));
 const img = (v) => v.children.find((c) => c.tagName === 'IMG');
@@ -146,4 +149,18 @@ test('메뉴판 보기: 옆으로 밀기·←→로 넘기고, 민 직후 누름
   assert.strictEqual(t.key('Escape').stopped, true);
   assert.strictEqual(t.view(), undefined);
   assert.strictEqual((t.docListeners.keydown || []).length, 0);
+});
+
+test('메뉴판 보기: 창 높이에서 탭·여백을 뺀 높이로 맞춰 스크롤 없이 한 번에, 창 크기가 바뀌면 다시 맞춤, 닫으면 해제', () => {
+  const t = makeEnv(); t.menu(0);
+  const v = t.view();
+  v.clientHeight = 800; t.winListeners.resize.forEach((f) => f());
+  assert.strictEqual(mimg(v).style.maxHeight, (800 - 44 - 14 - 52 - 10) + 'px');
+  v.clientHeight = 600; t.winListeners.resize.forEach((f) => f());
+  assert.strictEqual(mimg(v).style.maxHeight, (600 - 44 - 14 - 52 - 10) + 'px');
+  t.fire(t.view().querySelector('.next'), 'click');                      // 넘긴 메뉴판도 같은 높이
+  assert.strictEqual(mimg(t.view()).style.maxHeight, (600 - 44 - 14 - 52 - 10) + 'px');
+  t.fire(t.view().querySelector('.x'), 'click');
+  assert.strictEqual((t.winListeners.resize || []).length, 0);
+  assert.match(html, /\.imgview\.mp img\{[^}]*max-height:none/);        // CSS 고정값이 아니라 계산값으로
 });
