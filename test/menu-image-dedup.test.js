@@ -47,3 +47,11 @@ test('메뉴판이 아닌 사진(현수막 안내 등)은 건드리지 않음', 
   const { reply } = await polish(t, history, '출력물 추가해 주세요', `상단·중앙 현수막은 기본으로 들어가요(서비스).\n\n${B}`);
   assert.equal(count(reply, /banner-guide-chat\.jpg/g), 1);
 });
+
+test('번호 목록 안의 사진을 빼면 번호만 남은 빈 줄도 지움', async (t) => {
+  const history = [{ role: 'user', content: '붕어빵 있어요?' }, { role: 'assistant', content: `네, 있어요.\n\n${W}` }];
+  const { reply } = await polish(t, history, '호빵도 추가할게요', `호빵도 넣어 드릴게요.\n\n1. 일반붕어빵(2ea)\n2. ${W}\n3. 호빵`);
+  assert.equal(count(reply, /menu-winter-chat\.jpg/g), 0);
+  assert.doesNotMatch(reply, /^\s*2\.\s*$/m);
+  assert.match(reply, /1\. 일반붕어빵\(2ea\)\n3\. 호빵/);
+});

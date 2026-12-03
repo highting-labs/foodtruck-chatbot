@@ -300,7 +300,8 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       seen.add(k); return full;
     });
     if (cut) {
-      const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      // 사진이 번호·글머리 목록 안에 있었으면 표시만 남은 빈 줄("2."·"-")도 지움(12-03 테스터: "호빵도 추가" 답에 빈 "2.")
+      const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => !/^\s*(?:\d+[.)]|[-·•*])$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (tidy) { reply = tidy; meta.menuImageDedup = true; }
     }
   }
