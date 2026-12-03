@@ -137,6 +137,8 @@ async function handleLead(input, ctx = {}) {
   // 직전 유효 견적(상태) — 이번 턴에 계산이 없으면 명세·전기·현수막에, 계산이 있으면 실제 바뀐 항목 비교에 씀(5차 검수 #113)
   const lc0 = [...calcs].reverse().find((c) => c && c.status === 'ok');
   const pcq = inqT ? null : condQuote(pc);
+  // 계산에 반영한 확실한 행사 지역이 접수 도구에서 빠져도 담당자에게 전달한다.
+  if (!inqT && lc0 && lc0.regionGroup && lc0.region && (!p.region || /^(미정|확인\s*중|모름|unknown)$/i.test(String(p.region).trim()))) p.region = lc0.region;
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
   if (p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
   const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
@@ -190,6 +192,7 @@ async function handleLead(input, ctx = {}) {
     quote += lc.regionGroup ? ' · 출장비 별도 확인(합계 미포함)' : ' · 출장비 미포함(행사 지역 확인 전)';
     warn.push(lc.regionGroup ? '⚠ 출장비 별도 확인 — 담당자 확인 후 견적에 반영' : '⚠ 출장비 미포함 — 행사 지역 확인 뒤 출장비 더해야 함');
   }
+  if (lc && lc.travelEstimated) warn.push('⚠ 경기권 출장비 임시 적용 — 세부 지역 확인 후 조정');
   // 음식값이 60만 원보다 적어 모자란 금액을 더한 견적 → 담당자가 견적서에 같은 줄로 옮기게(대표 확정 11-25)
   if (lc && lc.costs && lc.costs.최소주문맞춤 > 0) tags.push(`최소 주문 금액 맞춤 +${won(lc.costs.최소주문맞춤)}원(음식값 ${won(lc.foodValue || 0)}원, 손님 동의)`);
   // 최소 주문 금액에 못 미쳤는데 손님이 맞춤/수량 늘리기를 고르기 전에 접수된 건 → 담당자가 첫 연락에서 물어보게(11-27)
@@ -222,7 +225,7 @@ async function handleLead(input, ctx = {}) {
   const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : pw === 'calc' ? '확인 필요(있다고 보고 계산)' : '')
     : lc.ownGenerator ? OWN_GEN : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
   const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
-  // 현수막 표시(12-01 정책): 상단·중앙은 서비스, 좌·우는 요청이 없으면 기본 디자인, 행사 문구로 따로 제작하면 1장당 과금 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
+  // 현수막 표시(12-02 정책): 상단·중앙 무료, 좌우 기본 무료, 맞춤은 계산 결과에 따라 무료 또는 유료 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
   const sideLabel = (arr) => (arr.length === 1 ? `${arr[0]}측 따로 제작 · ${arr[0] === '좌' ? '우' : '좌'}측 기본 디자인` : '좌·우 따로 제작');
   const BASIC_SIDES = '상단·중앙 서비스 · 좌·우 기본 디자인';
   // 계산 없는 턴에 손님이 "좌우는 기본으로" 같이 정했으면 그 값(테스터 G13-B1·G14-BNPH: 알림 빈 칸에 '출력물(현수막)'이 남음)
