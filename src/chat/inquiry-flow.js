@@ -5,12 +5,21 @@ const { alertFailure } = require('../notification/slack-alert.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { tools } = require('./tool-defs.js');
 const { cleanLeadValue, cleanLead, fixPastDate } = require('./text-fixes.js');
-const { todayText } = require('../knowledge/runtime-notes.js');
+const { todayText, popupContactWhen } = require('../knowledge/runtime-notes.js');
+const { popupBlock, popupShown } = require('../inquiry/popup-contacts.js');
 const { vetContact } = require('../inquiry/contact.js');
 const { handleLead } = require('../notification/lead.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
+
+// 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
+const PROCESS_MARK = '진행 과정';
+const PROCESS_BLOCK = {
+  ko: `**${PROCESS_MARK}**\n① 상담 접수 — 아래 연락처 칸에 남겨 주시면 접수돼요\n② 담당 매니저 연락 — 일정·장소·차량·랩핑 여부를 확인해요\n③ 비용 안내 — 확인된 조건에 맞춰 안내드려요`,
+  en: '**How it works**\n1) Leave your contact below to submit the inquiry\n2) Our pop-up manager contacts you to check date, place, truck and wrapping\n3) We quote the cost based on those conditions',
+};
+const PROCESS_ASK = /프로세스|과정|절차|진행\s?(?:방식|방법|순서)|어떻게\s?진행|진행은\s?어떻게|process|how\s+(?:does\s+it|it)\s+work/i;
 
 // 문의 유형이 케이터링이 아니면 handler 대신 이 흐름이 답하고 응답(res)까지 보낸다(항상 응답을 보내고 끝남).
 // 진행하지 않는 범위는 정해진 글, 정보를 모으는 유형은 note_inquiry·submit_lead 도구로 모은 뒤 담당자 접수로 마무리.
@@ -19,7 +28,9 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   const T = inqType, lang = english ? 'en' : 'ko';
   const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
   let reply = '', card = null;
-  const INQ_CARD = { ko: '담당자가 검토 후 연락드릴 수 있게 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주세요.', en: 'Please leave a phone number or email below so our staff can review and contact you.' };
+  const INQ_CARD = T === 'rental_event'   // 기업 팝업·렌탈: 영업시간 기준 15분 이내 연락(12-02 확정 정책)
+    ? { ko: '연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 영업시간 기준 15분 이내에 담당 매니저가 상세 내용을 안내드려요.', en: 'Please leave a phone number or email below — our pop-up manager will contact you within 15 minutes during business hours.' }
+    : { ko: '담당자가 검토 후 연락드릴 수 있게 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주세요.', en: 'Please leave a phone number or email below so our staff can review and contact you.' };
   const sysOpts = IS_S55 ? { thinking: { type: S55_THINKING }, output_config: { effort: S55_EFFORT } } : {};
   const fail = async (d) => { await alertFailure('error', { where: 'AI 호출(문의 유형)', reason: (d && d.error && d.error.message) || 'API 오류', sessionId }); return res.status(500).json({ error: (d && d.error && d.error.message) || 'API 오류' }); };
   if (inquiry.CLOSED.includes(T)) {
@@ -134,6 +145,25 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
       reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
     }
+    if (T === 'rental_event') {
+      // 연락 시간 약속은 서버가 실제 접수 결과대로만 — 모델이 쓴 "○분 이내 연락" 문장은 뺌(알림이 안 갔는데 약속하지 않게)
+      const MIN_PROMISE = /\d+\s?분\s?(?:이내|안에|내로|내에)|within\s+\d+\s+minutes/i;
+      const out = reply.split('\n').map((l) => (MIN_PROMISE.test(l) && !l.includes(INQ_CARD[lang]) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !MIN_PROMISE.test(sn) || sn.includes(INQ_CARD[lang])).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (out !== reply) { reply = out; meta.popupMinutesGuard = true; }
+      // 진행 과정을 물으면 서버가 정해진 세 단계를 붙임(테스터 #186: 모델이 쓴 "① 연락처를 남겨 상담 접수" 줄을 위 연락처 요청 정리가 지워 빈 "1."·목록 빠짐)
+      if (PROCESS_ASK.test(lastText) && !prevBot.some((t) => t.includes(PROCESS_MARK))) {
+        const STEP = /^\s*(?:\d+\s?[.)]|[①②③④]|[-·•*]\s?(?:상담\s?)?접수)/;
+        const ls = reply.split('\n');
+        const kept = ls.filter((l) => !(STEP.test(l) && (/접수|매니저|담당|비용|견적|일정|랩핑/.test(l) || !l.replace(STEP, '').trim())) && !/^\s*\**\s*(?:진행\s?(?:과정|절차|순서|방식)|프로세스)\s*\**\s*:?\s*$/.test(l) && !/^\s*진행은\s?(?:이렇게|아래|다음)/.test(l));
+        let body = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), tail = '';
+        if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }   // 연락처 칸 안내는 맨 끝 그대로
+        reply = [body, PROCESS_BLOCK[lang], tail].filter(Boolean).join('\n\n');
+        meta.popupProcess = true;
+      }
+      // 담당 매니저 연락처·소개서 링크(운영 설정에 있을 때만) — 한 대화에 한 번
+      const pb = popupBlock(lang);
+      if (pb && !popupShown(prevBot)) { reply = (reply ? reply + '\n\n' : '') + pb; meta.popupContacts = true; }
+    }
     if (noted) meta.inquirySlots = slots;
     if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
   }
@@ -141,6 +171,8 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
   const lstate = leadKind ? leadState(leadDeliveries) : null;
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수)
+  // 기업 팝업·렌탈 새 접수가 담당자에게 실제로 전달됐고 전화번호가 있을 때만 15분 이내 연락 안내(알림 발송 결과와 손님 안내 일치)
+  if (T === 'rental_event' && leadKind === 'new' && lstate === 'delivered' && own.phones.length) { reply += '\n\n' + popupContactWhen(requestTime, english); meta.popupContactWhen = true; }
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;
   const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];

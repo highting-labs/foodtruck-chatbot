@@ -20,4 +20,15 @@ function contactWhen() {
   return `지금은 영업시간(평일 09~18시)이 아니라 ${next} 오전에 담당자가 연락드려요.`;
 }
 
-module.exports = { todayText, contactWhen };
+// 기업 팝업·렌탈 접수 뒤 연락 안내(12-02 확정 정책: 영업시간 기준 접수 후 15분 이내 연락) — 담당자 알림이 실제로 간 경우에만 씀
+function popupContactWhen(now = Date.now(), english = false) {
+  const d = new Date(Number(now) + 9 * 3600 * 1000);
+  const day = d.getUTCDay(), h = d.getUTCHours();
+  const weekday = day >= 1 && day <= 5;
+  if (weekday && h >= 9 && h < 18) return english ? 'Our pop-up manager will contact you within 15 minutes (business hours).' : '영업시간 기준 접수 후 15분 이내에 담당 매니저가 연락드려요.';
+  const next = weekday && h < 9 ? '오늘' : day === 5 || day === 6 ? '월요일' : '내일';
+  return english ? 'We reply within 15 minutes during business hours (weekdays 09:00–18:00 KST); our manager will contact you once we open.'
+    : `영업시간(평일 09~18시) 기준 15분 이내 연락이라, 지금은 ${next} 오전 영업 시작 후 담당 매니저가 연락드려요.`;
+}
+
+module.exports = { todayText, contactWhen, popupContactWhen };
