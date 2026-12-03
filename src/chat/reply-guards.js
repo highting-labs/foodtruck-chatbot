@@ -305,6 +305,18 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       if (tidy) { reply = tidy; meta.menuImageDedup = true; }
     }
   }
+  // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.
+  // 줄 맨 앞 목록은 글 줄이 끼면 다른 목록으로 보고 따로, 한 줄 안에 나열한 것도 따로. 겹침이 없으면 건드리지 않음
+  {
+    const C = '①②③④⑤⑥⑦⑧⑨';
+    const renum = (marks) => { if (new Set(marks).size === marks.length) return null; const s = Math.max(0, C.indexOf(marks[0])); return marks.map((_, k) => C[Math.min(s + k, C.length - 1)]); };
+    const ls = reply.split('\n'); let fixed = false, group = [];
+    const flush = () => { const nm = renum(group.map((i) => ls[i].trim()[0])); if (nm) { group.forEach((i, k) => { ls[i] = ls[i].replace(/^(\s*)[①-⑨]/, '$1' + nm[k]); }); fixed = true; } group = []; };
+    ls.forEach((l, i) => { const t = l.trim(); if (t && C.includes(t[0])) group.push(i); else if (t) flush(); });
+    flush();
+    ls.forEach((l, i) => { const ms = l.match(/[①-⑨]/g) || []; if (ms.length < 2) return; const nm = renum(ms); if (!nm) return; let k = 0; ls[i] = l.replace(/[①-⑨]/g, () => nm[k++]); fixed = true; });
+    if (fixed) { reply = ls.join('\n'); meta.circledRenumber = true; }
+  }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
   const PHONE_OK = /전화|통화|연락\s?(이|을|도)?\s?(안|없|못|주)|급(해|하|한|히)|번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|삭제|지워|대표\s?번호|사무실\s?번호|고객\s?센터|(연락처|번호)\s?(좀|뭐|알려|어떻게|있)/;
