@@ -328,3 +328,56 @@ test('랩핑 비용을 안내한 답에 문의 기한이 없으면 서버가 한
   assert.match(r.reply, /랩핑을 하시려면 최소 2주 전에 연락 주셔야 해요/);
   assert.equal((r.reply.match(/2주/g) || []).length, 1);
 });
+
+// ───────── v8 TC-08: 스티커·현수막 문의가 목적 질문으로 빠지던 일 ─────────
+test('v8 TC-08: "스티커 제작"·"현수막 제작"은 차량 제작 단서가 아님 — 분류 없이 케이터링, 차량 제작은 그대로 분류', () => {
+  for (const t of ['컵홀더 스티커 제작 가능해요?', '현수막 제작 기간은 얼마나 걸려요?', 'X배너도 제작해 주시나요?'])
+    assert.deepEqual(inquiry.plan([t], null), { need: false, keep: 'catering' }, t);
+  for (const t of ['푸드트럭 제작 문의드려요', '트럭 만들어 주시나요?', '차량 제작도 하세요?', '특장 견적 받고 싶어요'])
+    assert.equal(inquiry.plan([t], null).need, true, t);
+});
+
+test('v8 TC-08: 출력물 확정 정책 글 — 보드 값만 쓰고, 없으면 금액을 만들지 않음', () => {
+  const p = inquiry.printPolicy({ sticker: 40000, print: 20000 });
+  assert.match(p, /컵홀더 로고 스티커: 1,000장 단위 40,000원, 제작 기간 약 1주일/);
+  assert.match(p, /남은 스티커는 요청하시면 전달해 드릴 수 있어요/);
+  assert.match(p, /X배너: 1장당 20,000원/);
+  assert.match(p, /케이터링 견적 공급가액 100만 원 이상이면 무료/);
+  const none = inquiry.printPolicy({});
+  assert.doesNotMatch(none, /40,000|20,000|X배너/);
+  assert.match(none, /1,000장 단위, 제작 기간 약 1주일/);
+});
+
+test('v8 TC-08: 목적이 모호해도 출력물을 물으면 확정 정책을 먼저 안내하고 목적 질문', async () => {
+  const r = await run({ messages: [U('차만 빌려서 행사하려는데 컵홀더 스티커도 되나요?')], script: [text('TYPE: unclear')] });
+  assert.match(r.reply, /^출력물은 이렇게 안내드려요\./);
+  assert.match(r.reply, /1,000장 단위[^\n]*제작 기간 약 1주일/);
+  assert.match(r.reply, /어떤 목적으로 문의 주셨는지/);
+  assert.equal(r.meta.printPolicy, true);
+  // 출력물 말이 없으면 예전 그대로 목적 질문만
+  const plain = await run({ messages: [U('회사 행사로 차량만 하루 렌탈하고 싶어요')], script: [text('TYPE: unclear')] });
+  assert.equal(plain.reply, inquiry.ASK_PURPOSE.ko);
+});
+
+test('v8 TC-08: 목적 질문 뒤 모호 상태에서도 출력물 확정 정책을 모델에 넘김(담당자 확인으로만 넘기지 않게)', async () => {
+  const q = inquiry.ASK_PURPOSE.ko;
+  const conv = [U('차만 빌려서 저희 상품을 팔고 싶어요'), A(q), U('스티커 제작 기간은요?')];
+  const r = await run({ messages: conv, state: { type: 'unclear' }, script: [text('TYPE: unclear'), text('컵홀더 로고 스티커는 제작 기간이 약 1주일이에요.')] });
+  const sys = JSON.stringify(r.calls.model[1].system);
+  assert.match(sys, /출력물 확정 정책/);
+  assert.match(sys, /제작 기간 약 1주일/);
+  assert.match(r.reply, /약 1주일/);
+});
+
+test('v8 TC-08: 판매·렌탈·밥차 상담에는 케이터링 현수막 무료 기준을 적용하지 않음(모호 상태는 케이터링 기준으로 밝혀 안내)', () => {
+  const line = '좌·우 맞춤 현수막은 공급가액 100만 원 이상이면 무료예요.';
+  for (const t of ['sales', 'rental_event', 'meal']) assert.equal(inquiry.stripCatering(line, t).hit, true, t);
+  assert.equal(inquiry.stripCatering(line, 'unclear').hit, false);
+  assert.match(inquiry.systemFor('sales'), /케이터링 견적 기준[^\n]*적용하지 않습니다/);
+});
+
+test('v8 TC-08: 케이터링 지식에 스티커 단가를 보드 값으로 채움', () => {
+  const { knowledgeText } = require('../src/knowledge/knowledge.js');
+  assert.match(knowledgeText({ fees: { print: 20000, sticker: 40000 } }), /컵홀더 로고 스티커 제작은 1,000장 단위 40,000원이고 제작 기간은 약 1주일/);
+  assert.doesNotMatch(knowledgeText({ fees: {} }), /\{\{스티커\}\}/);
+});

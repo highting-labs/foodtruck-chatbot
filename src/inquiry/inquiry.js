@@ -13,11 +13,28 @@ const CLOSED = ['rental_personal', 'vehicle_trade', 'vehicle_build'];   // 진�
 const COLLECT = ['meal', 'sales', 'rental_event'];                      // 정보를 모아 담당자 상담 접수로 마무리
 
 // 케이터링이 아닐 수 있다는 단서 — 이 말이 한 번도 없으면 분류 호출 없이 케이터링으로 봄(기존 흐름·비용 그대로)
-const CUE = /일반\s?판매|팔\s?(푸드트럭|트럭|차|려|고|거|건|기|수\s?있|아|메뉴|음식|간식)|팔아|팝니다|판다|판매\s?(행사|부스|참여|입점|하고|하려|할\s|가능)|입점|방문객|관람객|유동\s?인구|직접\s?(구매|사\s?먹|사서|판매|팔)|셀러|플리\s?마켓|야시장|렌탈|렌트|대여|임대|빌리|빌려|차량만|트럭만|차만|창업|노점|장사|체험|매입|매매|중고|푸드트럭\s?(구매|구입|판매|가격|제작)|트럭\s?(구매|구입|사고|팔고)|차량\s?(구매|구입|판매|제작)|사고\s?싶|팔고\s?싶|제작|특장|개조|밥차|\b(rent|rental|lease|buy a truck|purchase a truck|sell|vendor|booth)\b/i;
+const CUE = /일반\s?판매|팔\s?(푸드트럭|트럭|차|려|고|거|건|기|수\s?있|아|메뉴|음식|간식)|팔아|팝니다|판다|판매\s?(행사|부스|참여|입점|하고|하려|할\s|가능)|입점|방문객|관람객|유동\s?인구|직접\s?(구매|사\s?먹|사서|판매|팔)|셀러|플리\s?마켓|야시장|렌탈|렌트|대여|임대|빌리|빌려|차량만|트럭만|차만|창업|노점|장사|체험|매입|매매|중고|푸드트럭\s?(구매|구입|판매|가격|제작)|트럭\s?(구매|구입|사고|팔고)|차량\s?(구매|구입|판매|제작)|사고\s?싶|팔고\s?싶|(?:트럭|차량|차)(?:을|를)?\s?(?:제작|만들)|특장|개조|밥차|\b(rent|rental|lease|buy a truck|purchase a truck|sell|vendor|booth)\b/i;
 // 이미 정해진 유형을 다시 판정해 볼 단서(목적을 바꾸는 말)
 const SWITCH = /케이터링|말고|아니고|아니라|대신|사실은|다시\s?문의|다른\s?문의|무료로\s?(제공|나눠)|나눠\s?(주|드)|\b(instead|actually|catering)\b/i;
 
+// ↑ "제작"은 차량 제작일 때만 단서(v8 TC-08: "컵홀더 스티커 제작 가능해요?"가 차량 제작 단서에 걸려 목적 질문 → 이후 답이 모두 담당자 확인)
 const hasCue = (texts) => (texts || []).some((t) => CUE.test(String(t || '')));
+
+// 출력물(스티커·현수막·X배너) 확정 정책 — 목적이 아직 모호해도 안내함(v8 TC-08). 금액은 보드 기타비용 값(출력물 1장·스티커 1,000장)만, 없으면 금액 줄을 뺌.
+// 좌·우 맞춤 현수막 무료는 케이터링 견적 기준이라 그렇게 밝힘. 판매·렌탈 상담에서는 이 금액을 쓰지 않음(COMMON)
+const PRINT_ASK = /스티커|현수막|배너|출력물|sticker|banner/i;
+function printPolicy(fees, lang = 'ko') {
+  const f = fees || {}, won = (v) => (Number(v) > 0 ? Number(v).toLocaleString('ko-KR') : null);
+  const stk = won(f.sticker), prt = won(f.print);
+  if (lang === 'en') return ['Our standard print options:',
+    `- Cup-holder logo stickers: in units of 1,000${stk ? ` (KRW ${stk} per 1,000)` : ''}, about 1 week to produce. Leftover stickers can be handed over on request.`,
+    ...(prt ? [`- X-banner: KRW ${prt} each`] : []),
+    '- Top and center truck banners are included. Custom side banners are free for catering quotes of KRW 1,000,000 or more (supply value).'].join('\n');
+  return ['출력물은 이렇게 안내드려요.',
+    `- 컵홀더 로고 스티커: 1,000장 단위${stk ? ` ${stk}원` : ''}, 제작 기간 약 1주일이에요. 행사 후 남은 스티커는 요청하시면 전달해 드릴 수 있어요.`,
+    ...(prt ? [`- X배너: 1장당 ${prt}원`] : []),
+    '- 상단·중앙 현수막은 기본(서비스)이고, 좌·우 맞춤 현수막은 케이터링 견적 공급가액 100만 원 이상이면 무료예요.'].join('\n');
+}
 
 // 화면이 돌려준 상태 중 견적 상태·물은 조건(허용된 값만). 상태가 없으면 빈 객체
 const QUOTE_STATES = ['ok', 'wait', 'below_minimum', 'below_min_servings', 'unknown_menu', 'drink_basis_unconfirmed', 'portion_unconfirmed'];
@@ -180,6 +197,7 @@ function inquiryTools(type, submitLeadTool) {
 
 const COMMON = `당신은 푸드트럭하우스 상담 챗봇입니다. 정중하고 짧게 답합니다(폰 한 화면 안, 문단 2~3개 이내).
 - 이 대화는 케이터링 견적 상담이 아닙니다. ★ 케이터링 메뉴판·세트 이름·단가·인분별 금액·"합계"를 말하지 않습니다. 가격·요금·수수료·입점비·렌탈비는 아래 유형 안내에 적힌 금액 말고는 정해진 것이 없으므로 숫자를 지어내지 않고 "담당자가 확인해서 안내드려요"라고만 답합니다.
+- ★ 출력물(현수막·X배너·컵홀더 스티커)을 물어도 케이터링 견적 기준(공급가액 100만 원 이상 현수막 무료, 케이터링 출력물·스티커 단가)을 이 상담에 적용하지 않습니다. 필요한 출력물을 받아 두고 "제작 가능 여부와 비용은 담당자가 확인해서 안내드려요"라고 답합니다(v8 TC-08).
 - 손님이 말한 예상 방문객 수를 메뉴별 주문 수량·인분으로 바꿔 계산하지 않습니다.
 - ★ 요일은 쓰지 않습니다(날짜만). 요일을 계산해 덧붙이다 틀리는 일이 있었습니다.
 - 이미 들은 정보는 다시 묻지 않습니다. 한 번에 묻는 것은 아직 없는 것만, 많아도 세 가지까지. ★ 한 답 안에서 같은 것(예: 날짜)을 두 번 묻지 않습니다.
@@ -266,7 +284,7 @@ const ASK_PURPOSE = {
   en: 'To guide you correctly, may I ask the purpose of your inquiry?\n\n1) Catering for event attendees\n2) Selling directly to visitors at an event\n3) Truck rental for a company or brand event (promotion, pop-up, etc.)\n4) Something else (please tell us)',
 };
 const UNCLEAR_SYSTEM = `당신은 푸드트럭하우스 상담 챗봇입니다. 손님의 문의 목적이 아직 분명하지 않습니다.
-- 가격·메뉴판·견적을 말하지 않고, 연락처도 아직 묻지 않습니다.
+- 가격·메뉴판·견적을 말하지 않고, 연락처도 아직 묻지 않습니다. ★ 다만 아래에 "출력물 확정 정책"이 있으면 출력물(스티커·현수막·X배너)을 물을 때 그 내용은 그대로 안내합니다(목적과 상관없는 확정 정책 — v8 TC-08). 거기 없는 비용·조건은 만들지 않습니다.
 - 목적은 앞에서 이미 한 번 여쭤봤습니다. 목적을 다시 묻지 않습니다(12-02 — 같은 질문 반복 금지).
 - 손님의 말에 짧게 답한 뒤, 문의 내용은 담당자가 확인해서 맞는 방식으로 안내드린다고 말합니다. 자체 상품을 판매한다는 말만으로 개인 창업이나 판매대행으로 단정하지 않고, 케이터링 견적으로 끌고 가지도 않습니다.
 - 두세 문장 이내로 답합니다.`;
@@ -278,6 +296,8 @@ function stripCatering(reply, type) {
   const out = String(reply || '').split('\n').filter((l) => {
     if (CATERING_LEAK.test(l)) { hit = true; return false; }
     if ((type === 'rental_event' || type === 'unclear') && /판매\s?대행/.test(l)) { hit = true; return false; }
+    // 판매·렌탈·밥차 상담에 케이터링 현수막 무료 기준을 적용한 줄(v8 TC-08 — 비케이터링 예외). 목적 모호(unclear)는 '케이터링 견적' 기준으로 밝혀 안내하므로 둠
+    if (type !== 'unclear' && /100\s?만\s?원\s?이상[^\n]{0,40}(무료|서비스)/.test(l)) { hit = true; return false; }
     return true;
   }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return { reply: out, hit };
@@ -294,5 +314,5 @@ function afterAskType(userTexts) {
   return (/렌탈|렌트|대여|빌리|빌려|(차량|트럭|차)\s?만|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s)) || POPUP_RENTAL(s) ? 'rental_event' : null;
 }
 
-module.exports = { POPUP_RENTAL, askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
+module.exports = { PRINT_ASK, printPolicy, POPUP_RENTAL, askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
   inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime, WRAP_RENTAL };
