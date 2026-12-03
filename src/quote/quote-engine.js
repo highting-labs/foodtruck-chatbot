@@ -5,7 +5,7 @@
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
 const { getMenuData, findMenu, findExtra, suggest, seasonNote } = require('../menu/menu-source.js');
-const { pricePortion, portionRequests, baseName } = require('./portion-price.js');
+const { pricePortion, portionRequests, baseName, isPortionLabel } = require('./portion-price.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
 const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
@@ -93,12 +93,14 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   const priced = [], unknown = [], extraAsked = [], portionUnconfirmed = [];
   const requests = portionRequests(userTexts, data.menus);
   for (const it of items) {
+    const m = findMenu(data, it.name);
+    const base = m && baseName(m.name);
     // 보드에만 있는 추가 요청 메뉴: 계산하지 않고 담당자 확인으로(기본 메뉴판 밖 — src/menu/basic-menu.js). 기본 메뉴의 비슷한 이름으로 잘못 잡히지 않게 먼저 봄
     const x = findExtra(data, it.name);
-    if (x && !data.menus.some((mm) => mm.name === it.name)) { extraAsked.push(x.name); continue; }
-    const m = findMenu(data, it.name);
+    const fromPortion = requests.has(base) && isPortionLabel(m, it.name);
+    if (x && !fromPortion && !data.menus.some((mm) => mm.name === it.name)) { extraAsked.push(x.name); continue; }
     if (!m) { unknown.push({ asked: it.name, candidates: suggest(data, it.name) }); continue; }
-    const adjusted = pricePortion(m, requests.get(baseName(m.name)));
+    const adjusted = pricePortion(m, requests.get(base));
     if (adjusted.status !== 'ok') { portionUnconfirmed.push(m.name); continue; }
     priced.push({ name: adjusted.name, price: adjusted.price, qty: Number(it.servings) || 0, cat: m.cat, label: m.label, min: m.min, contents: seasonNote(m.note) });
   }

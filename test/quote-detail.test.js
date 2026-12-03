@@ -123,3 +123,130 @@ test('알림 실패 후 다시 보낼 때 직전 계산 명세를 유지하고 �
   const duplicate = await run([...messages, bot(retry.reply), initial], [lead(), text('앞서 보낸 내용이에요.')], retry.state);
   assert.equal(duplicate.calls.slack.length, 0);
 });
+
+test('#220: 제공 개수 변경 → 배식 시간 변경 → 기본 제공 개수 복귀 → 인분 변경', async () => {
+  const basic = '미니붕어빵(5ea)';
+  const reduced = '미니붕어빵(3ea)';
+  const messages = [];
+  let state;
+  const step = async (request, modelName, expectedName, price, quantity, subtotal, startTime, first = false) => {
+    messages.push(user(request));
+    const script = [calculate({ items: [MENU(modelName, quantity)], region: '용인', startTime })];
+    if (first) script.push(lead());
+    const range = startTime + '~' + (startTime === '14:00' ? '17:00' : '18:00');
+    script.push(text(`배식 ${range}\n- 미니붕어빵(3ea) 2,100원 × 300인분 — 630,000원\n**합계 730,000원**`));
+    const result = await run(messages, script, state);
+    const q = result.tools.find((call) => call.name === 'calculate_quote');
+    assert.equal(q.status, 'ok');
+    assert.equal(q.subtotal, subtotal);
+    assert.deepEqual([q.items[0].name, q.items[0].unitPrice, q.items[0].servings], [expectedName, price, quantity]);
+    assert.ok(result.reply.includes(range));
+    assert.ok(result.calls.slack[0]?.includes(range));
+    assert.equal(result.calls.slack.length, 1);
+    for (const detail of [result.reply, result.calls.slack[0], result.calls.sheet[0].quote]) {
+      assert.ok(detail.includes(`${expectedName} ${won(price)} × ${quantity}인분`), detail);
+      assert.ok(detail.includes(won(subtotal)), detail);
+    }
+    assert.equal(result.state.cond.items[0].name, expectedName);
+    assert.equal(result.state.cond.items[0].unitPrice, price);
+    assert.equal(result.state.cond.start, startTime);
+    state = result.state;
+    messages.push(bot(result.reply));
+  };
+  await step(`용인 미니붕어빵 300인분, 12월 24일 14시 시작, 전기 있어요. ${PHONE}`, basic, basic, 3500, 300, 1150000, '14:00', true);
+  await step('미니붕어빵은 1인분에 3개씩으로 줄여 주세요.', basic, reduced, 2100, 300, 730000, '14:00');
+  await step('시작 시간을 15시로 바꿔 주세요.', reduced, reduced, 2100, 300, 730000, '15:00');
+  await step('미니붕어빵 기본 제공 개수로 다시 변경해 주세요.', reduced, basic, 3500, 300, 1150000, '15:00');
+  await step('인분은 320인분으로 바꿀게요.', reduced, basic, 3500, 320, 1220000, '15:00');
+});
+
+test('#220: 인분 없는 제공 개수 단가 문의는 접수 또는 견적 상태를 바꾸지 않음', async () => {
+  const priceOnly = await run([user('미니붕어빵 3개씩이면 단가 얼마예요?')], []);
+  assert.match(priceOnly.reply, /미니붕어빵\(3ea\).*2,100원.*부가세 별도/);
+  assert.equal(priceOnly.card, undefined);
+  assert.equal(priceOnly.calls.slack.length + priceOnly.calls.sheet.length, 0);
+  const messages = [user(`용인 미니붕어빵 300인분, 12월 24일 14시 시작, 전기 있어요. ${PHONE}`)];
+  const quoted = await run(messages, [calculate({ items: [MENU('미니붕어빵(5ea)', 300)], region: '용인' }), lead(), text('견적이에요.')]);
+  messages.push(bot(quoted.reply), user('미니붕어빵을 3ea로 하면 단가만 얼마인가요?'));
+  const inquiry = await run(messages, [], quoted.state);
+  assert.match(inquiry.reply, /미니붕어빵\(3ea\).*2,100원.*부가세 별도/);
+  assert.doesNotMatch(inquiry.reply, /합계|최소 주문|출장비|접수/);
+  assert.deepEqual(inquiry.state, quoted.state);
+  assert.equal(inquiry.calls.sheet.length, 0);
+  assert.equal(inquiry.calls.slack.length, 0);
+  messages.push(bot(inquiry.reply), user('시작 시간을 15시로 바꿔 주세요.'));
+  const changed = await run(messages, [calculate({ items: [MENU('미니붕어빵(5ea)', 300)], region: '용인', startTime: '15:00' }), text('시간을 확인했어요.')], inquiry.state);
+  assert.equal(changed.state.cond.sub, 1150000);
+});
+
+test('#227 리뷰: 변경과 단가 질문을 함께 하면 조정·기본 복귀 견적을 다시 계산하고 전달', async () => {
+  const menu = '미니붕어빵(5ea)';
+  const request = (items = [MENU(menu, 300)]) => calculate({ items, region: '용인' });
+  const messages = [user('용인 미니붕어빵 300인분, 12월 24일 14시 시작이고 전기 있어요. ' + PHONE)];
+  let result = await run(messages, [request(), lead(), text('견적이에요.')]);
+  const cases = [
+    ['미니붕어빵 3개씩으로 바꾸고 단가 알려 주세요.', menu, '미니붕어빵(3ea)', 2100, 730000],
+    ['미니붕어빵 기본 제공 개수로 되돌리고 단가도 알려 주세요.', '미니붕어빵(3ea)', menu, 3500, 1150000],
+  ];
+  for (const [message, modelMenu, appliedMenu, unitPrice, subtotal] of cases) {
+    messages.push(bot(result.reply), user(message));
+    result = await run(messages, [request([MENU(modelMenu, 300)]), text('변경하신 견적이에요.')], result.state);
+    assert.equal(result.state.cond.sub, subtotal);
+    assert.equal(result.calls.slack.length, 1);
+    assert.equal(result.calls.sheet.length, 1);
+    for (const body of [result.reply, result.calls.slack[0], result.calls.sheet[0].quote]) {
+      assert.ok(body.includes(appliedMenu + ' ' + won(unitPrice) + ' × 300인분'));
+      assert.ok(body.includes('합계 ' + won(subtotal)));
+    }
+  }
+});
+
+test('#227 리뷰: 가격 가정이 배식 시작 시각의 실제 변경을 덮지 않음', async () => {
+  const first = user('용인 미니붕어빵 300인분을 3개씩 주세요. 12월 24일 14시 시작이고 전기 있어요. ' + PHONE);
+  const items = [MENU('미니붕어빵(5ea)', 300)];
+  const initial = await run([first], [calculate({ items, region: '용인' }), lead(), text('견적이에요.')]);
+  const changed = await run([first, bot(initial.reply), user('배식은 16시 시작으로 바꿔 주세요. 미니붕어빵 4개씩이면 1인분 단가가 얼마예요?')],
+    [calculate({ items, region: '용인', startTime: '16:00' }), lead({ isUpdate: true, changes: '배식 시작 14:00 → 16:00' }), text('배식 16:00~19:00 예정이에요.')], initial.state);
+  assert.equal(changed.state.cond.start, '16:00');
+  assert.equal(changed.state.cond.sub, initial.state.cond.sub);
+  assert.equal(changed.state.cond.items[0].unitPrice, 2100);
+  assert.match(changed.reply, /미니붕어빵\(4ea\) 1인분 단가는 \*\*2,800원/);
+  assert.match(changed.reply, /16:00~19:00/);
+  assert.match(changed.calls.slack[0], /16:00~19:00/);
+  assert.match(changed.calls.sheet[0].datetime, /16:00~19:00/);
+});
+
+test('#227 리뷰: 가스 조건과 단가 가정을 함께 말하면 담당자에게 가스 변경을 전달', async () => {
+  const first = user('용인 미니붕어빵 300인분을 3개씩 주세요. 12월 24일 14시 시작이고 전기 있어요. ' + PHONE);
+  const items = [MENU('미니붕어빵(5ea)', 300)];
+  const initial = await run([first], [calculate({ items, region: '용인' }), lead(), text('견적이에요.')]);
+  const changed = await run([first, bot(initial.reply), user('행사장은 가스 사용 금지예요. 미니붕어빵 4개씩이면 1인분 단가가 얼마예요?')],
+    [text('행사장 가스 조건을 확인했어요.')], initial.state);
+  assert.equal(changed.state.snap.gas, 'no');
+  assert.equal(changed.state.cond.sub, initial.state.cond.sub);
+  assert.match(changed.reply, /미니붕어빵\(4ea\) 1인분 단가는 \*\*2,800원/);
+  assert.match(changed.reply, /메뉴에 제한/);
+  assert.equal(changed.calls.slack.length, 1);
+  assert.match(changed.calls.slack[0], /가스 사용 불가/);
+  assert.match(changed.calls.sheet[0].note, /가스 사용 불가/);
+});
+
+test('#227 리뷰: 단가만 묻는 턴에 실패한 기존 접수만 한 번 재전송', async () => {
+  const first = user('용인 미니붕어빵 300인분, 12월 24일 14시 시작이고 전기 있어요. ' + PHONE);
+  const items = [MENU('미니붕어빵(5ea)', 300)];
+  const initial = await run([first], [calculate({ items, region: '용인' }), lead(), text('견적이에요.')], undefined, { slackOK: false });
+  assert.match(initial.reply, /상담 접수 완료 — 담당자가 확인 후 연락드려요/);
+  const question = user('미니붕어빵 3ea면 1인분 단가 얼마예요?');
+  const messages = [first, bot(initial.reply), question];
+  const retry = await run(messages, [], initial.state);
+  assert.match(retry.reply, /미니붕어빵\(3ea\).*2,100원/);
+  assert.equal(retry.calls.slack.length, 1);
+  assert.equal(retry.calls.sheet.length, 1);
+  assert.match(retry.calls.slack[0], /직전 견적 기준/);
+  assert.match(retry.calls.slack[0], /미니붕어빵\(5ea\) 3,500원 × 300인분/);
+  assert.equal(retry.state.cond.sub, initial.state.cond.sub);
+  assert.equal(retry.state.cond.items[0].unitPrice, 3500);
+  const lookup = await run([...messages, bot(retry.reply), question], [], retry.state);
+  assert.deepEqual(lookup.state, retry.state);
+  assert.equal(lookup.calls.slack.length + lookup.calls.sheet.length, 0);
+});
