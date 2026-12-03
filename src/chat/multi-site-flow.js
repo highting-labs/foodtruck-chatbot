@@ -111,7 +111,7 @@ function staffQuote(ctx,q) {
 }
 function customerReply(ctx,q,english=false) {
   if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
-  if(q.status!=='estimate') return '여러 지역의 행사도 직영 차량 13대로 일정 조율을 도와드릴 수 있어요. 정확한 일정과 차량 배정은 담당자가 확인해요. '+(ctx.siteCount?'현재 조건으로는 전체 예상 금액을 확정하기 어려워 담당자가 확인해 드려요.':'대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.');
+  if(q.status!=='estimate') return (ctx.siteCount?'현재 조건으로는 전체 예상 금액을 확정하기 어려워 담당자가 확인해 드려요.':'대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.');
   const lines=[q.siteCount+'곳 기준 **약 '+won(q.subtotal)+'(부가세 별도)**으로 예상돼요.',
     q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
   if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
@@ -125,6 +125,11 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const {allUserTexts,own,leadBefore,alertPending,retryAsNew,resent,english,lastUser,urgentDays}=conv;
   const q=buildMultiSite(ctx,conv.menuData);
   let reply=customerReply(ctx,q,english);
+  // 기존 강화 B 정책 유지: 운영 구조는 한 번만, 특정 날짜의 실제 배정은 담당자 확인.
+  if(!messages.some(m=>m.role==='assistant'&&/직영 차량 13대|13 company-operated trucks/.test(m.content))) {
+    reply=(english?'We operate 13 company-operated trucks and can coordinate overlapping events in different regions. Our team will confirm availability for your dates.':'직영 차량 13대로 운영해서 여러 지역 일정이 같은 날 겹쳐도 대응할 수 있는 구조예요. 날짜별 차량 배정은 담당자가 확인해서 안내드려요.')+'\n\n'+reply;
+  }
+  if(!english && !ctx.region && !ctx.mixed && !ctx.servingsPerSite && !UNKNOWN.test(String(lastUser?.content||'')) && !/지역별로|장소별로|지점별로/.test(String(lastUser?.content||''))) reply+='\n\n가능한 범위에서 행사 지역과 인원을 알려 주세요. 미정이면 운영 매니저와 조율하실 수 있어요.';
   if(urgentDays!==null)reply=withUrgentEventGuidance(reply,english);
   const summary=staffQuote(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
