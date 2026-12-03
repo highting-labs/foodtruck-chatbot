@@ -85,3 +85,47 @@ test('다회 접수 후 가스 제한 변경: 총액 유지·고객 안내·중�
   assert.doesNotMatch(release.reply,/메뉴에 제한/);
   assert.match(release.calls.leads.find(c=>c.note).note,/전체 장소 가스 사용 가능/);
 });
+
+test('v8 TC01: 통화 요청은 견적 반복 대신 실제 전달, 반복 요청은 중복 방지',async(t)=>{
+  const first=user('경기권 35곳에 커피차 보내고 싶어요');
+  const contact=user('연락받을 곳: 010-0000-0299');
+  const initial=await run(t,[first,contact]);
+  const request=user('담당자와 통화하고 싶어요.');
+  const before=await run(t,[first,request]);
+  assert.match(before.reply,/대표번호/);
+  assert.equal(before.calls.leads.length,0);
+  assert.equal(before.card,'ask');
+  const history=[first,contact,{role:'assistant',content:initial.reply},request];
+  const r=await run(t,history,{state:initial.state});
+  assert.match(r.reply,/대표번호/);
+  assert.match(r.reply,/통화 요청도 담당자에게 전달/);
+  assert.doesNotMatch(r.reply,/24,500,000원/);
+  assert.match(r.calls.leads.find(c=>c.text).text,/전화 요청/);
+  assert.match(r.calls.leads.find(c=>c.note).note,/담당자 통화 요청/);
+  const again=await run(t,[...history,{role:'assistant',content:r.reply},request],{state:r.state});
+  assert.match(again.reply,/기존 상담/);
+  assert.equal(again.calls.leads.length,0);
+  assert.doesNotMatch(again.reply,/24,500,000원/);
+});
+test('v8 TC02: 일부 장소 전기 제한은 동일 금액이어도 즉시 변경 알림, 반복 방지',async(t)=>{
+  const first=user('경기권 35곳에 커피차 견적 요청합니다');
+  const contact=user('연락받을 곳: 010-0000-0299');
+  const initial=await run(t,[first,contact]);
+  const restriction=user('1곳만 전기 사용이 불가능해요.');
+  const history=[first,contact,{role:'assistant',content:initial.reply},restriction];
+  const r=await run(t,history,{state:initial.state});
+  assert.match(r.reply,/24,500,000원/);
+  assert.equal(r.state.snap.total,'24500000');
+  assert.match(r.calls.leads.find(c=>c.text).text,/1곳 전기 사용 불가/);
+  assert.match(r.calls.leads.find(c=>c.note).note,/1곳 전기 사용 불가/);
+  const again=await run(t,[...history,{role:'assistant',content:r.reply},restriction],{state:r.state});
+  assert.equal(again.calls.leads.length,0);
+  const all=user('모든 장소에서 전기 사용이 불가능해요.');
+  const allHistory=[...history,{role:'assistant',content:r.reply},all];
+  const allReply=await run(t,allHistory,{state:r.state});
+  assert.equal(allReply.state.snap.total,'26250000');
+  assert.match(allReply.calls.leads.find(c=>c.text).text,/전체 장소 사용 불가/);
+  const own=await run(t,[...allHistory,{role:'assistant',content:allReply.reply},user('발전기는 모든 장소에서 저희가 직접 준비할게요.')],{state:allReply.state});
+  assert.equal(own.state.snap.total,'24500000');
+  assert.match(own.calls.leads.find(c=>c.text).text,/고객 자체 발전기 준비/);
+});

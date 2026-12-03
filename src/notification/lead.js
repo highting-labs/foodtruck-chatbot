@@ -237,7 +237,7 @@ async function handleLead(input, ctx = {}) {
   const pw = inqT ? null : ctx.powerState || pc.power || (pcq ? 'calc' : null);   // 케이터링이 아닌 문의는 전기를 상담 칸(slots)으로만. 직전 견적이 전기 확인 없이 계산됐으면 그 기준(5차 검수: 할인 추가 정보에 전기 줄 없음)
   // 손님이 발전기를 직접 준비하면 '없음(손님 발전기 — 대여료 없음)'(사용자 결정 12-01)
   const OWN_GEN = '없음(손님이 발전기 직접 준비 — 대여료 없음)';
-  const power = !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : pw === 'calc' ? '확인 필요(있다고 보고 계산)' : '')
+  const power = multi ? (multi.context.powerDetail || (multi.context.power === 'yes' ? '전체 장소 사용 가능' : multi.context.power === 'no' ? (multi.context.ownGenerator === true ? '전체 장소 사용 불가 · 고객 자체 발전기 준비' : '전체 장소 사용 불가 · 발전기 대여 기준') : '확인 필요(장소별 조건 미정)')) : !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : pw === 'calc' ? '확인 필요(있다고 보고 계산)' : '')
     : lc.ownGenerator ? OWN_GEN : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
   const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
   // 현수막 표시(12-02 정책): 상단·중앙 무료, 좌우 기본 무료, 맞춤은 계산 결과에 따라 무료 또는 유료 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
@@ -283,7 +283,7 @@ async function handleLead(input, ctx = {}) {
   if (!p.address || venueOnly) missing.push(lc && lc.travelPending && !lc.regionGroup ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
   if (!p.payMethod) missing.push('결제방식');
   if (!menuSummary) missing.push('메뉴·인분');
-  if (!power || power.startsWith('확인')) missing.push('전기');
+  if (!power || power.startsWith('확인') || (multi && multi.context.power === 'unknown')) missing.push('전기');
   if (!banner || banner.startsWith('확인')) missing.push('출력물(현수막)');
   if (drinkWarn) missing.push('음료 구성');
   if (!inqT) missing.push('배치 공간(경사·진입 높이)');   // 챗봇이 확인하지 않는 현장 조건 — 담당자 확인(이슈 #136)
@@ -374,7 +374,7 @@ async function handleLead(input, ctx = {}) {
   if (p.drinkChoice && !/^기본 구성\(임시\)/.test(p.drinkChoice)) said.drinkChoice = p.drinkChoice;
   if (gas) said.gasRestriction = gas;
   const assumed = [];
-  if (power.startsWith('확인')) assumed.push('전기 220V 연결 가능');
+  if (!multi && power.startsWith('확인')) assumed.push('전기 220V 연결 가능');
   if (banner.startsWith('확인')) assumed.push('현수막 좌·우 기본 디자인');
   if (/^기본 구성\(임시\)/.test(p.drinkChoice || '')) assumed.push('음료 기본 구성');
   if (lc && (lc.serveHoursDefault !== undefined ? lc.serveHoursDefault : !ci.serviceHours)) assumed.push('배식 3시간');
