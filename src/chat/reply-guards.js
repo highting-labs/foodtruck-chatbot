@@ -3,6 +3,7 @@
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 
 // 여러 지역·여러 곳 행사(12-02 챗봇 강화 확정 정책: 직영 차량 13대, 지역별 현장 일정·소통은 담당자가 조율, 특정 날짜 배정은 약속 안 함)
 const DIRECT_TRUCKS = 13;
@@ -73,12 +74,12 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // (규칙 글만으로는 "인원·지역 알려 주세요"로 끝나는 경우가 있어 서버에서 보장)
   const userTexts = convo.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content).join(' ');
   const hasPhone = own.phones.length > 0 || own.emails.length > 0 || meta.lead;   // 이메일·회사 유선도 연락처로 봄
-  const askedBefore = messages.some((m) => m.role === 'assistant' && /연락처|1877-6901/.test(String(m.content || '')));
+  const askedBefore = messages.some((m) => m.role === 'assistant' && (/연락처/.test(String(m.content || '')) || COMPANY_PHONE_RE.test(String(m.content || ''))));
   // "담당자 확인" 말이 목록 줄(- · •)에만 있으면 원칙 설명 같은 글이라 붙이지 않음(내부 지침 질문 답 끝에 연락처 요청이 붙던 일)
   const consultLine = reply.split('\n').some((l) => /담당자.{0,20}(확인|조율)/.test(l) && !/^\s*([-·•*]|\d+\.)\s/.test(l));
   // 견적이 한 번이라도 나온 대화에서만 붙임 — "노란색 차 있어요?" 같은 가벼운 문의에 곧바로 연락처를 묻던 일(11-23 실무자 시험)
   const quoteShown = /합계/.test(reply) || messages.some((m) => m.role === 'assistant' && /합계/.test(String(m.content || '')));
-  if (!hasPhone && !gate && !askedBefore && consultLine && quoteShown && !/연락처|1877-6901/.test(reply)) {
+  if (!hasPhone && !gate && !askedBefore && consultLine && quoteShown && !/연락처/.test(reply) && !COMPANY_PHONE_RE.test(reply)) {
     reply += '\n\n담당자가 확인해서 연락드릴 수 있게, 성함(회사명)과 연락처를 남겨 주시겠어요?';
   }
   // 연락처 요청은 한 대화에 한 번만: 앞 답에서 이미 물었고 아직 번호가 없으면 이번 답의 연락처 요청 줄을 뺌
@@ -292,10 +293,10 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
   const PHONE_OK = /전화|통화|연락\s?(이|을|도)?\s?(안|없|못|주)|급(해|하|한|히)|번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|삭제|지워|대표\s?번호|사무실\s?번호|고객\s?센터|(연락처|번호)\s?(좀|뭐|알려|어떻게|있)/;
-  if (/1877-6901/.test(reply) && !PHONE_OK.test(lastUserText)) {
+  if (COMPANY_PHONE_RE.test(reply) && !PHONE_OK.test(lastUserText)) {
     reply = reply.split('\n').map((l) => {
-      if (!/1877-6901/.test(l)) return l;
-      const rest = l.split(/(?<=[.?!])\s+/).filter((s) => !/1877-6901/.test(s)).join(' ').trim();
+      if (!COMPANY_PHONE_RE.test(l)) return l;
+      const rest = l.split(/(?<=[.?!])\s+/).filter((s) => !COMPANY_PHONE_RE.test(s)).join(' ').trim();
       return rest || null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
   }

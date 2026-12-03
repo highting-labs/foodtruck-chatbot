@@ -573,9 +573,10 @@ function fillFeeTexts(){
   document.querySelectorAll('[data-fee]').forEach(el=>{ const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
 }
 let MENU_READY=false;
+let COMPANY_PHONE='1877-6901';   // 대표번호(이슈 #182) — 서버 공통 설정(/api/menu의 phone)으로 바꿈. 모바일 번호는 저장소에 적지 않음
 async function loadSiteMenu(){
   try{
-    const r=await fetch('/api/menu'); const d=await r.json(); if(!d||!Array.isArray(d.menus)) throw new Error('메뉴판 형식');
+    const r=await fetch('/api/menu'); const d=await r.json(); if(d&&typeof d.phone==='string'&&/^[\d -/]{9,40}$/.test(d.phone)) COMPANY_PHONE=d.phone; if(!d||!Array.isArray(d.menus)) throw new Error('메뉴판 형식');
     MENU=d.menus; CATS=d.cats.map(c=>c.c); CAT_LABEL={}; MIN_QTY_BY_CAT={};
     d.cats.forEach(c=>{ CAT_LABEL[c.c]=c.label; MIN_QTY_BY_CAT[c.c]=c.min; });
     REGION=d.travel||{}; const F=d.fees||{};
@@ -585,7 +586,7 @@ async function loadSiteMenu(){
     document.querySelectorAll('.mrow .msel').forEach(sel=>{ const old=sel.dataset.name||''; sel.innerHTML=menuOptions(); if(old){ const i=MENU.findIndex(m=>m.n===old); if(i>=0) sel.value=String(i); } });
     fillFeeTexts(); if(typeof updTimePreview==='function') updTimePreview();
   }catch(e){
-    document.querySelectorAll('.mrow .msel').forEach(sel=>{ sel.innerHTML='<option value="">메뉴를 불러오지 못했어요 — 새로고침하거나 대화 상담·전화(1877-6901)로 문의해 주세요</option>'; });
+    document.querySelectorAll('.mrow .msel').forEach(sel=>{ sel.innerHTML='<option value="">메뉴를 불러오지 못했어요 — 새로고침하거나 대화 상담·전화('+COMPANY_PHONE+')로 문의해 주세요</option>'; });
   }
 }
 
@@ -689,7 +690,7 @@ async function sendOwnerAlert(text, vars, board){
   try{
     const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text, vars:vars||null, board:board||null})});
     if(r.ok){ lastAlert=text; if(el) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'; }
-    else { if(el) el.innerHTML='⚠️ 전송이 지연되고 있어요. 잠시 후 다시 누르시거나 전화로 문의해 주세요.'; }
+    else { if(el) el.innerHTML='⚠️ 전송이 지연되고 있어요. 잠시 후 다시 누르시거나 전화('+COMPANY_PHONE+')로 문의해 주세요.'; }
   }catch(e){ if(el) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.'; }
 }
 

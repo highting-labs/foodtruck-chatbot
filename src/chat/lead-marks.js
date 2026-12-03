@@ -1,5 +1,6 @@
 // src/chat/lead-marks.js — 접수 표시 문구·전달 상태·변경 요청 판정
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
+const { PHONE_TEXT } = require('../config/company-contact.js');
 
 // 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
 // (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
@@ -7,7 +8,7 @@ const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐�
 // 담당자 알림(문자·슬랙)은 실패했지만 기록(구글 시트·보드 상담 기록)에는 남은 접수 — "전달됐어요"라고 하지 않음(11-27)
 const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
-const LEAD_FAIL = { ko: '죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 1877-6901로 연락 주세요.', en: 'Sorry, your request could not be delivered just now. Please send it again in a moment or call us at 1877-6901.' };
+const LEAD_FAIL = { ko: `죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `Sorry, your request could not be delivered just now. Please send it again in a moment or call us at ${PHONE_TEXT}.` };
 const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
 const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.sheet === 'ok') ? 'stored' : 'pending');

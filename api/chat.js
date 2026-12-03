@@ -6,6 +6,7 @@
 const { logChat } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
+const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
@@ -53,9 +54,9 @@ module.exports = async function handler(req, res) {
     // 호출 횟수 제한 — 걸리면 AI를 부르지 않고 안내만 (손님 화면엔 보통 답처럼 보임)
     const rate = await checkRate('chat', req);
     if (!rate.ok) return res.status(200).json({ reply: limitMessage(rate.why), limited: rate.why });
-    const lastSaysPhone = /010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/.test(messages[messages.length - 1].content) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
+    const lastSaysPhone = (String(messages[messages.length - 1].content).match(/010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/g) || []).some((p) => !isCompanyPhone(p)) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
     if (messages.filter(m => m.role === 'user').length > MAX_USER_TURNS && !lastSaysPhone) {
-      return res.status(200).json({ reply: '대화가 길어져서 여기부터는 담당자가 직접 도와드리는 게 정확해요. 대표번호 1877-6901로 전화 주시거나, 성함과 연락처를 남겨 주시면 담당자가 연락드릴게요. 새로 상담하시려면 위의 ↺ 새로 시작을 눌러 주세요.', limited: 'turns' });
+      return res.status(200).json({ reply: `대화가 길어져서 여기부터는 담당자가 직접 도와드리는 게 정확해요. 대표번호 ${PHONE_TEXT}로 전화 주시거나, 성함과 연락처를 남겨 주시면 담당자가 연락드릴게요. 새로 상담하시려면 위의 ↺ 새로 시작을 눌러 주세요.`, limited: 'turns' });
     }
 
     const convo = [...messages];

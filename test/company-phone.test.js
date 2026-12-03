@@ -1,0 +1,100 @@
+// test/company-phone.test.js — 대표번호 공통 설정(이슈 #182): "모바일 / 기존" 두 번호로 통일, 모바일 번호는 운영 설정에서만,
+// 기존 노출 조건 유지, 회사 번호를 손님 연락처로 받지 않음. 모바일 번호는 가짜 값(010-0000-6901) — 실제 번호는 저장소에 적지 않음
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  COMPANY_MOBILE: '010-0000-6901',
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000', LEAD_SMS_ENABLED: 'true',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.SLACK_WEBHOOK_LEAD;
+const cc = require('../src/config/company-contact.js');
+const { ownContacts, vetContact } = require('../src/inquiry/contact.js');
+const { withUrgentEventGuidance } = require('../src/utils/urgent-event.js');
+const { limitMessage } = require('../src/utils/rate-limit.js');
+const { LEAD_FAIL } = require('../src/chat/lead-marks.js');
+const { knowledgeText } = require('../src/knowledge/knowledge.js');
+const handler = require('../api/chat.js');
+const BOTH = '010-0000-6901 / 1877-6901';
+
+test('#182 공통 설정: 모바일 / 기존 순서, 설정이 없거나 틀리면 기존 번호만', () => {
+  assert.equal(cc.PHONE_TEXT, BOTH);
+  assert.equal(cc.phoneText({}), '1877-6901');
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-1234' }), '1877-6901');
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '02-123-4567' }), '1877-6901');
+  for (const v of ['010-0000-6901', '01000006901', '+82 10-0000-6901', '1877-6901', '18776901']) assert.equal(cc.isCompanyPhone(v), true, v);
+  assert.equal(cc.isCompanyPhone('010-5555-0101'), false);
+  assert.equal(cc.isCompanyPhone('010-0000-6901', {}), false);   // 설정이 없으면 그 번호는 회사 번호로 보지 않음
+});
+
+test('#182 안내 문구: 급건·호출 제한·접수 실패·지식(전화 요청·개인정보·연락처 안내) 모두 두 번호', async () => {
+  assert.ok(withUrgentEventGuidance('', false).includes(`**${BOTH}**`));
+  assert.ok(withUrgentEventGuidance('', true).includes(BOTH));
+  assert.ok(limitMessage('min').includes(BOTH) && limitMessage('all').includes(BOTH));
+  assert.ok(LEAD_FAIL.ko.includes(BOTH) && LEAD_FAIL.en.includes(BOTH));
+  const k = String(await knowledgeText());
+  assert.match(k, /대표번호\(010-0000-6901 \/ 1877-6901\)는 손님이 전화·통화를 원하거나/);
+  assert.match(k, /전화번호 → 대표번호 010-0000-6901 \/ 1877-6901/);
+  assert.doesNotMatch(k, /\$\{PHONE_TEXT\}/);
+  assert.equal((k.match(/1877-6901/g) || []).length, (k.match(/010-0000-6901 \/ 1877-6901/g) || []).length);   // 기존 번호만 따로 나오는 곳 없음
+  // 모델이 모바일 번호만 쓴 문장도 빼고 정해진 급건 안내를 한 번만(번호가 두 번 보이지 않게)
+  const u = withUrgentEventGuidance('네, 확인했어요. 급하시면 010-0000-6901로 전화 주세요.', false);
+  assert.equal((u.match(/010-0000-6901/g) || []).length, 1);
+  assert.match(u, /^네, 확인했어요\.\n\n가까운 일정이라/);
+});
+
+test('#182 손님 연락처 판정: 회사 번호는 손님 번호로 받지 않음', () => {
+  const own = ownContacts([{ role: 'user', content: '010-0000-6901로 전화했는데 안 받으시네요. 제 번호는 010-5555-0101이에요. 1877-6901도 통화중이었어요' }]);
+  assert.deepEqual(own.phones, ['010-5555-0101']);
+  assert.deepEqual(own.others, []);
+  assert.equal(vetContact({ phone: '010-0000-6901' }, [{ role: 'user', content: '010-0000-6901로 연락했어요' }]).status, 'need_contact');
+  assert.equal(vetContact({ phone: '010-5555-0101' }, [{ role: 'user', content: '제 번호 010-5555-0101' }]).status, null);
+});
+
+// ── 대화 경로: 노출 조건 유지(전화를 원할 때만), 회사 번호만 말한 손님은 자동 접수하지 않음 ──
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+async function run({ messages, script }) {
+  const calls = { sms: [], model: [] };
+  const queue = [...script];
+  const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const realFetch = global.fetch;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
+    if (u.startsWith('https://api.anthropic.com/')) { calls.model.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return json(200, { statusCode: '2000' }); }
+    if (u === 'https://sheet.test/hook' || u.startsWith('https://slack.test/')) return json(200, {});
+    if (u.startsWith('https://sb.test/')) return json(500, {});
+    throw new Error('시험이 모르는 주소로 나감: ' + u);
+  };
+  const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
+  try { await handler({ method: 'POST', body: { messages, sessionId: 'phone-test-0001', page: 'test', state: { type: 'catering' } }, headers: {} }, res); }
+  finally { global.fetch = realFetch; }
+  return { reply: (res.body && res.body.reply) || '', calls };
+}
+test('#182 노출 조건 유지: 전화를 원하지 않은 답에 붙은 대표번호(두 번호 모두)는 빼고, 전화를 원하면 둠', async () => {
+  const say = `인원과 날짜를 알려 주세요. 대표번호 ${BOTH}로도 문의하실 수 있어요.`;
+  const off = await run({ messages: [{ role: 'user', content: '커피차 견적 받고 싶어요' }], script: [text(say)] });
+  assert.doesNotMatch(off.reply, /010-0000-6901|1877-6901/);
+  assert.match(off.reply, /인원과 날짜를 알려 주세요/);
+  const mob = await run({ messages: [{ role: 'user', content: '커피차 견적 받고 싶어요' }], script: [text('인원과 날짜를 알려 주세요. 급하시면 010-0000-6901로 연락 주세요.')] });
+  assert.doesNotMatch(mob.reply, /010-0000-6901/);
+  const on = await run({ messages: [{ role: 'user', content: '전화로 상담하고 싶어요. 번호 알려 주세요' }], script: [text(`대표번호 ${BOTH}로 전화 주세요.`)] });
+  assert.ok(on.reply.includes(BOTH));
+});
+test('#182 손님이 회사 번호만 말하면 연락처로 접수하지 않음', async () => {
+  const r = await run({ messages: [{ role: 'user', content: '010-0000-6901 이 번호가 대표번호 맞나요?' }], script: [text('네, 맞아요.')] });
+  assert.equal(r.calls.sms.length, 0);
+});
+
+test('#182 간편 견적 화면: /api/menu가 대표번호를 함께 주고, 화면 코드에는 모바일 번호를 적지 않음', async () => {
+  const menu = require('../api/menu.js');
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' });
+  const res = { body: null, code: 0, setHeader() {}, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+  try { await menu({}, res); } finally { global.fetch = realFetch; }
+  assert.equal(res.body.phone, BOTH);
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /COMPANY_PHONE=d\.phone/);
+  assert.doesNotMatch(html, /010-\d{4}-6901/);
+});

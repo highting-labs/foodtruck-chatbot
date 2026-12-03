@@ -3,7 +3,8 @@
 // (11-27: 대화에 나온 아무 번호나 손님 연락처로 보고 자동 접수하던 일 — 관리실·친구 번호처럼 남의 번호가 섞임)
 // 숫자 계산·견적과는 무관. api/chat.js가 연락처 카드 단계·자동 접수·접수 검사에 쓴다.
 
-const PHONE_SRC = '\\+?82[-\\s.]?\\(?0?\\)?[-\\s.]?10[-\\s.]?\\d{4}[-\\s.]?\\d{4}|010[-\\s.]?\\d{4}[-\\s.]?\\d{4}|01[16789][-\\s.]?\\d{3,4}[-\\s.]?\\d{4}|0[2-6]\\d?[-\\s.]?\\d{3,4}[-\\s.]?\\d{4}';   // 휴대폰(010은 8자리) + 회사 유선(02·031 등)
+const { isCompanyPhone } = require('../config/company-contact.js');
+const PHONE_SRC ='\\+?82[-\\s.]?\\(?0?\\)?[-\\s.]?10[-\\s.]?\\d{4}[-\\s.]?\\d{4}|010[-\\s.]?\\d{4}[-\\s.]?\\d{4}|01[16789][-\\s.]?\\d{3,4}[-\\s.]?\\d{4}|0[2-6]\\d?[-\\s.]?\\d{3,4}[-\\s.]?\\d{4}';   // 휴대폰(010은 8자리) + 회사 유선(02·031 등)
 const EMAIL_SRC = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}';
 const EMAIL_RE = new RegExp(EMAIL_SRC);
 const CARD_SUBMIT = '견적서 받을 곳: ';   // 화면 연락처 카드가 보내는 말(index.html과 같은 문구)
@@ -46,6 +47,7 @@ function ownContacts(messages) {
     const re = new RegExp(`${PHONE_SRC}|${EMAIL_SRC}`, 'g');
     let x;
     while ((x = re.exec(t))) {
+      if (isCompanyPhone(x[0])) continue;   // 회사 대표번호(손님이 "1877-6901로 전화했는데…"처럼 말한 것)는 손님 연락처가 아님(이슈 #182)
       const end = x.index + x[0].length;
       // 같은 문장 안에서만 봄 — 앞 문장의 "견적 주세요"를 "이 번호로 연락 달라"로 읽던 일(11-27 실제 모델 시험)
       const before = t.slice(Math.max(0, x.index - 30), x.index).split(/[.!?。]\s+|\n/).pop();
@@ -72,7 +74,7 @@ function ownContacts(messages) {
  */
 function vetContact(input, messages) {
   const p = input || {};
-  const d = local(p.phone), e = String(p.email || '').trim();
+  const d = isCompanyPhone(p.phone) ? '' : local(p.phone), e = String(p.email || '').trim();   // 모델이 회사 대표번호를 손님 번호로 넘긴 것은 없는 번호로 봄(이슈 #182)
   if (!d && !e) return { status: 'need_contact' };
   const userAll = (messages || []).filter((m) => m && m.role === 'user' && typeof m.content === 'string').map((m) => m.content).join(' ');
   // 손님이 번호를 한글로 적기도 함("공일공 공공공공 일일공오") — 한글 숫자도 숫자로 바꿔 대조(11-27 회귀: 한글로 적은 정상 번호가 계속 거절돼 접수 손실)
