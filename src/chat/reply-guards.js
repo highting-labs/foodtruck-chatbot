@@ -310,7 +310,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 번호 바로 뒤에 조사가 붙은 지칭("②로 하시면"·"'①'이라고"·"②번")은 선택지가 아니라 가리키는 말이라 세지도 바꾸지도 않음(12-03 테스터: "②로 하시면"이 "③로"로 바뀜)
   {
     const C = '①②③④⑤⑥⑦⑧⑨';
-    const REF = /^[①-⑨]['"’”」』]?\s?(?:으로|로|를|을|이라고|이요|이에요|이|가|번|은|는|만|에|와|과|도)/;
+    const REF = /^[①-⑨]['"’”」』]?(?:\s?번|으로|로|를|을|이라고|이요|이에요|이|가|은|는|만|에|와|과|도)/;
     const isRef = (s) => REF.test(s);
     const renum = (marks) => { if (new Set(marks).size === marks.length) return null; const s = Math.max(0, C.indexOf(marks[0])); return marks.map((_, k) => C[Math.min(s + k, C.length - 1)]); };
     const ls = reply.split('\n'); let fixed = false, group = [];

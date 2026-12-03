@@ -43,6 +43,14 @@ test('지칭 줄("②로 하시면"·"\'①\'이라고")은 목록으로 세지 
   assert.equal((await polish(t, text2)).reply, text2);
 });
 
+test('띄어 쓴 선택지("② 이대로"·"② 도시락")는 지칭이 아니라 선택지로 봄(12-03 테스터)', async (t) => {
+  const { reply } = await polish(t, '① 맞춤으로 진행\n② 이대로 진행\n② 도시락으로 바꾸기');
+  assert.match(reply, /① 맞춤으로 진행\n② 이대로 진행\n③ 도시락으로 바꾸기/);
+  const r2 = (await polish(t, '① 맞춤 진행 ② 가격 맞춰 수량 조정 ② 이벤트 메뉴 추가')).reply;
+  assert.match(r2, /① 맞춤 진행 ② 가격 맞춰 수량 조정 ③ 이벤트 메뉴 추가/);
+  assert.match((await polish(t, '① 맞춤 진행\n② 수량 늘리기\n② 번을 고르시면 수량을 알려 주세요.')).reply, /\n② 번을 고르시면/);
+});
+
 test('지칭이 섞인 줄에서도 진짜 겹침만 바로잡음', async (t) => {
   const { reply } = await polish(t, '① 맞춤 진행 ② 수량 늘리기 ② 메뉴 추가 중에 고르세요. ②번을 고르시면 수량을 알려 주세요.');
   assert.match(reply, /① 맞춤 진행 ② 수량 늘리기 ③ 메뉴 추가 중에 고르세요\. ②번을 고르시면/);
