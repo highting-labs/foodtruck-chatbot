@@ -28,6 +28,12 @@ const NO_CALLBACK = /(?:전화|통화|연락|콜백)[^.!?\n]{0,12}(?:필요\s*�
 const CALLBACK_INFO = /(?:전화|연락)\s*번호|연락처|몇\s*번|어디로\s*(?:전화|연락)|\b(?:phone number|contact number)\b/i;
 const POWER_WORD = /전기|콘센트|220\s*V/i;
 const POWER_QUESTION = /[?？]|가능한가요|가능할까요|불가하면|불가능하면|없으면|경우|이라면|되나요|된다면/;
+// "35곳 중 1곳은 전기 불가"는 후보 중 하나를 고르는 비교가 아니다.
+const SUBSET_CONDITION = /(?:중|중에서)\s*(?:\d+|한)\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가|에서는|에서)?\s*(?:전기|가스|발전기|콘센트)/;
+function isComparison(t){
+  if(!COMPARE.test(t))return false;
+  return !SUBSET_CONDITION.test(t)||/비교|택\s*1|선택|고르|골라|후보|어디가|어느\s*곳|또는|혹은/.test(t);
+}
 const normalized = s => String(s || '').replace(/\s+/g,'').toLowerCase();
 const regionWords = Object.values(REGION_KEYWORDS).flat().filter(w=>!['중구','강서'].includes(w)).sort((a,b)=>b.length-a.length);
 function regionFrom(text, data) {
@@ -65,15 +71,20 @@ function readMultiSite(texts,data) {
   let ctx=null;
   for (const raw of texts||[]) {
     const t=String(raw||'');
-    if(SINGLE.test(t) && !COMPARE.test(t) && !SITE_SUBSET.test(t)) {ctx=null;continue;}
+    if(SINGLE.test(t) && !isComparison(t) && !SITE_SUBSET.test(t)) {ctx=null;continue;}
     if(/다른\s*(?:행사|견적)|새로운\s*행사|새\s*상담/.test(t)&&!parseMultiSite(t)) {ctx=null;continue;}
-    if(COMPARE.test(t)) continue;
+    if(isComparison(t)) continue;
     const p=parseMultiSite(t);
     const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
     const hadContext=!!ctx;
     if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,powerDetail:null,callback:false,active:true};
     if(!ctx) continue;
-    if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))) ctx.siteCount=p.siteCount;
+    if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))){
+      // 첫 발화에 전체/일부 수가 함께 있으면 명시된 전체 숫자만 사용한다.
+      const subset=SUBSET_CONDITION.exec(t);
+      const total=subset?parseMultiSite(t.slice(0,subset.index)):null;
+      ctx.siteCount=subset?(total?.siteCount??null):p.siteCount;
+    }
     if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
     const q=perSiteQuantity(t);
     if(q) {ctx.servingsPerSite=q.n;ctx.servingUnit=q.unit;}
@@ -184,7 +195,7 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const callbackInfo=CALLBACK_INFO.test(latest)&&/알려|어디|몇\s*번|뭐|무엇|[?？]|what|where|give me/i.test(latest);
   const callbackChanged=ctx.callback!==!!prev?.callback;
   const conditionChanged=summary!==prevSummary || gasChange;
-  const change=leadBefore && !COMPARE.test(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
+  const change=leadBefore && !isComparison(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
   if(callbackAsk||callbackInfo){
     reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
     if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
@@ -195,7 +206,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   }
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
-  if(canSend&&(!leadBefore||alertPending||change&&!resent)){
+  // 이전에 전달한 문장이라도 중간에 조건이 바뀌었다면 실제 복귀 요청이다.
+  // 같은 상태의 중복 전송은 handleLead의 마지막 전달 스냅샷에서 차단한다.
+  if(canSend&&(!leadBefore||alertPending||change&&(!resent||conditionChanged||callbackChanged))){
     const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / '+(ctx.callback?'담당자 통화 요청 / ':'')+'전기 조건: '+powerLabel(ctx)+' / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
     const vet=vetContact(input,messages);
     if(!vet.status){
@@ -206,7 +219,7 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
       meta.tools.push({name:'submit_lead',input,status:out.status,delivery:out.delivery,fields:out.fields});
       meta.lead=true;
       lstate=leadState([out.delivery]);
-      if(callbackAsk&&lstate==='delivered')reply+='\n\n'+(english?'Your request for a call has been sent to our staff.':'통화 요청도 담당자에게 전달했어요.');
+      if(callbackAsk&&lstate==='delivered'&&!out.sameAsSent)reply+='\n\n'+(english?'Your request for a call has been sent to our staff.':'통화 요청도 담당자에게 전달했어요.');
       if(!out.sameAsSent)reply+='\n\n'+leadMark(lstate==='delivered'?'delivered':'stored',change?'change':input.isUpdate?'update':'new',english);
       else if(callbackAsk)reply+='\n\n'+(english?'The same request has already been sent.':'동일한 통화 요청은 이미 전달되어 있어요.');
     }
