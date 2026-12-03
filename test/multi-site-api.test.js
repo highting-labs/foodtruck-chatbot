@@ -129,3 +129,42 @@ test('v8 TC02: 일부 장소 전기 제한은 동일 금액이어도 즉시 변�
   assert.equal(own.state.snap.total,'24500000');
   assert.match(own.calls.leads.find(c=>c.text).text,/고객 자체 발전기 준비/);
 });
+
+test('일부 장소 전기 제한 → 전체 사용 가능 → 같은 제한으로 복귀하면 담당자에게 다시 전달',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  const first=await run(t,history);
+  history.push({role:'assistant',content:first.reply});
+  const restriction=user('35곳 중 1곳은 전기 사용 불가입니다.');
+  history.push(restriction);
+  const a=await run(t,history,{state:first.state});
+  assert.equal(a.state.snap.total,'24500000');
+  assert.match(a.calls.leads.find(c=>c.text).text,/1곳 전기 사용 불가/);
+  history.push({role:'assistant',content:a.reply},user('모든 장소 전기 사용 가능해요.'));
+  const b=await run(t,history,{state:a.state});
+  assert.match(b.calls.leads.find(c=>c.text).text,/전체 장소 사용 가능/);
+  history.push({role:'assistant',content:b.reply},restriction);
+  const c=await run(t,history,{state:b.state});
+  assert.equal(c.state.snap.total,'24500000');
+  assert.match(c.calls.leads.find(c=>c.text).text,/1곳 전기 사용 불가/);
+  assert.match(c.calls.leads.find(c=>c.note).note,/1곳 전기 사용 불가/);
+  history.push({role:'assistant',content:c.reply},restriction);
+  const d=await run(t,history,{state:c.state});
+  assert.equal(d.calls.leads.length,0);
+});
+test('일부 장소 가스 제한도 전체 사용 가능 확인 후 재설정하면 다시 전달',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  const first=await run(t,history);
+  const restriction=user('35곳 중 1곳은 가스 사용 불가입니다.');
+  history.push({role:'assistant',content:first.reply},restriction);
+  const a=await run(t,history,{state:first.state});
+  assert.equal(a.state.snap.gas,'no');
+  assert.match(a.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
+  history.push({role:'assistant',content:a.reply},user('모든 장소 가스 사용 가능해요.'));
+  const b=await run(t,history,{state:a.state});
+  assert.equal(b.state.snap.gas,'yes');
+  history.push({role:'assistant',content:b.reply},restriction);
+  const c=await run(t,history,{state:b.state});
+  assert.equal(c.state.snap.gas,'no');
+  assert.equal(c.state.snap.total,'24500000');
+  assert.match(c.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
+});
