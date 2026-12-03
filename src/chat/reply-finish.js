@@ -3,7 +3,7 @@
 const { VENUE_NOTICE_EN_FULL, VENUE_NOTICE_EN_SHORT } = require('../knowledge/knowledge.js');
 const { VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT } = require('../quote/quote-calc.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
-const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM, RELAY_PROMISE, dropRelayPromise, RELAY_ASK } = require('./lead-marks.js');
+const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM, endsWithLeadMark, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
 const { drinkRequest } = require('./request-parsers.js');
 const { fixWeekdays } = require('./text-fixes.js');
 const { amounts } = require('../notification/quote-spec.js');
@@ -144,11 +144,10 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
     reply = reply.split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((s) => !claim.test(s) && !/^(?:담당자가\s?)?확인\s?(?:후|하고|해서)\s?연락/.test(s.trim())).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     meta.deliveredClaimGuard = 'no_lead';
   }
-  // 같은 경우의 미래형 약속("바로 담당자에게 전달해 드릴게요")도 뺌. 연락처가 없으면 연락처를 받는 쪽으로(12-03 테스터: 급한 연락 요청)
-  if (!leadKind && !english && RELAY_PROMISE.test(reply)) {
-    reply = dropRelayPromise(reply);
-    if (!hasPhone && !/연락처/.test(reply)) reply = RELAY_ASK.ko + (reply ? '\n\n' + reply : '');
-    meta.deliveredClaimGuard = 'no_lead_promise';
+  // 접수가 한 번도 없는 대화: 미래형·다른 표현의 전달·접수·기록 약속도 빼고, 급한 연락 요청이면 대표번호·연락처 안내를 꼭 붙임(12-03 테스터)
+  if (!leadKind && !english && !messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content))) {
+    const fx = fixNoLeadReply(reply, { urgent: URGENT_CONTACT.test(lastUserText), hasContact: hasPhone });
+    if (fx.changed) { reply = fx.reply; meta.deliveredClaimGuard = 'no_lead_promise'; }
   }
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;

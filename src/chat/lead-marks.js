@@ -1,6 +1,6 @@
 // src/chat/lead-marks.js — 접수 표시 문구·전달 상태·변경 요청 판정
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
-const { PHONE_TEXT } = require('../config/company-contact.js');
+const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
 
 // 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
 // (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
@@ -23,11 +23,33 @@ const LEAD_MARK_ANY = /✅\s*(?=상담 접수 완료|추가 정보 전달 완료
 // 담당자 알림이 실제로 가지 않았는데 모델이 "담당자에게 전달했어요"라고 쓴 부분 → 기록에 남은 사실대로(5차 검수: 실제 전달 여부와 손님 답 일치)
 const DELIVERED_CLAIM = /담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|잘\s?|모두\s?)?(?:전달|전송)(?:했|됐|드렸|되었|해\s?드렸|해\s?두었|해\s?뒀)(?:어요|습니다|어|다)?/g;
 const fixDeliveredClaim = (s) => String(s).replace(DELIVERED_CLAIM, '담당자가 확인할 수 있게 접수해 두었어요');
-// 이번 답에 접수·알림이 없는데 "담당자에게 (바로) 전달해 드릴게요/전달했어요"라고 한 문장 — 실제로 가는 것이 없으므로 뺌
-// (6차 검수: 과거형만 잡음 → 12-03 테스터: 급한 연락 요청에 미래형 약속이 6회 중 3회)
-const RELAY_PROMISE = /담당자(?:님)?(?:에게|께|한테|쪽에|분께)\s?(?:바로\s?|빠르게\s?|즉시\s?|급하게\s?|우선\s?|꼭\s?|잘\s?|모두\s?)?(?:전달|전송|공유|알려)\s?(?:해|하겠|할|드릴|드렸|했|됐|되었)/;
-const dropRelayPromise = (s) => String(s || '').split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((x) => !RELAY_PROMISE.test(x)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+// 접수가 한 번도 없는 대화에서 "담당자에게 전달해 드릴게요/접수해서 연락드리게 하겠습니다/전달되도록 기록해 두겠습니다/전달돼 있으니" 같은
+// 전달·접수·기록 약속 — 실제로 가는 것이 없으므로 그 문장을 뺌. "연락처를 남겨 주시면 접수해 드릴게요"처럼 조건이 붙은 문장은 남김.
+// (6차 검수: 과거형만 잡음 → 12-03 테스터: 급한 연락 요청에 표현을 바꿔 가며 약속, 문의 경로엔 장치가 없었음)
+// "알려 드릴게요"는 가격·메뉴 안내에도 흔해 담당자에게 알리는 말일 때만
+const RELAY_PROMISE = /(?:전달|전송|접수|기록|공유|확인\s?요청|담당자(?:님)?(?:에게|께|한테)\s?(?:바로\s?|우선\s?)?알려)[^.?!\n]{0,16}?(?:드릴게요|할게요|하겠습니다|겠습니다|두겠|둘게요|해\s?두었|해\s?뒀|되도록|되게|돼\s?있|되어\s?있|됐어요|됐습니다|되었습니다|했어요|했습니다|드렸어요|드렸습니다)|연락드리게\s?하겠/;
+const RELAY_IF = /주시면|주신다면|남기시면|주세요|해\s?주시겠어요/;   // 연락처를 받는 조건·요청 문장은 약속이 아님
+const isRelayPromise = (x) => RELAY_PROMISE.test(x) && !RELAY_IF.test(x);
+const dropRelayPromise = (s) => String(s || '').split('\n').map((l) => l.split(/(?<=[.!?])\s+/).filter((x) => !isRelayPromise(x)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 const RELAY_ASK = { ko: '연락처를 남겨 주시면 담당자가 확인해서 연락드릴게요.' };
+// 급한 연락 요청("급해요", "담당자 연락이 안 와요") — 접수 없는 대화면 대표번호와 연락처 안내를 서버가 꼭 붙임
+// "급하게 100인분 견적"처럼 견적만 급한 말은 아님 — 담당자·연락·전화 이야기가 같이 있을 때만
+const URGENT_CONTACT = { test: (t) => { t = String(t || ''); return /연락\s?(?:이|을|도)?\s?(?:안|없|못)\s?(?:와|오|옴|받|줘|주)|아직\s?(?:연락|전화)\s?(?:이|을)?\s?(?:없|안)|빨리\s?(?:연락|전화)/.test(t) || (/급(?:해|하|한|히|합)/.test(t) && /담당|연락|전화|통화/.test(t)); } };
+/**
+ * 접수가 없는 대화의 답 정리: 전달 약속 문장을 빼고, 급한 연락 요청이면 대표번호를, 연락처가 없으면 연락처 안내를 붙인다.
+ * @param {string} reply @param {{urgent:boolean, hasContact:boolean, tail?:string}} o  tail = 답 맨 끝에 그대로 둘 안내(연락처 칸 문구)
+ */
+function fixNoLeadReply(reply, { urgent, hasContact, tail = '' }) {
+  let body = String(reply || ''), end = '';
+  if (tail && body.endsWith(tail)) { end = tail; body = body.slice(0, -tail.length).trim(); }
+  const before = body;
+  body = dropRelayPromise(body);
+  const add = [];
+  if (urgent && !COMPANY_PHONE_RE.test(body + end)) add.push(`급하시면 대표번호 **${PHONE_TEXT}**로 전화 주세요.`);
+  if ((urgent || body !== before) && !hasContact && !/연락처/.test(body + end)) add.push(RELAY_ASK.ko);
+  const out = [body, add.join(' '), end].filter(Boolean).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { reply: out, changed: out !== String(reply || '').trim() };
+}
 
 // 접수 뒤 손님이 이미 말한 내용을 바꿔 달라는 말인지(시간·날짜·장소·메뉴·수량) — 모델이 다시 전달하지 않았을 때 서버가 대신 전달하는 판단에만 씀
 const CHANGE_VERB = /변경|바꿔|바꾸|바꿀|바뀌|바뀔|수정|옮겨|옮기|옮길|미뤄|미루|미룰|당겨|당길|앞당|늦춰|늦출|로\s*해\s*주세요|으로\s*해\s*주세요/;
@@ -52,4 +74,4 @@ function alreadyDelivered(messages) {
   return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
 }
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
