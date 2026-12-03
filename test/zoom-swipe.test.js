@@ -33,7 +33,7 @@ function makeEnv() {
   const ctx = { document }; vm.createContext(ctx); vm.runInContext(fnSrc + ';this.zoomImg=zoomImg;', ctx);
   const view = () => body.children.find((c) => c.className === 'imgview');
   const fire = (node, type, ev) => { const e = Object.assign({ target: node, preventDefault() {} }, ev); for (let n = node; n; n = n.parent) (n.listeners[type] || []).forEach((f) => f(e)); };   // 부모로 전파
-  const key = (k) => (docListeners.keydown || []).slice().forEach((f) => f({ key: k, preventDefault() {} }));
+  const key = (k) => { const e = { key: k, stopped: false, preventDefault() {}, stopPropagation() { e.stopped = true; } }; (docListeners.keydown || []).slice().forEach((f) => f(e)); return e; };
   return { zoom: ctx.zoomImg, view, fire, key, docListeners };
 }
 const PICS = [1, 2, 3].map((n) => ({ src: `/images/menus/m${n}-chat.jpg`, alt: `메뉴판${n}` }));
@@ -80,6 +80,16 @@ test('키보드 ←→로 넘기고, 닫으면 키 처리도 빠짐', () => {
   t.key('ArrowLeft'); t.key('ArrowLeft'); assert.strictEqual(img(t.view()).alt, '메뉴판1');
   t.fire(t.view(), 'click');
   assert.strictEqual((t.docListeners.keydown || []).length, 0);
+});
+
+test('Esc는 크게 보기 창만 닫고 뒤로 전달하지 않음(모아보기는 남김), ←→도 뒤 캐러셀로 전달 안 함', () => {
+  const t = makeEnv(); t.zoom(PICS[0].src, PICS[0].alt, PICS);
+  assert.strictEqual(t.key('ArrowRight').stopped, true);
+  const e = t.key('Escape');
+  assert.strictEqual(e.stopped, true);
+  assert.strictEqual(t.view(), undefined);
+  assert.strictEqual((t.docListeners.keydown || []).length, 0);
+  assert.match(html, /addEventListener\('keydown', onKey, true\)/);   // 캡처 단계라 뒤 요소보다 먼저 받음
 });
 
 test('사진 1장(묶음 없음)은 넘기기 버튼 없이 누르면 닫힘(기존 동작)', () => {
