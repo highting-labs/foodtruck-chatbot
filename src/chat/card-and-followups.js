@@ -3,6 +3,7 @@
 const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
 const { endsWithLeadMark, looksLikeChange, optionDecided } = require('./lead-marks.js');
+const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
 const { cleanLeadValue } = require('./text-fixes.js');
 const { handleLead } = require('../notification/lead.js');
 const inquiry = require('../inquiry/inquiry.js');
@@ -106,10 +107,13 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   // 메뉴·인분이 앞서 보여 준 그대로면(현수막·발전기 같은 옵션만 넣어 본 계산) 손님이 바꾼 게 아님 → 자동 전달 안 함
   const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
   const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
-  const changeSaid = leadBefore && (looksLikeChange(lastUserText) || gasChanged(allUserTexts));   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
+  const portionChanged = leadBefore && !isPortionPriceQuestion(lastUserText) && portionRequest(lastUserText) !== undefined
+    && lastCalc?.items.some(({ name }) => eaCount(name) && inState.cond?.items?.some((prev) =>
+      baseName(prev.name) === baseName(name) && eaCount(prev.name) && eaCount(prev.name) !== eaCount(name)));
+  const changeSaid = leadBefore && (looksLikeChange(lastUserText) || gasChanged(allUserTexts) || portionChanged);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
   const regionAdded = inState.cond?.noRegion && !inState.cond.rg && lastCalc?.regionGroup && !lastCalc.travelPending && !/얼마|비교|라면|이면/.test(lastUserText);
   // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
-  if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
+  if (leadBefore && !meta.lead && !resent && lastCalc && (!sameQuote || portionChanged) && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
     const phones = own.phones;   // 남의 번호로 말한 것은 빼고
     const input = {
       contactName: '(앞 접수와 같은 손님)',
