@@ -14,6 +14,7 @@ const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
+const menuSource = require('../menu/menu-source.js');   // 시험에서 바꿔 끼울 수 있게 모듈째로
 
 // 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
 const PROCESS_MARK = '진행 과정';
@@ -46,9 +47,12 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
     }
   } else if (T === 'unclear') {
     const q = inquiry.ASK_PURPOSE[lang];
-    if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) reply = q;
+    // 목적이 모호해도 출력물(스티커·현수막·X배너) 확정 정책은 안내(v8 TC-08) — 금액은 보드 기타비용 값
+    const printAsk = inquiry.PRINT_ASK.test(String((lastUser && lastUser.content) || ''));
+    const fees = printAsk || prevBot.some((t) => t.includes(q.split('\n')[0])) ? ((await menuSource.getMenuData().catch(() => null)) || {}).fees : null;
+    if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) { reply = printAsk ? inquiry.printPolicy(fees, lang) + '\n\n' + q : q; if (printAsk) meta.printPolicy = true; }
     else {
-      const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: inquiry.UNCLEAR_SYSTEM, messages: convo });
+      const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: [{ type: 'text', text: inquiry.UNCLEAR_SYSTEM }, { type: 'text', text: '# 출력물 확정 정책(목적과 상관없이 안내 가능)\n' + inquiry.printPolicy(fees, 'ko') }], messages: convo });
       if (!d || d.error) return fail(d);
       reply = inquiry.stripCatering(textOf(d), T).reply || q;
       // 목적 질문에 답이 모호해도 다시 묻지 않음(12-02) — 담당자가 목적을 확인하게 연락처를 받고, 받으면 접수

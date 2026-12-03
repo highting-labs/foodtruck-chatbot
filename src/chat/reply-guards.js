@@ -294,7 +294,9 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 메뉴판 사진 중복 막기(12-03 겨울간식 메뉴판 연동): 한 답 안의 같은 메뉴판은 한 번만, 앞 답에서 이미 보여 준 메뉴판은
   // 손님이 사진·메뉴판을 다시 보여 달라고 할 때만 다시 붙임(지식 5장 "같은 사진은 한 대화에서 한 번만", 사진 요청이면 다시)
   {
-    const again = /사진|메뉴판|보여|생겼|이미지|picture|photo|menu\s?board/i.test(lastUserText);
+    // 특정 메뉴의 음식 사진을 물은 말("떡볶이 사진 다시")은 음식 사진만 다시 — 이미 본 메뉴판은 메뉴판·가격표를 다시 달라고 할 때만(v8 TC-07)
+    const again = /메뉴판|가격표|menu\s?board/i.test(lastUserText)
+      || (/사진|보여|생겼|이미지|picture|photo/i.test(lastUserText) && !foodPhotosFor(lastUserText).length);
     const seen = new Set(); let cut = false;
     const out = reply.replace(/!\[[^\]]*\]\([^)]*\/menus\/(menu-[a-z-]+)-chat\.jpg\)/g, (full, k) => {
       if (seen.has(k) || (!again && shownBefore(new RegExp('/' + k + '-chat\\.jpg')))) { cut = true; return ''; }
@@ -321,6 +323,12 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
         ? `Photos are for reference only; prices follow the menu board.${ex ? ' Photos marked "예시 이미지" are sample images and may differ from the actual dish.' : ''}`
         : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`);
       reply = paras.join('\n\n'); meta.foodPhotos = pics.map((p) => p.id);
+    }
+    // 음식 사진을 물었는데 "메뉴판 사진으로 보여 드릴게요"·"실제 사진은 없어요"처럼 쓴 문장은 뺌(v8 TC-07) — 음식 사진은 서버가 붙임
+    if (foodPhotosFor(lastUserText).length && /사진|보여|생겼|이미지|어떻게\s?나와|picture|photo/i.test(lastUserText)) {
+      const BAD = /메뉴판\s?(?:사진|이미지)?\s?(?:을|를|으로|로)?\s?(?:보내|보여|붙여|대신|확인)|(?:실제|음식)\s?사진(?:은|이)?\s?(?:없|준비되어\s?있지|따로\s?없)|사진을?\s?(?:붙였|첨부했|보내드렸)/;
+      const out = reply.split('\n').map((l) => (/^(!\[|※)/.test(l.trim()) || !BAD.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !BAD.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (out && out !== reply) { reply = out; meta.foodPhotoWording = true; }
     }
   }
   // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.
