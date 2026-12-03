@@ -24,13 +24,14 @@ function portionRequest(text) {
   const s = String(text || '');
   if (/말고|아니라|제외|취소/.test(s) && !/\d+\s*개\s*(?:말고|대신)\s*\d+\s*개/.test(s)) return undefined;
   if (/(?:기본\s*(?:구성|개수)|원래\s*(?:구성|개수)|원래대로|기존대로)/.test(s) && !/시간|지역|현수막|음료\s*구성/.test(s)) return null;
-  if (/(?:약|대략)\s*\d+\s*개씩|\d+\s*[~～–-]\s*\d+\s*개씩/.test(s)) return undefined;
+  if (/(?:약|대략)\s*\d+\s*개씩|\d+\s*[~～–-]\s*\d+\s*개씩/.test(s)) return 'ambiguous';
   const patterns = [/\d+\s*(?:개|ea)\s*(?:를|에서|말고|대신)\s*(\d+)\s*(?:개|ea)\s*(?:로|씩)?/gi, /(?:1\s*인분|한\s*인분|한\s*사람당|1\s*인당|인분당)\s*(?:에|은|는|:)?\s*(\d+)\s*(?:개|ea)/gi, /(\d+)\s*(?:개|ea)\s*씩/g];
   const values = [];
-  for (const m of s.matchAll(/\(\s*(\d+)\s*ea\s*\)/gi)) values.push(Number(m[1]));
   for (const re of patterns) for (const m of s.matchAll(re)) values.push(Number(m[1]));
+  // 원래 메뉴명 '(5ea)'와 변경 요청 '3개씩'이 함께 있으면 변경 요청 우선.
+  if (!values.length) for (const m of s.matchAll(/\(\s*(\d+)\s*ea\s*\)/gi)) values.push(Number(m[1]));
   if (!values.length) return undefined;
-  return new Set(values).size === 1 ? values[0] : undefined;
+  return new Set(values).size === 1 ? values[0] : 'ambiguous';
 }
 // 각 발화의 메뉴명과 명시적 제공 개수를 연결. 다른 메뉴로 바꾼 뒤의 무명 수량은
 // 직전 명시 메뉴에만 적용. 복수 메뉴/수량 문맥은 임의 연결하지 않는다.
@@ -44,7 +45,13 @@ function portionRequests(texts, menus) {
     if (mentioned.length) current = mentioned.map(([n])=>n);
     const p = portionRequest(t);
     if (p !== undefined && current.length===1) {
-      if (p === null) result.delete(current[0]); else result.set(current[0],p);
+      const menu = names.find(([n])=>n===current[0]);
+      if (p === null) result.delete(current[0]);
+      else if (eaCount(menu?.[1])) result.set(current[0],p);
+      else if (/1\s*인분|한\s*인분|한\s*사람당|1\s*인당|인분당/.test(String(t))) result.set(current[0],'ambiguous');
+    } else if (p !== undefined && p !== null && current.length>1) {
+      // 여러 메뉴에 대한 제공 수량을 연결할 수 없으면 해당 ea 메뉴의 임의 계산을 중단한다.
+      for (const n of current) if (eaCount(names.find(([k])=>k===n)?.[1])) result.set(n,'ambiguous');
     }
   }
   return result;
