@@ -9,7 +9,8 @@ const { todayText, popupContactWhen } = require('../knowledge/runtime-notes.js')
 const { popupBlock, popupShown } = require('../inquiry/popup-contacts.js');
 const { vetContact } = require('../inquiry/contact.js');
 const { handleLead } = require('../notification/lead.js');
-const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL } = require('./lead-marks.js');
+const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
+const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
 
@@ -142,7 +143,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
     const complete = noted && inquiry.missingSlots(T, slots).length === 0;
     const ASK_CONTACT = /(연락처|전화번호|휴대폰|번호|이메일)[^.?!\n]{0,30}(남겨|알려|주시|주세요|부탁)|성함[^.?!\n]{0,12}연락처|(phone|contact|email)[^.?!\n]{0,30}(leave|share|provide)/i;
     if (!hasContact && !meta.lead) {
-      reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      reply = reply.split('\n').map((l) => (ASK_CONTACT.test(l) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !ASK_CONTACT.test(sn) || COMPANY_PHONE_RE.test(sn)).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (complete) { card = 'ask'; reply = (reply ? reply + '\n\n' : '') + INQ_CARD[lang]; }
     }
     if (T === 'rental_event') {
@@ -171,6 +172,11 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   if (!reply) { reply = english ? 'Got it. Could you tell me a little more about your request?' : '확인했어요. 문의하신 내용을 조금 더 알려 주시겠어요?'; meta.emptyReplyGuard = true; }
   const lstate = leadKind ? leadState(leadDeliveries) : null;
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수)
+  // 접수가 한 번도 없는 대화: 전달·접수·기록 약속 문장을 빼고, 급한 연락 요청이면 대표번호·연락처 안내를 꼭 붙임(연락처 칸 문구는 맨 끝 그대로, 12-03 테스터)
+  if (!leadKind && !leadBefore && !english) {
+    const fx = fixNoLeadReply(reply, { urgent: URGENT_CONTACT.test(String((lastUser && lastUser.content) || '')), hasContact, tail: INQ_CARD[lang] });
+    if (fx.changed) { reply = fx.reply; meta.deliveredClaimGuard = 'no_lead_promise'; }
+  }
   // 기업 팝업·렌탈 새 접수가 담당자에게 실제로 전달됐고 전화번호가 있을 때만 15분 이내 연락 안내(알림 발송 결과와 손님 안내 일치)
   if (T === 'rental_event' && leadKind === 'new' && lstate === 'delivered' && own.phones.length) { reply += '\n\n' + popupContactWhen(requestTime, english); meta.popupContactWhen = true; }
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
