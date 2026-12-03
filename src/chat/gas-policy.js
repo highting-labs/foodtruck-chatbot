@@ -2,7 +2,7 @@
 // 사용자 발화만 근거로 삼고 가상의 조건 질문은 실제 행사 조건으로 저장하지 않는다.
 const GAS = /가스|\bgas\b/i;
 const KO_NO = /가스(?:통)?\s*(?:를|을|는|은|가|이|도)?\s*(?:(?:사용|이용|설치|버너)\s*(?:이|가|은|는|을|를)?\s*)?(?:불\s*가(?:능)?|금지|제한(?:됨|돼|됩니다|있)|안\s*(?:되|돼|됩|쓰|써|사용)|못\s*(?:쓰|써|사용|해)|사용\s*못|없이\s*(?:진행|운영)|사용할\s*수\s*없)/;
-const KO_YES = /가스(?:통)?\s*(?:를|을|는|은|가|이|도)?\s*(?:(?:사용|이용|설치)\s*(?:이|가|은|는|을|를)?\s*)?(?:가능|제한\s*없|금지\s*아니|문제\s*없|불\s*가(?:능)?\s*(?:한\s*건\s*)?아니|사용할\s*수\s*있|써도\s*돼)/;
+const KO_YES = /가스(?:통)?\s*(?:를|을|는|은|가|이|도)?\s*(?:(?:사용|이용|설치)\s*(?:이|가|은|는|을|를)?\s*)?(?:가능|제한\s*없|금지\s*(?:아니|아닙|아님)|문제\s*없|불\s*가(?:능)?\s*(?:한\s*건\s*)?(?:아니|아닙|아님)|사용할\s*수\s*있|써도\s*돼)/;
 const KO_UNKNOWN = /가스[^.!?\n,;]{0,32}(?:미정|확인\s*중|모르|몰라|아직\s*확인\s*못|여부\s*미확인)/;
 const EN_NO = /(?:no gas(?!\s+(?:restrictions?|limits?))(?:\s+(?:allowed|use|is permitted))?|gas\s+(?:is\s+)?(?:not allowed|prohibited|unavailable|forbidden)|(?:cannot|can't|must not)\s+use\s+gas)/i;
 const EN_YES = /no gas\s+(?:restrictions?|limits?)|gas\s+(?:is\s+)?(?:allowed|permitted|available)|(?:can|may)\s+use\s+gas/i;
@@ -16,7 +16,7 @@ function gasTurn(text) {
     const explicitContext = /(?:불가(?:능)?|금지|안\s*되|안\s*돼|가능)(?:인데|라고|이며|이고|하지만)|(?:행사장|현장|건물)[^.?!]{0,15}(?:불가|금지)/.test(part);
     if (QUESTION.test(part) && !explicitContext) continue;
     if (KO_UNKNOWN.test(part) || EN_UNKNOWN.test(part)) status = 'unknown';
-    else if (KO_YES.test(part) && !KO_NO.test(part) || /가스[^.!?\n]{0,24}(?:불\s*가(?:능)?|금지)\s*(?:한\s*건\s*)?아니/.test(part) || EN_YES.test(part) && !EN_NO.test(part)) status = 'yes';
+    else if (KO_YES.test(part) && !KO_NO.test(part) || /가스[^.!?\n]{0,24}(?:불\s*가(?:능)?|금지)\s*(?:한\s*건\s*)?(?:아니|아닙|아님)/.test(part) || EN_YES.test(part) && !EN_NO.test(part)) status = 'yes';
     else if (KO_NO.test(part) || EN_NO.test(part)) status = 'no';
   }
   return status;
