@@ -3,6 +3,7 @@
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { foodPhotosFor } = require('../menu/food-photos.js');
 const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 
 // 여러 지역·여러 곳 행사(12-02 챗봇 강화 확정 정책: 직영 차량 13대, 지역별 현장 일정·소통은 담당자가 조율, 특정 날짜 배정은 약속 안 함)
@@ -303,6 +304,23 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       // 사진이 번호·글머리 목록 안에 있었으면 표시만 남은 빈 줄("2."·"-")도 지움(12-03 테스터: "호빵도 추가" 답에 빈 "2.")
       const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => !/^\s*(?:\d+[.)]|[-·•*])$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (tidy) { reply = tidy; meta.menuImageDedup = true; }
+    }
+  }
+  // 메뉴 음식 사진(12-03 사용자 결정 A안): 손님이 특정 메뉴를 묻거나 고르면 그 메뉴 사진 1~3장을 메뉴판보다 앞에 붙임.
+  // 한 대화에서 한 번만(사진을 다시 보여 달라고 하면 다시). 참고용·가격은 메뉴판 기준이라는 한 줄, 예시 이미지면 한 줄 더.
+  // 견적을 계산한 답(최소 주문 미달 안내 포함 — 12-03 테스터)에는 붙이지 않음(견적 명세·선택지가 사진에 묻히지 않게 — 손님이 메뉴를 묻는 단계에서 보여 줌)
+  if (!calcs.some((c) => c && ['ok', 'below_minimum', 'below_min_servings'].includes(c.status))) {
+    const again = /사진|보여|생겼|이미지|picture|photo/i.test(lastUserText);
+    const pics = foodPhotosFor(lastUserText).filter((p) => !reply.includes(p.src) && (again || !shownBefore(new RegExp(p.src.replace(/[.]/g, '\\.')))));
+    if (pics.length) {
+      const block = pics.map((p) => `![${p.name}${p.ex ? ' (예시 이미지)' : ''}](${p.src})`).join('\n');
+      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
+      if (bi >= 0) paras.splice(bi, 0, block); else paras.push(block);
+      const ex = pics.some((p) => p.ex);
+      paras.push(english
+        ? `Photos are for reference only; prices follow the menu board.${ex ? ' Photos marked "예시 이미지" are sample images and may differ from the actual dish.' : ''}`
+        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`);
+      reply = paras.join('\n\n'); meta.foodPhotos = pics.map((p) => p.id);
     }
   }
   // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.

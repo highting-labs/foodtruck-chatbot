@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const menuSource = require('../src/menu/menu-source.js');
 
-async function polish(t, text, user = '호빵 100개 견적 부탁해요') {
+async function polish(t, text, user = '100인분 견적 부탁해요') {   // 메뉴 이름이 없게(메뉴 이름이 있으면 음식 사진이 붙음 — food-photos.test.js)
   t.mock.method(menuSource, 'getMenuData', async () => ({ menus: [], fees: {} }));
   const { polishReply } = require('../src/chat/reply-guards.js');
   const messages = [{ role: 'user', content: user }];
