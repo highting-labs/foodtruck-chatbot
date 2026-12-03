@@ -182,9 +182,9 @@ async function handleLead(input, ctx = {}) {
   if (p.callTime || (/전화|통화/.test(callNote) && /원|요청|연락|부탁|주세요|희망/.test(callNote))) tags.push('전화 요청');
   const warn = [...warnTop];
   // 전기 지원 여부와 별개로 실제 고객의 가스 사용 조건을 보존한다.
-  const gas = gasCondition(ctx.userTexts) || (['yes','no','unknown'].includes(ctx.prevSnap?.gas) ? ctx.prevSnap.gas : undefined);
+  const gas = multi ? (['yes','no','unknown'].includes(multi.context?.gas) ? multi.context.gas : undefined) : gasCondition(ctx.userTexts) || (['yes','no','unknown'].includes(ctx.prevSnap?.gas) ? ctx.prevSnap.gas : undefined);
   if (gas) {
-    const gasNote = GAS_NOTE[gas];
+    const gasNote = multi ? ({no:'일부 또는 전체 장소 가스 사용 불가 — 해당 장소의 전기 조리 메뉴·장비·전기 지원 확인 필요',yes:'전체 장소 가스 사용 가능 여부 고객 확인',unknown:'장소별 가스 사용 여부 확인 필요'})[gas] : GAS_NOTE[gas];
     if (gas === 'no') warn.push('⚠ ' + gasNote);
     if (!String(p.note || '').includes(gasNote)) p.note = [p.note, gasNote].filter(Boolean).join(' / ');
   }
