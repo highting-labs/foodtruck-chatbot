@@ -319,12 +319,13 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     const pics = foodPhotosFor(lastUserText).filter((p) => !reply.includes(p.src) && (again || !shownBefore(new RegExp(p.src.replace(/[.]/g, '\\.')))));
     if (pics.length) {
       const block = pics.map((p) => `![${p.name}${p.ex ? ' (예시 이미지)' : ''}](${p.src})`).join('\n');
-      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
-      if (bi >= 0) paras.splice(bi, 0, block); else paras.push(block);
       const ex = pics.some((p) => p.ex);
-      paras.push(english
+      const note = english
         ? `Photos are for reference only; prices follow the menu board.${ex ? ' Photos marked "예시 이미지" are sample images and may differ from the actual dish.' : ''}`
-        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`);
+        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`;
+      // 참고용 줄은 음식 사진 바로 아래(메뉴판 뒤 답 맨 끝에 붙어 어느 사진 이야기인지 흐려지던 일 — #218 테스터)
+      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
+      if (bi >= 0) paras.splice(bi, 0, block, note); else paras.push(block, note);
       reply = paras.join('\n\n'); meta.foodPhotos = pics.map((p) => p.id);
     }
     // 음식 사진을 물었는데 "메뉴판 사진으로 보여 드릴게요"·"실제 사진은 없어요"처럼 쓴 문장은 뺌(v8 TC-07) — 음식 사진은 서버가 붙임
