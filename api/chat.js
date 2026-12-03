@@ -16,6 +16,7 @@ const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
 const { cateringInfo, withTravelBlock } = require('../src/chat/catering-info.js');
+const { portionUnitInfo } = require('../src/quote/portion-price.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
 const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js');
@@ -133,11 +134,13 @@ module.exports = async function handler(req, res) {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
     if (multiSite) return await runMultiSite({ctx:multiSite,conv,messages,req,res,inState,meta,usage,sessionId,page});
+    const unitReply = !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus);
+    const mixedUnitReply = !unitReply && !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus, { includeOtherTopics: true });
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
       ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
-    if (info && !info.mixed && !(leadBefore && gasChanged(allUserTexts))) {
-      const reply = withGasNotice(info.reply, allUserTexts, english);
-      await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
+    if ((unitReply && !alertPending) || (info && !info.mixed && !mixedUnitReply && !(leadBefore && gasChanged(allUserTexts)))) {
+      const reply = withGasNotice(unitReply || info.reply, allUserTexts, english);
+      await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, ...(unitReply ? { portionUnitInfo: true } : { cateringInfo: true }) } }).catch(() => {});
       return res.status(200).json({ reply, usage, state: { type: 'catering', ...inState } });
     }
     // 도구 호출이 나오면 실행하고 다시 물어보는 루프 (최대 4회 — Haiku는 계산 2번 + 접수를 한 답에서 해 3회를 다 쓰는 일이 있었음)
@@ -145,14 +148,8 @@ module.exports = async function handler(req, res) {
     // (운영 시험 11-23: 50명 음식 조합을 계속 계산하다 한도를 다 써서 "잠시 후 다시 시도해 주세요"로 끝남)
     const TOOL_ROUNDS = 4;
     for (let i = 0; i <= TOOL_ROUNDS; i++) {
-      const r = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': process.env.ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
+      // 순수 단가 질문에 실패한 접수만 남아 있으면, 모델 계산 없이 기존 자동 재전송을 거친다.
+      const data = unitReply ? { content: [{ type: 'text', text: unitReply }] } : await callModel({
           model: MODEL,
           max_tokens: 4096,   // Haiku 5.5는 생각이 기본으로 켜져 1024면 답이 문장 중간에서 잘렸음(24문항 중 2개)
           ...(IS_S55 ? { thinking: { type: S55_THINKING }, output_config: { effort: S55_EFFORT } } : {}),
@@ -170,6 +167,7 @@ module.exports = async function handler(req, res) {
             ...regionNote,
             ...travelNote,
             ...(info?.mixed ? [{ type: 'text', text: '[봇에게] 손님이 출장비와 다른 항목을 함께 물었어요. 출장비·요금표는 서버가 보드 데이터로 붙이니 나머지 질문에 각각 답하세요. 출장비만 묻는 부분 때문에 견적이나 접수를 새로 시작하지 마세요.' }] : []),
+            ...(mixedUnitReply ? [{ type: 'text', text: '[봇에게] 제공 개수별 단가 답은 서버가 붙여요. 이 단가 질문의 제공 개수로 주문을 바꾸지 말고, 손님이 실제로 바꾼 다른 조건이나 문의에만 답하세요.' }] : []),
             ...siteNote,
             ...cardNote,
             ...(i === TOOL_ROUNDS ? [{ type: 'text', text: '[봇에게] 이번 답에서는 도구를 더 쓸 수 없어요. 지금까지의 계산 결과와 대화만으로 손님에게 바로 답하세요. 계산하지 않은 새 금액은 말하지 말고, 더 계산이 필요하면 무엇을 정해 주시면 계산해 드린다고만 하세요. 빈 답은 안 됩니다.' }] : []),
@@ -177,11 +175,7 @@ module.exports = async function handler(req, res) {
           tools,
           ...(i === TOOL_ROUNDS ? { tool_choice: { type: 'none' } } : {}),
           messages: convo,
-        }),
       });
-
-      const data = await r.json();
-      if (data && data.usage) { const u = data.usage; usage.calls++; usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0; usage.cacheWrite += u.cache_creation_input_tokens || 0; usage.cacheRead += u.cache_read_input_tokens || 0; }
       if (data.error) {
         await alertFailure('error', { where: 'AI 호출', reason: data.error.message || 'API 오류', sessionId });
         await flushLead();   // 모델 오류로 끝나도 모아 둔 접수는 보냄
@@ -290,6 +284,7 @@ module.exports = async function handler(req, res) {
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
       if (info?.mixed && !calcs.length) reply = withTravelBlock(reply, info.reply, conv.menuData.travel);
+      if (mixedUnitReply) reply = [mixedUnitReply, reply].filter(Boolean).join('\n\n');
       const followed = await cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo });   // 연락처 카드·최소 미달·자동 접수 — src/chat/card-and-followups.js
       const { card } = followed;
       reply = followed.reply;

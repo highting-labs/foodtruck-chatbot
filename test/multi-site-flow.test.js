@@ -46,3 +46,21 @@ test('일부 장소 가스·전기 제약은 전체 장소 수와 독립적으�
   assert.equal(readMultiSite([first,'가스 사용 불가입니다','일부 장소 가스 사용 가능해요'],data).gas,'no');
   assert.equal(readMultiSite([first,'가스 사용 불가입니다','모든 장소 가스 사용 가능해요'],data).gas,'yes');
 });
+
+test('다회 행사 전체/부분 숫자를 후보 비교와 구분한다',()=>{
+  const first='경기권 35곳 커피차 행사';
+  const p=readMultiSite([first,'35곳 중 1곳은 전기 사용 불가입니다'],data);
+  assert.equal(p.siteCount,35);
+  assert.equal(p.power,'unknown');
+  assert.match(p.powerDetail,/1곳 전기 사용 불가/);
+  assert.equal(buildMultiSite(p,data).subtotal,24500000);
+  const g=readMultiSite([first,'35곳 중 10곳은 가스 사용 불가입니다'],data);
+  assert.equal(g.siteCount,35);
+  assert.equal(g.gas,'no');
+  const combined=readMultiSite(['경기권 35곳 중 1곳은 전기 사용 불가입니다. 커피차 행사 견적 부탁해요.'],data);
+  assert.equal(combined.siteCount,35);
+  assert.match(combined.powerDetail,/1곳 전기 사용 불가/);
+  assert.equal(buildMultiSite(combined,data).subtotal,24500000);
+  assert.equal(readMultiSite(['서울 부산 2곳 중 1곳을 선택할 예정입니다'],data),null);
+  assert.equal(readMultiSite([first,'1곳만 진행할게요'],data),null);
+});

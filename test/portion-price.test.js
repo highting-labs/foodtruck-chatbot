@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {eaCount,pricePortion,portionRequest,portionRequests} = require('../src/quote/portion-price.js');
+const {eaCount,pricePortion,portionRequest,portionRequests,portionUnitInfo} = require('../src/quote/portion-price.js');
 const mini = {name:'미니붕어빵(5ea)',price:3500};
 const chestnut = {name:'군밤(10ea)',price:3500};
 const drink = {name:'베이직세트(커피음료 7종)',price:3500};
@@ -23,16 +23,63 @@ test('12-03: 개수와 인분을 분리하고 명시된 변경을 기존 ea 표�
   assert.equal(portionRequest('군밤 400인분'),undefined);
   assert.equal(portionRequest('군밤 5~7개씩'),'ambiguous');
   assert.equal(portionRequests(['미니붕어빵 200인분','3개씩 300인분','시간은 14시'],menus).get('미니붕어빵'),3);
-  assert.equal(portionRequests(['미니붕어빵 3개씩','미니붕어빵 기본 구성으로'],menus).has('미니붕어빵'),false);
+  assert.equal(portionRequests(['미니붕어빵 3개씩','미니붕어빵 기본 구성으로'],menus).get('미니붕어빵'),null);
   assert.equal(portionRequests(['군밤 5개씩','미니붕어빵 3개씩'],menus).get('군밤'),5);
   assert.equal(portionRequests(['군밤과 미니붕어빵 3개씩'],menus).get('군밤'),'ambiguous');
   assert.equal(portionRequests(['베이직세트 7종 200잔'],menus).size,0);
   assert.equal(portionRequests(['컵과일 1인분에 3개'],menus).get('컵과일'),'ambiguous');
 });
 
+test('#220: 복수 메뉴에서는 지목한 메뉴만 변경·복귀하고 단가 질문은 선택에 반영하지 않음', () => {
+  const texts = ['군밤은 5개씩 주세요.', '군밤과 미니붕어빵 중 미니붕어빵(5ea)만 3ea로 해 주세요.'];
+  assert.deepEqual([...portionRequests(texts, menus)], [['군밤', 5], ['미니붕어빵', 3]]);
+  texts.push('미니붕어빵만 기본 제공 개수로 다시 변경하고 배식 시간도 15시로 바꿔 주세요.');
+  texts.push('군밤 4ea면 단가가 얼마예요?', '미니붕어빵(5ea) 320인분으로 바꿔 주세요.');
+  assert.deepEqual([...portionRequests(texts, menus)], [['군밤', 5], ['미니붕어빵', null]]);
+});
+
+test('#220: ea 단가 문의는 보드의 기본 단가에 비례하고 cc·cm·oz·종에는 적용하지 않음', () => {
+  const withCapacity = [...menus, {name:'닭강정(520cc)',price:6000}];
+  assert.match(portionUnitInfo(['군밤 5ea면 단가가 얼마예요?'], menus), /군밤\(5ea\).*1,750원.*부가세 별도/);
+  assert.match(portionUnitInfo(['군밤 5ea 단가'], menus), /군밤\(5ea\).*1,750원/);
+  assert.match(portionUnitInfo(['미니붕어빵을 주문하려고요.', '3개씩이면 1인분 단가가 얼마예요?'], menus), /미니붕어빵\(3ea\).*2,100원/);
+  assert.match(portionUnitInfo(['미니붕어빵 6ea는 단가 얼마예요?'], menus), /담당자가 확인/);
+  for (const question of ['닭강정 400cc 단가 얼마예요?', '츄러스 20cm로 하면 가격이 얼마예요?', '컵과일 6oz는 단가 얼마예요?', '베이직세트 5종으로 하면 단가가 얼마예요?']) {
+    assert.match(portionUnitInfo([question], withCapacity), /담당자가 확인/);
+  }
+  assert.equal(portionUnitInfo(['군밤 5개씩 400인분이면 얼마예요?'], menus), '');
+  assert.equal(portionUnitInfo(['군밤 5개씩 주세요. 단가도 알려 주세요.'], menus), '');
+  assert.equal(portionUnitInfo(['군밤 5개씩 부탁드려요. 단가가 궁금해요.'], menus), '');
+  assert.equal(portionUnitInfo(['군밤 5ea 단가도 알려 주세요. 출장비는 얼마예요?'], menus), '');
+  assert.equal(portionUnitInfo(['컵과일 12oz 단가는 얼마예요?'], menus), '');
+});
+
+test('#227 리뷰: 가격 질문과 이어진 제공 개수 변경·복귀를 기록하고 가정은 기록하지 않음', () => {
+  const start = ['미니붕어빵 300인분을 4개씩 주세요.'];
+  for (const request of ['미니붕어빵 3개씩으로 바꾸고 단가 알려 주세요.', '미니붕어빵 3개씩으로 변경하고 가격도 알려 주세요.',
+    '미니붕어빵 3개씩으로 바꿔 주시고 기본 제공 개수로 하면 단가도 얼마인지 알려 주세요.']) {
+    assert.equal(portionUnitInfo([...start, request], menus), '', request);
+    assert.equal(portionRequests([...start, request, '15시로 시간을 옮겨 주세요.'], menus).get('미니붕어빵'), 3, request);
+  }
+  const reset = '미니붕어빵 기본 제공 개수로 되돌리고 단가도 알려 주세요.';
+  assert.equal(portionUnitInfo([...start, reset], menus), '');
+  assert.equal(portionRequests([...start, reset], menus).get('미니붕어빵'), null);
+  for (const question of ['미니붕어빵 3개씩이면 얼마인가요?', '미니붕어빵 기본 제공 개수로 되돌리면 단가가 얼마인가요?',
+    '미니붕어빵을 3개씩으로 바꾸고 나면 단가가 얼마인가요?']) {
+    assert.match(portionUnitInfo([...start, question], menus), /1인분 단가/);
+    assert.equal(portionRequests([...start, question], menus).get('미니붕어빵'), 4, question);
+  }
+  const timeAndQuestion = '배식은 16시 시작으로 바꿔 주세요. 미니붕어빵 3개씩이면 단가가 얼마예요?';
+  assert.equal(portionUnitInfo([...start, timeAndQuestion], menus), '');
+  assert.equal(portionRequests([...start, timeAndQuestion], menus).get('미니붕어빵'), 4);
+});
+
 test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 단가 반영',async(t)=>{
   Object.assign(process.env,{SUPABASE_URL:'https://sb.test',SUPABASE_ANON_KEY:'test'});
-  const rows = require('../src/menu/menu-snapshot.json').rows;
+  const rows = [...require('../src/menu/menu-snapshot.json').rows,
+    {name:'미니붕어빵(3ea)',type:'menu',category:'간식류',unit_price:2100},
+    {name:'군밤(10ea)',type:'menu',category:'겨울간식',unit_price:3500},
+    {name:'군밤(5ea)',type:'menu',category:'겨울간식',unit_price:1750}];
   t.mock.method(globalThis,'fetch',async(url)=>{
     assert.match(String(url),/\/rest\/v1\/site_menus/);
     return {ok:true,json:async()=>rows};
@@ -49,6 +96,21 @@ test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 �
   const low=await calculateQuote({...input,items:[{name:'미니붕어빵(5ea)',servings:100}],userTexts:['미니붕어빵 3개씩 100인분']});
   assert.equal(low.status,'below_minimum');
   assert.equal(low.foodValue,210000);
+  assert.equal(low.minimum,600000);
+  assert.equal(low.short,390000);
+  const approved = await calculateQuote({...input,items:[{name:'미니붕어빵(5ea)',servings:100}],userTexts:['미니붕어빵 3개씩 100인분'],topUpAgreed:true});
+  assert.equal(approved.status,'ok');
+  assert.equal(approved.costs.최소주문맞춤,390000);
   const unchanged=await calculateQuote({...input,items:[{name:'미니붕어빵(5ea)',servings:300,piecesPerServing:3}],userTexts:['미니붕어빵 300인분']});
   assert.equal(unchanged.items[0].unitPrice,3500);
+  const both = [{name:'미니붕어빵(5ea)',servings:300},{name:'군밤(10ea)',servings:100}];
+  const narrowed = await calculateQuote({...input,items:both,userTexts:['미니붕어빵 300인분과 군밤 100인분','군밤은 그대로 두고 미니붕어빵만 3ea로 줄여 주세요.']});
+  assert.deepEqual(narrowed.items.map((i) => [i.name, i.unitPrice]), [['미니붕어빵(3ea)',2100],['군밤(10ea)',3500]]);
+  const restored = await calculateQuote({...input,items:[{name:'미니붕어빵(3ea)',servings:300}],userTexts:['미니붕어빵 3개씩','15시 시작으로 변경', '미니붕어빵 기본 제공 개수로 다시 변경해 주세요.']});
+  assert.equal(restored.items[0].unitPrice,3500);
+  assert.equal(restored.subtotal,1150000);
+  const extra = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['추가 요청 메뉴 군밤(5ea) 400인분']});
+  assert.equal(extra.status,'extra_menu');
+  const adjust = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['군밤 10개에서 5개로 줄여 400인분 주문할게요.']});
+  assert.equal(adjust.items[0].unitPrice,1750);
 });
