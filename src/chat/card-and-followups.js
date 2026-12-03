@@ -106,8 +106,9 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
   const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
   const changeSaid = leadBefore && looksLikeChange(lastUserText);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
+  const regionAdded = inState.cond?.noRegion && !inState.cond.rg && lastCalc?.regionGroup && !lastCalc.travelPending && !/얼마|비교|라면|이면/.test(lastUserText);
   // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
-  if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
+  if (leadBefore && !meta.lead && !resent && lastCalc && !sameQuote && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
     const phones = own.phones;   // 남의 번호로 말한 것은 빼고
     const input = {
       contactName: '(앞 접수와 같은 손님)',

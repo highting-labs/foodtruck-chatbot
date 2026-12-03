@@ -1,0 +1,125 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test', RL_OFF: '1',
+  LEAD_SMS_ENABLED: 'false', SLACK_WEBHOOK_LEAD: 'https://slack.test/lead', SHEET_WEBHOOK_URL: 'https://sheet.test/lead',
+});
+const handler = require('../api/chat.js');
+const rows = require('../src/menu/menu-snapshot.json').rows;
+const PHONE = '010-0000-0199';
+const BASIC = '베이직세트(커피음료 7종)';
+const MENU = (name, servings) => ({ name, servings });
+const user = (content) => ({ role: 'user', content });
+const bot = (content) => ({ role: 'assistant', content });
+const tool = (name, input) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: name, name, input }] });
+const text = (value) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: value }] });
+const calculate = (input = {}) => tool('calculate_quote', { items: [MENU(BASIC, 200)], region: '부산 중구', startTime: '14:00', eventDate: '2026-12-24', powerAvailable: true, ...input });
+const lead = (input = {}) => tool('submit_lead', { contactName: '미기재', phone: PHONE, ...input });
+const won = (value) => Math.round(value).toLocaleString('ko-KR') + '원';
+
+async function run(messages, script, state, { slackOK = true } = {}) {
+  const calls = { slack: [], sheet: [], board: [] };
+  const json = (value, status = 200) => ({ ok: status === 200, status, json: async () => value, text: async () => JSON.stringify(value) });
+  const original = global.fetch;
+  const now = Date.now;
+  Date.now = () => Date.UTC(2026, 11, 3, 3);
+  global.fetch = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url.startsWith('https://api.anthropic.com/')) { assert.ok(script.length, '모델 응답 큐'); return json(script.shift()); }
+    if (url.startsWith('https://sb.test/rest/v1/site_menus')) return json(rows);
+    if (url.includes('/rpc/capacity_check')) return json({}, 503);
+    if (url.includes('/rpc/chat_log_add')) { calls.board.push(body); return json({}); }
+    if (url === 'https://slack.test/lead') { calls.slack.push(body.text); return json({}, slackOK ? 200 : 500); }
+    if (url === 'https://sheet.test/lead') { calls.sheet.push(body); return json({}); }
+    throw new Error('예상하지 않은 외부 호출: ' + url);
+  };
+  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  try { await handler({ method: 'POST', headers: {}, body: { messages, state, sessionId: 'test-184-details', page: 'test' } }, res); }
+  finally { global.fetch = original; Date.now = now; }
+  assert.equal(res.code, 200);
+  assert.equal(script.length, 0);
+  const tools = calls.board.flatMap((body) => body.p_rows).find((row) => row.role === 'assistant')?.meta?.tools || [];
+  return { ...res.body, calls, tools };
+}
+
+const initial = user(`부산 중구에서 베이직 커피 200잔, 12월 24일 14시, 전기 있어요. ${PHONE}`);
+
+test('모델이 누락한 최초 명세와 메뉴·수량·지역 변경을 고객·Slack·보드·시트에 같은 계산으로 표시', async () => {
+  const first = await run([initial], [calculate(), lead(), text('견적을 정리했어요.')]);
+  const next = await run([initial, bot(first.reply), user('용인으로 바꾸고 베이직 대신 간편세트 300잔, 츄러스 200인분으로 바꿔 주세요')], [
+    calculate({ items: [MENU('간편세트(커피음료 4종)', 300), MENU('츄러스(30cm)', 200)], region: '용인' }), lead({ isUpdate: true }), text('바꾸신 견적이에요.')], first.state);
+  for (const r of [first, next]) {
+    const q = r.tools.find((t) => t.name === 'calculate_quote');
+    const slack = r.calls.slack[0];
+    let index = -1;
+    for (const item of q.items) {
+      assert.ok(r.reply.indexOf(item.name) > index);
+      index = r.reply.indexOf(item.name);
+      for (const value of [item.name, String(item.servings), won(item.unitPrice), won(item.amount)]) {
+        assert.ok(r.reply.includes(value), value);
+        assert.ok(slack.includes(value), value);
+        assert.ok(r.calls.sheet[0].quote.includes(value), value);
+      }
+    }
+    assert.ok(r.reply.indexOf('출장비(') > index);
+    assert.ok(r.reply.includes(q.regionGroup));
+    assert.ok(r.reply.includes(won(q.costs.출장비)));
+    assert.ok(slack.includes(q.regionGroup));
+    assert.match(r.reply, /부가세 별도/);
+    assert.doesNotMatch(r.reply, /부가세 포함/);
+    assert.ok(slack.includes(`부가세 포함 ${won(q.subtotal * 1.1)}`));
+    assert.ok(r.calls.sheet[0].menu.includes(q.items[0].name));
+    assert.equal(r.calls.slack.length, 1);
+  }
+});
+
+test('경기권 임시·현수막 무료와 유료 X배너, 계산 없는 추가 정보에도 직전 명세 유지', async () => {
+  const start = user(`경기권 행사에서 베이직 330잔, 좌우 맞춤 현수막과 X배너 1개, 14시 시작, 발전기 부탁해요. ${PHONE}`);
+  const first = await run([start], [calculate({ region: '경기권', items: [MENU(BASIC, 330)], sideBanners: ['좌', '우'], powerAvailable: false, extras: [{ name: 'X배너', qty: 1 }] }), lead(), text('예상 견적을 확인했어요.')]);
+  assert.match(first.reply, /경기권\(임시\).*세부 지역/);
+  assert.match(first.reply, /현수막[^\n]*무료\(0원\)/);
+  assert.match(first.reply, /발전기[^\n]+원/);
+  assert.match(first.reply, /X배너[^\n]+원/);
+  const update = await run([start, bot(first.reply), user('세금계산서로 처리 부탁해요')], [lead({ isUpdate: true, payMethod: '세금계산서' }), text('결제 정보를 접수했어요.')], first.state);
+  assert.equal(update.tools.filter((t) => t.name === 'calculate_quote').length, 0);
+  assert.match(update.calls.slack[0], /직전 견적 기준/);
+  assert.match(update.calls.slack[0], /현수막[^\n]*무료\(0원\)/);
+  assert.match(update.calls.sheet[0].quote, /경기권\(임시\)/);
+});
+
+test('섬 출장비는 미포함으로 표시하고 카드 전에는 상세를 노출하지 않음', async () => {
+  const island = await run([user(`제주 베이직 200잔, 12월 24일 14시 전기 있어요. ${PHONE}`)], [calculate({ region: '제주' }), lead(), text('**합계 700,000원**\n출장비(제주) — 0원')]);
+  assert.match(island.reply, /출장비\(제주·섬지역권\).*별도 확인.*미포함/);
+  assert.doesNotMatch(island.reply, /출장비[^\n]*— 0원/);
+  const hidden = await run([user('부산 베이직 200잔, 12월 24일 14시 전기 있어요')], [calculate(), text('조건을 확인했어요.')]);
+  assert.equal(hidden.card, 'ask');
+  assert.doesNotMatch(hidden.reply, /합계|3,500원|300,000원/);
+  assert.equal(hidden.calls.slack.length, 0);
+});
+
+test('기본 음료로 돌아오면 최신 단가와 기본 구성으로 이전 견적 줄을 교체', async () => {
+  const menu = '간편세트(커피음료 4종)';
+  const before = user(`간편세트 200잔 중 바닐라라떼로 바꿔 주세요. 부산 중구, 12월 24일 14시, 전기 있어요. ${PHONE}`);
+  const first = await run([before], [calculate({ items: [MENU(menu, 200)] }), lead(), text('변경한 구성 기준 견적이에요.')]);
+  const messages = [before, bot(first.reply), user('간편세트 기본 구성으로 돌아갈게요')];
+  const reset = await run(messages, [calculate({ items: [MENU(menu, 200)] }), lead({ isUpdate: true }), text('- 간편세트 3,500원 × 200잔 — 700,000원\n└ 바닐라라떼\n**합계 1,000,000원**')], first.state);
+  const actual = reset.tools.find((call) => call.name === 'calculate_quote');
+  assert.equal(actual.items[0].unitPrice, rows.find((row) => row.name === menu).unit_price);
+  assert.match(reset.reply, /└ 기본 구성:/);
+  assert.doesNotMatch(reset.reply, /바닐라라떼|3,500원 × 200잔/);
+  assert.ok(reset.reply.includes(`${won(actual.items[0].unitPrice)} × 200잔`));
+  assert.ok(reset.calls.slack[0].includes(`${won(actual.items[0].unitPrice)} × 200잔`));
+});
+
+test('알림 실패 후 다시 보낼 때 직전 계산 명세를 유지하고 전달 완료 뒤 같은 접수는 중복 알림하지 않음', async () => {
+  const failed = await run([initial], [calculate(), lead(), text('견적을 정리했어요.')], undefined, { slackOK: false });
+  assert.match(failed.reply, /담당자가 확인 후 연락/);
+  const messages = [initial, bot(failed.reply), initial];
+  const retry = await run(messages, [lead(), text('접수 정보를 확인했어요.')], failed.state);
+  assert.equal(retry.calls.slack.length, 1);
+  assert.match(retry.calls.slack[0], /견적 명세\(직전 견적 기준\)/);
+  assert.match(retry.calls.slack[0], /베이직세트[^\n]*× 200잔/);
+  const duplicate = await run([...messages, bot(retry.reply), initial], [lead(), text('앞서 보낸 내용이에요.')], retry.state);
+  assert.equal(duplicate.calls.slack.length, 0);
+});
