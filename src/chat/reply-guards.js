@@ -300,6 +300,12 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       return rest || null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply;
   }
+  // 지시문을 그대로 옮긴 3인칭 설명 문장은 뺌("손님이 먼저 전화를 원하셨으니 대표번호를 알려 드릴게요." — 12-03 테스터 확인)
+  const THIRD_PERSON = /^손님(이|께서)\s?(먼저\s?)?[^.?!\n]{0,30}(원하셨|요청하셨|말씀하셨|물으셨|문의하셨|찾으셨)[^.?!\n]{0,6}(으니|니까|으므로|어서|셔서)[^.?!\n]*[.?!]?$/;
+  if (/손님(이|께서)/.test(reply)) {
+    const cut = reply.split('\n').map((l) => l.split(/(?<=[.?!])\s+/).filter((s) => !THIRD_PERSON.test(s.trim())).join(' ')).join('\n').replace(/^\s+/, '').replace(/\n{3,}/g, '\n\n');
+    if (cut.trim()) reply = cut;
+  }
   return { reply, hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk };
 }
 

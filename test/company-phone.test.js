@@ -98,3 +98,14 @@ test('#182 간편 견적 화면: /api/menu가 대표번호를 함께 주고, 화
   assert.match(html, /COMPANY_PHONE=d\.phone/);
   assert.doesNotMatch(html, /010-\d{4}-6901/);
 });
+
+test('대표번호 안내: 지시문을 옮긴 3인칭 설명("손님이 먼저 전화를 원하셨으니…")은 빼고 번호는 남김(12-03 미리보기 재현)', async () => {
+  const said = `손님이 먼저 전화를 원하셨으니 대표번호를 알려 드릴게요.\n\n📞 **010-0000-6901** / **1877-6901** (푸드트럭하우스)\n\n영업시간은 평일 09~18시예요.`;
+  const r = await run({ messages: [{ role: 'user', content: '전화로 상담하고 싶어요. 대표번호 알려 주세요' }], script: [text(said)] });
+  assert.doesNotMatch(r.reply, /손님이/);
+  assert.match(r.reply, /^📞 \*\*010-0000-6901\*\* \/ \*\*1877-6901\*\*/);
+  assert.match(r.reply, /영업시간은 평일 09~18시예요/);
+  // 이유 설명이 아닌 평범한 문장은 그대로
+  const keep = await run({ messages: [{ role: 'user', content: '전화번호 알려 주세요' }], script: [text(`대표번호는 ${BOTH}예요. 손님이 말씀하신 시간에 맞춰 연락드릴게요.`)] });
+  assert.match(keep.reply, /손님이 말씀하신 시간에 맞춰/);
+});
