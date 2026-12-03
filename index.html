@@ -1035,10 +1035,13 @@ document.getElementById('calc').onclick=()=>{
       if(multi){ v.querySelector('.zc').textContent=(i+1)+' / '+pics.length; v.querySelector('.prev').disabled=i===0; v.querySelector('.next').disabled=i===pics.length-1; }
     };
     const go=function(d){ const j=i+d; if(j<0||j>=pics.length) return; i=j; show(); };
-    const close=function(){ v.remove(); document.removeEventListener('keydown', onKey); };
+    const close=function(){ v.remove(); document.removeEventListener('keydown', onKey, true); };
+    // 키는 크게 보기 창이 먼저 받음(캡처) — Esc는 이 창만 닫고(뒤의 모아보기는 남김), ←→는 뒤 캐러셀로 넘기지 않음
     const onKey=function(e){
-      if(!v.isConnected){ document.removeEventListener('keydown', onKey); return; }
-      if(e.key==='ArrowLeft'){ e.preventDefault(); go(-1); } else if(e.key==='ArrowRight'){ e.preventDefault(); go(1); }
+      if(!v.isConnected){ document.removeEventListener('keydown', onKey, true); return; }
+      if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); }
+      else if(multi&&e.key==='ArrowLeft'){ e.preventDefault(); e.stopPropagation(); go(-1); }
+      else if(multi&&e.key==='ArrowRight'){ e.preventDefault(); e.stopPropagation(); go(1); }
     };
     let sx=null, sy=0, swipedAt=0;
     v.addEventListener('touchstart', function(e){ swipedAt=0; if(e.touches.length!==1){ sx=null; return; } sx=e.touches[0].clientX; sy=e.touches[0].clientY; }, { passive: true });
@@ -1056,7 +1059,7 @@ document.getElementById('calc').onclick=()=>{
       if(b&&b.classList.contains('next')){ go(1); return; }
       close();
     });
-    if(multi) document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     show(); document.body.appendChild(v);
   }
   // 사진 모아보기 — 이 대화에 나온 사진(메뉴판·현수막 예시 등)을 종류별로 모아 다시 열어 봄(같은 사진은 한 번만)
