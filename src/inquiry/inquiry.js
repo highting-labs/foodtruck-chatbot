@@ -3,6 +3,7 @@
 // 가격·요금은 실무가 확정한 기업 렌탈 비용(WRAP_RENTAL)만 둔다. 일반판매·밥차의 비용은 정해진 것이 없어 담당자 확인으로만 연결.
 
 const { PHONE_TEXT } = require('../config/company-contact.js');
+const { popupBrochure } = require('./popup-contacts.js');
 const TYPES = ['catering', 'meal', 'sales', 'rental_event', 'rental_personal', 'vehicle_trade', 'vehicle_build'];
 const LABEL = {
   catering: '케이터링', meal: '밥차', sales: '일반판매(방문객 직접 구매)', rental_event: '행사·기업 목적 차량 렌탈',
@@ -231,7 +232,13 @@ const TYPE_GUIDE = {
 - 모을 정보: 행사 일자, 장소, 식사 인원, 식사 시간. 정보가 모이면 연락처를 받아 접수합니다.`,
 };
 
-function systemFor(type) { return COMMON + '\n\n' + (TYPE_GUIDE[type] || ''); }
+// 소개서 링크가 운영 설정(POPUP_BROCHURE_URL)에 들어오면 "소개서 없음" 안내를 바꿈 — 서버가 링크를 붙이는데 봇이 없다고 말하지 않게
+const NO_BROCHURE = '렌탈 소개서·랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.';
+const HAS_BROCHURE = '렌탈 소개서는 서버가 링크로 붙이니 직접 링크를 쓰지 않습니다(이미 붙었으면 "위 소개서 링크에서 보실 수 있어요"). 랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.';
+function systemFor(type) {
+  const g = TYPE_GUIDE[type] || '';
+  return COMMON + '\n\n' + (popupBrochure() ? g.replace(NO_BROCHURE, HAS_BROCHURE) : g);
+}
 
 // 진행하지 않는 범위 — 처음 안내하는 정해진 글(회사 확정 문구가 오면 여기만 바꿈)
 const CLOSE_TEXT = {
