@@ -223,6 +223,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     items: R.items.map(i => { const p = priced.find(x => x.name === i.label); return Object.assign({ name: i.label, unitPrice: i.price, servings: i.qty, amount: i.amount }, p && p.contents ? { contents: p.contents } : {}); }),
     foodValue: R.food,   // 음식값(메뉴 합계) — 최소 주문 금액 맞춤이 붙었을 때 담당자 문자에 씀
     costs: { 최소주문맞춤: R.topUp, 출장비: R.travel, 자가발전기: R.gen, 추가시간: R.overFee, X배너: R.xb, 스티커: R.stk, 섹터이동: R.sector, 모니터: R.monitor, 실내부스: R.booth, 좌우현수막: R.bannerCost },
+    bannerFree: R.sideFree,
     banners: R.bannerRows, sideBannersWanted: (Array.isArray(sideBanners) ? sideBanners : []),
     subtotal: R.subtotal,
     serveTime, serveHours: serviceHours, serveHoursDefault: !hoursSaid,   // 배식 시간 범위(시작 시각을 알 때)·길이·기본 3시간 적용 여부 — 접수 데이터와 맞춤
