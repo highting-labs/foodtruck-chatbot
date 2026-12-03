@@ -3,7 +3,8 @@
 const {parseMultiSite, estimateMultiSite} = require('../quote/multi-site-estimate.js');
 const {resolveRegion, travelFee, REGION_KEYWORDS} = require('../quote/quote-engine.js');
 const {RULES} = require('../quote/quote-calc.js');
-const {CARD_LINE, RANGE_LINE} = require('./contact-card.js');
+const {SKIP_TEXT, SKIP_SAID} = require('./contact-card.js');
+const MULTI_CARD = {ko:'담당자와 장소별 상세 견적을 조율하시려면 아래에 연락받으실 곳을 남겨 주세요. 예상 견적만 확인하셔도 괜찮아요.',en:'Leave your contact details below if you would like our team to coordinate a detailed quote for each site.'};
 const {vetContact} = require('../inquiry/contact.js');
 const {leadState, leadMark, LEAD_FAIL, looksLikeChange} = require('./lead-marks.js');
 const {cleanLeadValue} = require('./text-fixes.js');
@@ -110,7 +111,7 @@ function staffQuote(ctx,q) {
 }
 function customerReply(ctx,q,english=false) {
   if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
-  if(q.status!=='estimate') return '여러 지역의 행사도 직영 차량 13대로 일정 조율을 도와드릴 수 있어요. 정확한 일정과 차량 배정은 담당자가 확인해요. 대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.';
+  if(q.status!=='estimate') return '여러 지역의 행사도 직영 차량 13대로 일정 조율을 도와드릴 수 있어요. 정확한 일정과 차량 배정은 담당자가 확인해요. '+(ctx.siteCount?'현재 조건으로는 전체 예상 금액을 확정하기 어려워 담당자가 확인해 드려요.':'대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.');
   const lines=[q.siteCount+'곳 기준 **약 '+won(q.subtotal)+'(부가세 별도)**으로 예상돼요.',
     q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
   if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
@@ -130,11 +131,11 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData)):'';
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
-  const change=leadBefore && (summary!==prevSummary || looksLikeChange(latest));
+  const change=leadBefore && !COMPARE.test(latest) && (summary!==prevSummary || looksLikeChange(latest));
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
   if(canSend&&(!leadBefore||alertPending||change&&!resent)){
-    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:'중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인',isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
+    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
     const vet=vetContact(input,messages);
     if(!vet.status){
       if(vet.dropPhone)delete input.phone;
@@ -147,8 +148,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
       reply+='\n\n'+leadMark(lstate==='delivered'?'delivered':'stored',change?'change':input.isUpdate?'update':'new',english);
     }
   }else if(!canSend&&!leadBefore){
-    card=conv.cardSkipped?'reopen':'ask';
-    reply+='\n\n'+(conv.cardSkipped?RANGE_LINE[english?'en':'ko']:CARD_LINE[english?'en':'ko']);
+    const lang=english?'en':'ko', shown=messages.some(m=>m.role==='assistant'&&String(m.content).includes(MULTI_CARD[lang]));
+    const skipped=messages.some(m=>m.role==='user'&&SKIP_TEXT.test(m.content)) || (shown&&SKIP_SAID.test(latest));
+    if(!skipped){card='ask';if(!shown)reply+='\n\n'+MULTI_CARD[lang];}
   }
   meta.usage=usage;
   const lg=await logChat({sessionId,page,userText:latest,reply,meta}).catch(()=>({ok:false}));
@@ -157,6 +159,6 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
     return res.status(200).json({reply:LEAD_FAIL[english?'en':'ko'],usage,leadFailed:true,state:{type:'catering'}});
   }
   // 단일 행사 cond를 유지하지 않는다. 다음 턴에도 사용자 메시지로 다회 조건을 재구성한다.
-  return res.status(200).json({reply,usage,state:{type:'catering',...(meta.leadSnap?{snap:meta.leadSnap}:inState.snap?{snap:inState.snap}:{})},...(card?{card}: {})});
+  return res.status(200).json({reply,usage,state:{type:'catering',...(meta.leadSnap?{snap:meta.leadSnap}:inState.snap?{snap:inState.snap}:{})},...(card?{card,cardKind:'inquiry'}: {})});
 }
 module.exports={readMultiSite,buildMultiSite,staffQuote,customerReply,runMultiSite};
