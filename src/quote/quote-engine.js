@@ -5,6 +5,7 @@
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
 const { getMenuData, findMenu, findExtra, suggest, seasonNote } = require('../menu/menu-source.js');
+const { pricePortion, portionRequests, baseName } = require('./portion-price.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
 const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
@@ -80,7 +81,7 @@ const EXTRA_KEY = [
  *  offMenu: 메뉴판에 없는 요청(있으면)
  *  milkDrinks: 손님이 원한 우유 들어간 음료 이름(서버가 손님 말에서 찾음) — 세트 기본 구성에 없으면 한 단계 위 세트 가격
  */
-async function calculateQuote({ milkDrinks = [], items = [], region = "", eventDate = "", startTime = "", endTime = "", serviceHours: hoursIn, powerAvailable, venueStatus, sideBanners, extras = [], offMenu = "", topUpAgreed = false, ownGenerator = false }) {
+async function calculateQuote({ milkDrinks = [], items = [], region = "", eventDate = "", startTime = "", endTime = "", serviceHours: hoursIn, powerAvailable, venueStatus, sideBanners, extras = [], offMenu = "", topUpAgreed = false, ownGenerator = false, userTexts = [] }) {
   const data = await getMenuData();
   // 배식 시간 길이: 손님이 끝 시각을 말했으면 시작~끝이 우선(10~19시 = 9시간, 자정 넘김 포함), 아니면 말한 길이, 둘 다 없으면 기본 3시간(이슈 #86)
   const spanHours = startTime && endTime ? hoursBetween(startTime, endTime) : 0;
@@ -89,15 +90,19 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   const serveTime = serveRange(startTime, serviceHours);   // "14:00~17:00" — 시작 시각을 모르면 ''
 
   // 1) 메뉴 이름 → 메뉴판 단가. 못 찾으면 계산하지 않고 되묻게 함
-  const priced = [], unknown = [], extraAsked = [];
+  const priced = [], unknown = [], extraAsked = [], portionUnconfirmed = [];
+  const requests = portionRequests(userTexts, data.menus);
   for (const it of items) {
     // 보드에만 있는 추가 요청 메뉴: 계산하지 않고 담당자 확인으로(기본 메뉴판 밖 — src/menu/basic-menu.js). 기본 메뉴의 비슷한 이름으로 잘못 잡히지 않게 먼저 봄
     const x = findExtra(data, it.name);
     if (x && !data.menus.some((mm) => mm.name === it.name)) { extraAsked.push(x.name); continue; }
     const m = findMenu(data, it.name);
     if (!m) { unknown.push({ asked: it.name, candidates: suggest(data, it.name) }); continue; }
-    priced.push({ name: m.name, price: m.price, qty: Number(it.servings) || 0, cat: m.cat, label: m.label, min: m.min, contents: seasonNote(m.note) });
+    const adjusted = pricePortion(m, requests.get(baseName(m.name)));
+    if (adjusted.status !== 'ok') { portionUnconfirmed.push(m.name); continue; }
+    priced.push({ name: adjusted.name, price: adjusted.price, qty: Number(it.servings) || 0, cat: m.cat, label: m.label, min: m.min, contents: seasonNote(m.note) });
   }
+  if (portionUnconfirmed.length) return { status: 'portion_unconfirmed', menus: portionUnconfirmed, message: '[봇에게] 요청하신 제공 개수는 현재 메뉴판의 비례 계산 대상이 아니거나 기준 수량을 넘었거나 원 단위로 나누어지지 않습니다. 임의 단가나 확정 견적을 안내하지 말고 담당자가 구성과 가격을 확인해 드린다고 답하세요. 연락처가 있으면 요청 개수와 메뉴를 note에 담아 접수하세요.' };
   const EXTRA_MSG = (names) => `[봇에게] ${names.join(', ')}은(는) 기본 메뉴판 밖의 추가 요청 메뉴예요. 금액을 말하지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: ${names.join(', ')}"을 적으세요.`;
   if (extraAsked.length && !priced.length && !unknown.length) {
     return { status: "extra_menu", extraMenus: extraAsked, message: EXTRA_MSG(extraAsked) + ' 다른 메뉴도 함께 원하시면 그 메뉴로 견적을 낼 수 있다고 덧붙이세요.' };
