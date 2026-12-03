@@ -86,7 +86,8 @@ test('코드에 금액을 적지 않음: 최소 주문 안내(한국어·영어)
   const { RULES } = require('../src/quote/quote-calc.js');
   const { knowledgeText } = require('../src/knowledge/knowledge.js');
   const k = knowledgeText({ fees: { print: 25000 } });   // 보드 출력물 가격이 바뀌면 안내 글도 바뀜
-  assert.match(k, /따로 제작은 1장당 25,000원이에요/);
+  assert.match(k, /미만이면 1장당 25,000원이에요/);
+  assert.match(k, /X배너는 1장당 25,000원이에요/);
   assert.match(k, /좌·우 현수막 2장 — 50,000원/);
   assert.doesNotMatch(k, /20,000원|40,000원|\{\{/);
   assert.match(k, new RegExp(`음식값 ${RULES.MIN_FOOD / 10000}만 원`));

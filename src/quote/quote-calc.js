@@ -8,6 +8,7 @@
     MIN_FOOD: 600000,       // 최소 주문 = 음식값(메뉴 합계) 60만 원, 출장비는 따로, 부가세 별도 (2026-11-25 대표 확정 B안 — 회사 체크리스트와 같음)
                             // 미달이면: 챗봇은 메뉴를 늘리지 않고 모자란 음식값을 '최소 주문 금액 맞춤'으로 더해 견적(allowTopUp), 간편 견적은 유선 상담(결정 대기)
     RANGE_HIGH: 1500000,    // 이상이면 큰 행사 — 담당자 확인
+    SIDE_FREE: 1000000,   // 전체 공급가액(좌우 맞춤 비용 자체 제외) 기준, 12-02 사용자 확정
     VAT: 0.10,
     DISCOUNT_FROM: 2000000, // 차량 1대 매출이 이 금액 이상이면 할인 검토 안내(내부 기준 — 손님에게 이 숫자는 말하지 않음). 금액은 범위 없이 정가 한 금액으로만 말함(2026-11-26 대표 결정, 12-01 이슈 #83)
   };
@@ -61,10 +62,11 @@
     const booth = (Number(q.boothQty) > 0 ? 1 : 0) * (fees.booth || 0);   // 실내부스는 행사 1건당 1회(12-02 실무 확정) — 부스 수·일수와 상관없음
     const baseSub = food + topUp + travel + gen + overFee + xb + stk + sector + monitor + booth;
 
-    // 현수막: 상단·중앙은 항상 기본 제공(무료). 좌·우는 1장당 출력물 가격 × 차량 대수 — 견적 규모와 상관없이 과금(2026-12-01 확정, 전에는 100만 원 이상 무료였음)
+    // 상단·중앙 무료. 좌우 맞춤은 좌우 비용을 제외한 공급가액 100만 원 이상 무료. X배너는 유료 유지.
     const bannerRows = [{ f: '상단', free: true }, { f: '중앙', free: true }];
+    const sideFree = baseSub >= RULES.SIDE_FREE;
     const sides = q.sides || {};
-    [['좌', '좌측'], ['우', '우측']].forEach(([k, label]) => { if (sides[k]) bannerRows.push({ f: label, free: false, qty: trucks, amount: sideBannerCost(1, trucks, fees.print) }); });
+    [['좌', '좌측'], ['우', '우측']].forEach(([k, label]) => { if (sides[k]) bannerRows.push({ f: label, free: sideFree, qty: trucks, amount: sideFree ? 0 : sideBannerCost(1, trucks, fees.print) }); });
     const bannerCost = sideBannerCost(bannerRows.filter(b => !b.free).length, trucks, fees.print);
     const subtotal = baseSub + bannerCost;
 
@@ -86,7 +88,7 @@
 
     return {
       eligible, minShort: short, topUp, items, food, travel, gen, overFee, extraHours, hours, xb, stk, sector, monitor, booth,
-      bannerRows, bannerCost, subtotal, vat: subtotal * RULES.VAT, total: subtotal * (1 + RULES.VAT),
+      bannerRows, bannerCost, sideFree, subtotal, vat: subtotal * RULES.VAT, total: subtotal * (1 + RULES.VAT),
       discountable, discountCheck, large, needConsult, reasons, trucks, travelPer, venueNotice,
     };
   }
