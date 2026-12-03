@@ -89,7 +89,7 @@ function quoteSpec(q) {
   L.push(`- ${travelLabel}: ${travelValue}`);
   const sides = Array.isArray(ci.sideBanners) ? ci.sideBanners.length : 0;
   if (c.좌우현수막 > 0) L.push(`- 좌·우 현수막 따로 제작${sides ? ` ${sides * (q.trucks || 1)}장` : ''}: ${won(c.좌우현수막)}원`);
-  else if (sides && (q.bannerFree === true || (q.banners || []).some(b => /측/.test(b.f) && b.free) || (Number(q.subtotal) >= 1000000 && !c.좌우현수막))) L.push(`- 좌·우 현수막 따로 제작 ${sides * (q.trucks || 1)}장: 무료(0원)`);
+  else if (sides && (q.bannerFree === true || (q.banners || []).some(b => /측/.test(b.f) && b.free))) L.push(`- 좌·우 현수막 따로 제작 ${sides * (q.trucks || 1)}장: 무료(0원)`);
   if (c.자가발전기 > 0) L.push(`- 자가발전기 대여: ${won(c.자가발전기)}원`);
   if (c.추가시간 > 0) L.push(`- 추가 시간: ${won(c.추가시간)}원`);
   const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /부스|팝업|pop\s?up/i, '회']];
