@@ -18,6 +18,7 @@ const { finishReply } = require('../src/chat/reply-finish.js');
 const { cateringInfo, withTravelBlock } = require('../src/chat/catering-info.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
+const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
@@ -95,7 +96,8 @@ module.exports = async function handler(req, res) {
       return full;
     };
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
-    const minDone = await minOrderExit({ allUserTexts, english, lastUser, leadBefore, messages, meta, own, ownGenSaid, page, powerState, req, res, resent, sessionId, sidesSaid, timeState });   // 최소 주문 조기 종료 — src/chat/min-order-exit.js
+    const multiSite = readMultiSite(allUserTexts, conv.menuData);
+    const minDone = multiSite ? null : await minOrderExit({ allUserTexts, english, lastUser, leadBefore, messages, meta, own, ownGenSaid, page, powerState, req, res, resent, sessionId, sidesSaid, timeState });   // 최소 주문 조기 종료 — src/chat/min-order-exit.js
     if (minDone !== null) return minDone;
     // ── 문의 유형(이슈 #80): 화면이 돌려준 상태가 있으면 유지, 목적이 바뀌는 말이 있거나 처음이면 분류 호출 1회. 케이터링이 아닐 단서가 전혀 없으면 호출 없이 케이터링 ──
     const callModel = async (body) => {
@@ -130,6 +132,7 @@ module.exports = async function handler(req, res) {
     if (inqType !== 'catering') {
       return await runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, convo, english, flushLead, hasContact, inState, inqType, lastUser, leadBefore, leadDeliveries, leadKind, leadNote, leadSent, messages, meta, own, ownGenSaid, page, powerState, preTexts, queueLead, req, requestTime, res, resent, retryAsNew, sessionId, sidesSaid, textOf, timeState, urgentDays, urgentNote, usage, userAll });   // 문의 유형 상담 흐름 — src/chat/inquiry-flow.js
     }
+    if (multiSite) return await runMultiSite({ctx:multiSite,conv,messages,req,res,inState,meta,usage,sessionId,page});
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
       ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if (info && !info.mixed && !(leadBefore && gasChanged(allUserTexts))) {

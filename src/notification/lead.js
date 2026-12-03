@@ -16,6 +16,7 @@ const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
 
 async function handleLead(input, ctx = {}) {
   const p = input || {};
+  const multi = ctx.multiSite || null;
   // 모델이 쓴 날짜 옆 요일을 달력대로(5차 검수 #87: 접수 메모 "12/24 수요일")
   for (const k of ['note', 'datetime', 'changes', 'drinkChoice']) if (typeof p[k] === 'string') p[k] = fixWeekdays(p[k]);
   const calcs = ctx.calcs || [], history = ctx.history || [];
@@ -39,6 +40,7 @@ async function handleLead(input, ctx = {}) {
   // 다시 계산하지 않은 추가 접수(이메일만 보탬·삭제 요청 등): 챗봇이 적은 금액과 맞는 합계가 있으면 그대로, 없을 때만 마지막 합계 — "견적 확인 필요"가 잘못 붙던 일
   const baseQuote = quoteLine(p.quote, ctx.botTexts || [], calcs);
   let quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
+  if (multi) quote = multi.quote;
   // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
   { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
   // 접수 뒤 손님이 배식 시작 시각만 바꿨으면(끝 시각·길이를 말하지 않음) 기본 3시간으로 범위를 다시 잡음: 14시 → 17시면 17:00~20:00(이슈 #86 실무 검수)
@@ -138,7 +140,7 @@ async function handleLead(input, ctx = {}) {
   const nth = history.filter((h) => endsWithLeadMark(h)).length;   // 이 대화에서 앞서 접수된 횟수
   // 직전 유효 견적(상태) — 이번 턴에 계산이 없으면 명세·전기·현수막에, 계산이 있으면 실제 바뀐 항목 비교에 씀(5차 검수 #113)
   const lc0 = [...calcs].reverse().find((c) => c && c.status === 'ok');
-  const pcq = inqT ? null : condQuote(pc);
+  const pcq = inqT || multi ? null : condQuote(pc);
   // 계산에 반영한 확실한 행사 지역이 접수 도구에서 빠져도 담당자에게 전달한다.
   if (!inqT && lc0 && lc0.regionGroup && lc0.region && (!p.region || /^(미정|확인\s*중|모름|unknown)$/i.test(String(p.region).trim()))) p.region = lc0.region;
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
@@ -152,6 +154,7 @@ async function handleLead(input, ctx = {}) {
   const dr = inqT ? null : drinkRequest(ctx.userTexts);
   let drinkWarn = '';
   const warnTop = [];
+  if (multi) { tags.push('중요 거래처 · 다회 행사'); warnTop.push('⚠ 다회 행사 — 장소별 일정·메뉴·전기·출장비 확인, 전체 금액은 예상 견적(주문·배차 미확정)'); }
   if (dr) {
     if (!tags.includes('음료 구성 문의 — 담당자 확인')) tags.push('음료 구성 문의 — 담당자 확인');
     const wish = `손님 희망 ${dr.count}종${dr.names.length ? `: ${dr.names.join(', ')}` : ''}${dr.mods ? ` (${dr.base}세트 기본 구성에서 ${dr.mods.join(', ')})` : ''}${dr.mismatch ? ` (적어 주신 음료 ${dr.names.length}개 — 가짓수 확인 필요)` : ''}`;
@@ -179,9 +182,9 @@ async function handleLead(input, ctx = {}) {
   if (p.callTime || (/전화|통화/.test(callNote) && /원|요청|연락|부탁|주세요|희망/.test(callNote))) tags.push('전화 요청');
   const warn = [...warnTop];
   // 전기 지원 여부와 별개로 실제 고객의 가스 사용 조건을 보존한다.
-  const gas = gasCondition(ctx.userTexts) || (['yes','no','unknown'].includes(ctx.prevSnap?.gas) ? ctx.prevSnap.gas : undefined);
+  const gas = multi ? (['yes','no','unknown'].includes(multi.context?.gas) ? multi.context.gas : undefined) : gasCondition(ctx.userTexts) || (['yes','no','unknown'].includes(ctx.prevSnap?.gas) ? ctx.prevSnap.gas : undefined);
   if (gas) {
-    const gasNote = GAS_NOTE[gas];
+    const gasNote = multi ? ({no:'일부 또는 전체 장소 가스 사용 불가 — 해당 장소의 전기 조리 메뉴·장비·전기 지원 확인 필요',yes:'전체 장소 가스 사용 가능 여부 고객 확인',unknown:'장소별 가스 사용 여부 확인 필요'})[gas] : GAS_NOTE[gas];
     if (gas === 'no') warn.push('⚠ ' + gasNote);
     if (!String(p.note || '').includes(gasNote)) p.note = [p.note, gasNote].filter(Boolean).join(' / ');
   }
@@ -323,7 +326,7 @@ async function handleLead(input, ctx = {}) {
   // 숫자로: 건너뛴 손님이 처음 본 대략 금액 → 이번에 본 항목별 금액(부가세 별도). 카드 없이 번호를 준 접수에도 같은 줄(경로마다 문자 모양이 다르지 않게)
   const cf = ctx.card || {};
   if (inqT && !p.isUpdate) lines.push(inqT === 'rental_event' ? '안내한 것: 담당자가 검토 후 연락(기본 렌탈·랩핑 단가는 물으면 안내, 최종 견적·차량 배정은 약속 안 함)' : '안내한 것: 담당자가 검토 후 연락(가격·차량 배정은 약속 안 함)');
-  if (!inqT && !p.isUpdate && !auto) {
+  if (!inqT && !multi && !p.isUpdate && !auto) {
     const roughs = [...(ctx.botTexts || []).join('\n').matchAll(/대략\s*\**\s*(\d[\d,]*)만/g)];
     const rough = roughs.length ? `연락처 전 대략 ${roughs[roughs.length - 1][1]}만 원 → ` : '';
     const seen = nowNums ? `항목별 ${fmt(nowNums)}` : lastSum ? `항목별 ${fmt(lastSum)}` : '아직 금액 안 봄';
@@ -338,6 +341,7 @@ async function handleLead(input, ctx = {}) {
   // 정규화된 상담 상태(서버가 정리한 값 — 모델 글 그대로가 아님): 마지막으로 '전달에 성공한' 상태와 칸별로 같으면 추가 정보·변경 알림을 다시 보내지 않음(PR #126 코드 검수)
   // 이번 접수에 없는 칸(계산 없는 턴의 메뉴·금액 등)은 직전 전달 상태의 값으로 봄. 문의·바뀐 내용은 글 대신 주제 낱말로(할인 문의처럼 새 주제가 생기면 보냄)
   const snap = leadSnapshot({ p, lc, inqT, when, power, banner, xSaid });
+  if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote).digest('hex').slice(0,16); }
   if (gas) snap.gas = gas;
   const prevSnap = ctx.prevSnap || null;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
@@ -380,7 +384,7 @@ async function handleLead(input, ctx = {}) {
     travelPending: !!detailQuote.travelPending, travelEstimated: !!detailQuote.travelEstimated || detailQuote.regionGroup === '경기권(임시)',
     bannerFree: !!detailQuote.bannerFree, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
-  const fields = { said, computed, assumed, needsCheck: gas === 'no' || gas === 'unknown' ? [...missing, '가스 사용 조건에 맞는 메뉴·장비 확인'] : missing };
+  const fields = { said, computed, assumed, needsCheck: gas === 'no' || gas === 'unknown' ? [...missing, '가스 사용 조건에 맞는 메뉴·장비 확인'] : missing, ...(multi ? { multiSite: {priority:'important',context:multi.context,estimate:multi.estimate} } : {}) };
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
   return res.ok
