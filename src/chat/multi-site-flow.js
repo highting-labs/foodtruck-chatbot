@@ -1,0 +1,162 @@
+// 다회 행사는 단일 행사 calculate_quote에 넘기지 않는다.
+// 사용자가 명시한 장소 수, 장소별 수량, 권역만 사용. 모든 비용은 예상이며 배차/주문 확정이 아니다.
+const {parseMultiSite, estimateMultiSite} = require('../quote/multi-site-estimate.js');
+const {resolveRegion, travelFee, REGION_KEYWORDS} = require('../quote/quote-engine.js');
+const {RULES} = require('../quote/quote-calc.js');
+const {CARD_LINE, RANGE_LINE} = require('./contact-card.js');
+const {vetContact} = require('../inquiry/contact.js');
+const {leadState, leadMark, LEAD_FAIL, looksLikeChange} = require('./lead-marks.js');
+const {cleanLeadValue} = require('./text-fixes.js');
+const {handleLead} = require('../notification/lead.js');
+const {logChat} = require('../integrations/chat-log.js');
+const {alertFailure} = require('../notification/slack-alert.js');
+const {withUrgentEventGuidance} = require('../utils/urgent-event.js');
+const SITE = /(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/;
+const EVENT = /행사|견적|케이터링|커피차|푸드트럭|배식|진행|보내|운영|예약|커피|간식|인분|잔|지점|사업장|학교/;
+const COMPARE = /(?:중|중에서)\s*(?:한|하나|1)\s*(?:곳|군데)?|비교|택\s*1|선택할\s*곳|후보|어디가|어느\s*곳|또는|혹은/;
+const SINGLE = /(?:^|[^\d,])1\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|으로|로|에서|에|이요|이에요|입니다|$)|한\s*(?:곳|군데)만|다회\s*행사\s*(?:취소|아니)/;
+const UNKNOWN = /미정|모르|몰라|확인\s*중|아직\s*확인|정해지지/;
+const normalized = s => String(s || '').replace(/\s+/g,'').toLowerCase();
+const regionWords = Object.values(REGION_KEYWORDS).flat().filter(w=>!['중구','강서'].includes(w)).sort((a,b)=>b.length-a.length);
+function regionFrom(text, data) {
+  let t=String(text||'').replace(/경기도?\s*광주/g,'곤지암');
+  if (!/경기(?:도|권)|서울|지역|권역|장소|행사|에서|출장|[0-9]\s*(?:곳|군데)|^(?:[가-힣·\s]+)(?:이요|입니다|예요)?$/.test(t)) return undefined;
+  if (/(?:지역|장소|주소|권역)[^.!?\n]{0,15}(?:미정|모르|몰라|확인\s*중)/.test(t)) return {region:null,mixed:false};
+  if (/말고|아니라|비교|또는|혹은|출발|본사|거주/.test(t)) return undefined;
+  // 여러 지역이 명시된 경우 한 곳의 출장비를 전체에 곱하지 않는다.
+  const hits = [];
+  for(const word of regionWords) {
+    if(t.includes(word)) {
+      const group=resolveRegion(data.travel,word);
+      if(group) hits.push(group);
+      t=t.split(word).join(' ');
+    }
+  }
+  const broad = /경기(?:도|권)/.test(t);
+  const groups=[...new Set(hits)];
+  if(groups.length>1 || (broad&&groups.length&&groups.some(g=>!g.includes('경기')))) return {region:null,mixed:true};
+  if(groups.length===1) return {region:groups[0],mixed:false};
+  if(broad) return {region:'경기권(임시)',mixed:false};
+  return undefined;
+}
+function perSiteQuantity(t) {
+  const p = parseMultiSite('다회 행사 '+t);
+  if(p?.servingsPerSite!=null) return {n:p.servingsPerSite,unit:p.servingUnit};
+  const matches=[...String(t).matchAll(/(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)\s*(잔|인분|명|개)\s*씩/g)];
+  if(matches.length===1 && !/(?:약|대략|최대|최소)\s*\d+|\d+\s*[~～–-]\s*\d+|총\s*\d+/.test(t)){
+    const n=Number(matches[0][1].replace(/,/g,''));
+    if(Number.isSafeInteger(n)&&n>0&&n<=100000) return {n,unit:matches[0][2]};
+  }
+  return null;
+}
+function readMultiSite(texts,data) {
+  let ctx=null;
+  for (const raw of texts||[]) {
+    const t=String(raw||'');
+    if(SINGLE.test(t) && !COMPARE.test(t)) {ctx=null;continue;}
+    if(/다른\s*(?:행사|견적)|새로운\s*행사|새\s*상담/.test(t)&&!parseMultiSite(t)) {ctx=null;continue;}
+    if(COMPARE.test(t)) continue;
+    const p=parseMultiSite(t);
+    const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
+    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,active:true};
+    if(!ctx) continue;
+    if(actual && (p.siteCount!==null || SITE.test(t))) ctx.siteCount=p.siteCount;
+    if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
+    const q=perSiteQuantity(t);
+    if(q) {ctx.servingsPerSite=q.n;ctx.servingUnit=q.unit;}
+    else if(/(?:장소|지점|현장|곳|인분|잔|수량)[^.!?\n]{0,12}(?:미정|모르|몰라|확인\s*중)/.test(t)){ctx.servingsPerSite=null;ctx.servingUnit=null;}
+    // 한 권역이라 명시한 경우에만 공통 출장비를 적용한다. 지역별 섞인 조건은 담당자 확인.
+    const reg=regionFrom(t,data);
+    if(reg){ctx.region=reg.region;ctx.mixed=reg.mixed;}
+    if(/지역마다|장소마다|지점마다|일부\s*(?:장소|지역|지점)|곳은\s*다르/.test(t)&&/지역|출장비|전기/.test(t)&&!q){ if(/지역|출장비/.test(t)){ctx.region=null;ctx.mixed=true;} }
+    const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
+    if(/전기|콘센트|220\s*V/i.test(t)){
+      if(UNKNOWN.test(t)||/일부|장소마다|지점마다|지역마다|곳마다|각각\s*다르/.test(t))ctx.power='unknown';
+      else if(uniform&&!/[?？]|가능한가요|가능할까요/.test(t)){
+        if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t))ctx.power='no';
+        else if(/가능|있|지원/.test(t))ctx.power='yes';
+      }
+    }
+    if(/발전기/.test(t)&&uniform&&!/[?？]/.test(t)){
+      if(/직접\s*준비|자체\s*발전기\s*(?:있|사용)|저희.*준비/.test(t))ctx.ownGenerator=true;
+      else if(/없|대여|필요/.test(t))ctx.ownGenerator=false;
+    }
+    // 가격이 확실한 단일 기본 메뉴만 정확히 계산. 복수 메뉴/비표준 구성은 최소 음식값 기준으로 표시.
+    const n=normalized(t);
+    const menus=[...new Map((data.menus||[]).map(m=>[m.name,m])).values()];
+    const found=menus.filter(m=>{const k=normalized(m.name.split('(')[0]);return k.length>=2&&n.includes(k);});
+    const exact=found.filter(m=>!found.some(other=>other!==m&&normalized(other.name.split('(')[0]).length>normalized(m.name.split('(')[0]).length&&normalized(other.name.split('(')[0]).includes(normalized(m.name.split('(')[0]))));
+    if(exact.length===1&&!/변경|추가|대신|라떼로|음료\s*\d+\s*종|개씩|ea\s*→|구성\s*바꿔/.test(t)){
+      ctx.menu=exact[0].name;ctx.menuUnconfirmed=false;
+    }else if(exact.length>1||/메뉴\s*(?:미정|모르|변경|추가)|음료\s*변경|라떼로|구성\s*변경|개씩/.test(t)){ctx.menu=null;ctx.menuUnconfirmed=true;}
+  }
+  return ctx;
+}
+function buildMultiSite(ctx,data) {
+  if(!ctx||!ctx.siteCount||ctx.siteCount<2) return {status:'needs_details',priority:'important',needsManager:true};
+  const menu=(data.menus||[]).find(m=>m.name===ctx.menu);
+  const compatible=menu&&ctx.servingsPerSite&&['잔','인분'].includes(ctx.servingUnit)&& (ctx.servingUnit!=='잔'||menu.cat==='커피음료') && ctx.servingsPerSite>=menu.min && Number.isSafeInteger(menu.price)&&menu.price>0;
+  const exact=compatible && Number.isSafeInteger(menu.price*ctx.servingsPerSite) && menu.price*ctx.servingsPerSite<=1e9;
+  const q=estimateMultiSite({groups:[{count:ctx.siteCount,foodPerSite:exact?menu.price*ctx.servingsPerSite:null,
+    travelPerSite:ctx.region&&!ctx.mixed?travelFee(data.travel,ctx.region):null,travelEstimated:ctx.region==='경기권(임시)',
+    power:ctx.power,ownGenerator:ctx.power==='no'&&ctx.ownGenerator!==true?false:ctx.ownGenerator}],generatorFee:Number.isSafeInteger(data.fees?.gen)&&data.fees.gen>=0?data.fees.gen:null});
+  return {...q,menu:exact?menu.name:null,servingsPerSite:ctx.servingsPerSite,servingUnit:ctx.servingUnit,region:ctx.region,mixed:ctx.mixed};
+}
+const won=n=>Number(n).toLocaleString('ko-KR')+'원';
+function staffQuote(ctx,q) {
+  const info=[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.region|| (ctx.mixed?'복수 권역·장소별 확인':'지역 미정'),ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',q.menu||ctx.menu||'메뉴 구성 미정'].join(' · ');
+  return q.status!=='estimate'?info+' / 예상 금액 미산정 · 담당자 확인':
+    [info,'장소별 음식값 기준 '+won(q.breakdown[0].foodPerSite)+(q.foodPendingSites?' (최소 음식값 기준 임시, 구성 확인)':''),'음식값 '+won(q.food),'출장비 '+(q.travelPendingSites?'미포함·별도 확인':won(q.travel)+(q.provisionalSites?' (세부 지역 확인 후 조정)':'')),'발전기 '+(q.generatorPendingSites?'미포함·필요 장소 확인':won(q.generator)), '공급가액 '+won(q.subtotal)+' (확정 전 예상 금액)', '부가세 포함 '+won(q.total),'장소별 옵션·일정·메뉴 조율 필요, 주문/배차 확정 아님'].join('\n');
+}
+function customerReply(ctx,q,english=false) {
+  if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
+  if(q.status!=='estimate') return '여러 지역의 행사도 직영 차량 13대로 일정 조율을 도와드릴 수 있어요. 정확한 일정과 차량 배정은 담당자가 확인해요. 대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.';
+  const lines=[q.siteCount+'곳 기준 **약 '+won(q.subtotal)+'(부가세 별도)**으로 예상돼요.',
+    q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
+  if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
+  else if(q.provisionalSites)lines.push('출장비는 경기권 임시 기준으로 적용했으며 세부 지역에 따라 조정될 수 있어요.');
+  if(q.generatorPendingSites)lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+  else if(q.generator)lines.push('확인된 발전기 대여 비용을 포함했어요.');
+  lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
+  return lines.join('\n\n');
+}
+async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessionId,page}){
+  const {allUserTexts,own,leadBefore,alertPending,retryAsNew,resent,english,lastUser,urgentDays}=conv;
+  const q=buildMultiSite(ctx,conv.menuData);
+  let reply=customerReply(ctx,q,english);
+  if(urgentDays!==null)reply=withUrgentEventGuidance(reply,english);
+  const summary=staffQuote(ctx,q);
+  const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
+  const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData)):'';
+  const latest=String(lastUser?.content||'');
+  const canSend=!!(own.phones.length||own.emails.length);
+  const change=leadBefore && (summary!==prevSummary || looksLikeChange(latest));
+  let card=null,lstate=null;
+  meta.multiSite={...q,context:ctx};
+  if(canSend&&(!leadBefore||alertPending||change&&!resent)){
+    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:'중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인',isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
+    const vet=vetContact(input,messages);
+    if(!vet.status){
+      if(vet.dropPhone)delete input.phone;
+      if(vet.dropEmail)delete input.email;
+      const out=await handleLead(input,{sessionId,userTexts:allUserTexts,botTexts:[],history:messages.filter(m=>m.role==='assistant').map(m=>m.content),calcs:[],prevCond:{},prevSnap:inState.snap,lastUserText:latest,multiSite:{quote:summary,context:ctx,estimate:q}});
+      if(out.snap)meta.leadSnap=out.snap;
+      meta.tools.push({name:'submit_lead',input,status:out.status,delivery:out.delivery,fields:out.fields});
+      meta.lead=true;
+      lstate=leadState([out.delivery]);
+      reply+='\n\n'+leadMark(lstate==='delivered'?'delivered':'stored',change?'change':input.isUpdate?'update':'new',english);
+    }
+  }else if(!canSend&&!leadBefore){
+    card=conv.cardSkipped?'reopen':'ask';
+    reply+='\n\n'+(conv.cardSkipped?RANGE_LINE[english?'en':'ko']:CARD_LINE[english?'en':'ko']);
+  }
+  meta.usage=usage;
+  const lg=await logChat({sessionId,page,userText:latest,reply,meta}).catch(()=>({ok:false}));
+  if(lstate==='pending'&&!lg?.ok){
+    await alertFailure('error',{where:'다회 행사 접수',reason:'알림·시트·상담 기록 실패',sessionId});
+    return res.status(200).json({reply:LEAD_FAIL[english?'en':'ko'],usage,leadFailed:true,state:{type:'catering'}});
+  }
+  // 단일 행사 cond를 유지하지 않는다. 다음 턴에도 사용자 메시지로 다회 조건을 재구성한다.
+  return res.status(200).json({reply,usage,state:{type:'catering',...(meta.leadSnap?{snap:meta.leadSnap}:inState.snap?{snap:inState.snap}:{})},...(card?{card}: {})});
+}
+module.exports={readMultiSite,buildMultiSite,staffQuote,customerReply,runMultiSite};
