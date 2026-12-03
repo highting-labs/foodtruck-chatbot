@@ -17,12 +17,12 @@ function parseMultiSite(text) {
   const siteMatches = [...t.matchAll(/(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))(?![가-힣]다)/g)];
   const counts = [...new Set(siteMatches.map(m => Number(m[1].replace(/,/g, ''))))];
   if (!siteMatches.length && !/다회\s*행사|다수\s*(?:장소|지점)|여러\s*(?:곳|군데|장소|지점|지역)/.test(t)) return null;
-  const ambiguous = /(?:약|대략|최대|최소|이상|이하|정도|내외|가량|부터|까지|씩\s*늘)|\d+\s*[~～–—-]\s*\d+/.test(t);
+  const ambiguous = /(?:약|대략|최대|최소)\s*[\d,]+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))|(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:이상|이하|정도|내외|가량|부터|까지)|\d+\s*[~～–—-]\s*\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/.test(t);
   const siteCount = counts.length === 1 && !ambiguous && positive(counts[0], MAX_SITES) ? counts[0] : null;
   if (siteCount === 1) return null;
   const perSite = [...t.matchAll(/(?:각\s*(?:장소|지점|현장|학교|매장)|(?:장소|지점|현장|학교|매장|곳)마다|(?:장소|지점|현장|학교|매장|곳)\s*당|한\s*곳에)\s*(?:약\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*(잔|인분|명|개)/g)];
   const quantities = [...new Set(perSite.map(m => Number(m[1].replace(/,/g, '')) + ':' + m[2]))];
-  const exactPerSite = quantities.length === 1 && !ambiguous && positive(Number(quantities[0].split(':')[0]), MAX_SERVINGS);
+  const exactPerSite = quantities.length === 1 && !/(?:약|대략|최대|최소)\s*[\d,]+\s*(?:잔|인분|명|개)|(?:잔|인분|명|개)\s*(?:이상|이하|정도|내외|가량)|\d+\s*[~～–—-]\s*\d+\s*(?:잔|인분|명|개)/.test(t) && positive(Number(quantities[0].split(':')[0]), MAX_SERVINGS);
   return {
     siteCount,
     servingsPerSite: exactPerSite ? Number(quantities[0].split(':')[0]) : null,
