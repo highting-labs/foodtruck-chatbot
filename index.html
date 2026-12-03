@@ -259,13 +259,20 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
 .imgview .zn{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:var(--navy);font-size:26px;line-height:46px;text-align:center;cursor:pointer}
 .imgview .zn.prev{left:10px}.imgview .zn.next{right:10px}.imgview .zn:disabled{opacity:.3;cursor:default}
 .imgview .zc{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:13px}
+/* 좁은 화면(휴대폰): ‹ ›를 사진 양옆이 아니라 아래 순서 표시 옆으로 — 사진·메뉴판 글자를 가리지 않게(12-03 테스터) */
+@media (max-width:640px){
+  .imgview .zn{top:auto;bottom:8px;transform:none;width:44px;height:44px;line-height:42px}
+  .imgview .zn.prev{left:calc(50% - 104px)}.imgview .zn.next{right:calc(50% - 104px)}
+  .imgview .zc{bottom:17px}
+  .imgview.nav{padding-bottom:64px}
+}
 .imgview .x{position:fixed;top:10px;right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:var(--navy);font-size:18px;line-height:44px;text-align:center;cursor:pointer}
 .imgview.mp{flex-direction:column;justify-content:flex-start;gap:10px;cursor:default}
 .imgview.mp .mtabs{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:720px;padding-right:48px}
 .imgview.mp .mtabs button{min-height:44px;padding:0 14px;border-radius:999px;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
 .imgview.mp .mtabs button.on{background:#fff;color:var(--navy)}
 /* 메뉴판은 화면에 맞춰 스크롤 없이 한 번에 — 높이는 openMenuPics의 fit()이 탭 아래 남은 공간으로 정함, 아래 순서 표시 자리는 비움 */
-.imgview.mp{padding-bottom:52px}
+.imgview.mp{padding-bottom:64px}
 .imgview.mp img{flex:none;max-width:100%;max-height:none;width:auto;height:auto}
 /* 사진 모아보기: 대화창 오른쪽 위 버튼 → 종류별(메뉴판·현수막 예시) 사진첩. 칸을 누르면 크게 보기 */
 #view-chat{position:relative}
@@ -627,7 +634,7 @@ function openMenuPics(i){
   i=i||0; const v=document.createElement('div'); v.className='imgview mp'; const n=MENU_PICS.length;
   const close=()=>{v.remove(); document.removeEventListener('keydown',onKey,true); window.removeEventListener('resize',fit);};
   // 창 높이 - 탭 - 위아래 여백 = 메뉴판 최대 높이(PC·휴대폰 모두 스크롤 없이 한 번에)
-  const fit=()=>{ const im=v.querySelector('img'), tb=v.querySelector('.mtabs'); if(!im||!tb) return; im.style.maxHeight=Math.max(240, v.clientHeight-tb.offsetHeight-14-52-10)+'px'; };
+  const fit=()=>{ const im=v.querySelector('img'), tb=v.querySelector('.mtabs'); if(!im||!tb) return; im.style.maxHeight=Math.max(240, v.clientHeight-tb.offsetHeight-14-64-10)+'px'; };
   const go=d=>{const j=i+d; if(j<0||j>=n) return; i=j; draw(); v.scrollTop=0;};
   // 탭 외에 ‹ ›·옆으로 밀기·←→로도 다음 메뉴판(크게 보기와 같은 방식)
   const draw=()=>{v.innerHTML='<button class="x" type="button" aria-label="닫기">✕</button><div class="mtabs">'+MENU_PICS.map((m,k)=>'<button type="button" data-k="'+k+'" class="'+(k===i?'on':'')+'">'+m[0]+'</button>').join('')+'</div><img src="'+MENU_PICS[i][1]+'-zoom.jpg" alt="'+MENU_PICS[i][0]+' 메뉴판">'
@@ -1050,7 +1057,7 @@ document.getElementById('calc').onclick=()=>{
     const pics = list && list.length > 1 ? list : [{ src: src, alt: alt }];
     let i = Math.max(0, pics.findIndex(function(p){ return p.src === src; }));
     const multi = pics.length > 1;
-    const v=document.createElement('div'); v.className='imgview';
+    const v=document.createElement('div'); v.className='imgview'+(multi ? ' nav' : '');   // nav: 좁은 화면에서 아래 버튼 자리 비움
     v.innerHTML='<button class="x" type="button" aria-label="닫기">✕</button>'
       +(multi ? '<button class="zn prev" type="button" aria-label="이전 사진">‹</button><button class="zn next" type="button" aria-label="다음 사진">›</button><div class="zc" aria-live="polite"></div>' : '');
     const big=document.createElement('img'); v.appendChild(big);
