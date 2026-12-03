@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { calc, RULES } = require('../src/quote/quote-calc.js');
 const { resolveRegion, travelFee } = require('../src/quote/quote-engine.js');
-const { cateringInfo } = require('../src/chat/catering-info.js');
+const { cateringInfo, alignQuotedTravel } = require('../src/chat/catering-info.js');
 
 test('12-02: free custom side banners threshold uses pre-VAT subtotal excluding side banner fees', () => {
   const fees = { print: 20000 };
@@ -28,4 +28,21 @@ test('12-02: known province works without detailed address, explicit city takes 
   assert.equal(travelFee({}, '경기권(임시)'), null);
   const r = cateringInfo({text:'경기권 출장비 알려주세요', travel, english:false});
   assert.match(r.reply, /경기권\(임시\).*100,000원/);
+});
+
+test('12-02: customer itemized estimate retains known travel fee and provisional notice', () => {
+  const quote = { status:'ok', region:'경기권', regionGroup:'경기권(임시)', travelEstimated:true, costs:{출장비:100000}, subtotal:800000 };
+  const reply = alignQuotedTravel('음식값 700,000원\n**합계 800,000원** (확정 전 예상 금액)', [quote], false);
+  assert.match(reply, /출장비\(경기권\) — 100,000원/);
+  assert.match(reply, /세부 지역 확인 후 조정/);
+  assert.equal(alignQuotedTravel('**합계 800,000원**', [{...quote, _gate:'ask'}], false), '**합계 800,000원**');
+});
+
+test('12-02: staff specification marks provisional travel and selected free banners explicitly', () => {
+  const { quoteSpec } = require('../src/notification/quote-spec.js');
+  const q = { regionGroup:'경기권(임시)', subtotal:1000000, costs:{출장비:100000, 좌우현수막:0}, items:[{name:'테스트',unitPrice:900000,servings:1,amount:900000}], bannerFree:true, _input:{sideBanners:['좌','우']} };
+  const lines = quoteSpec(q).join('\n');
+  assert.match(lines, /출장비\(경기권\(임시\)\): 100,000원 \(세부 지역 확인 후 조정\)/);
+  assert.match(lines, /좌·우 현수막 따로 제작 2장: 무료\(0원\)/);
+  assert.doesNotMatch(quoteSpec({...q, bannerFree:undefined}).join('\n'), /무료\(0원\)/);
 });
