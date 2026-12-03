@@ -13,6 +13,7 @@ const {logChat} = require('../integrations/chat-log.js');
 const {alertFailure} = require('../notification/slack-alert.js');
 const {withUrgentEventGuidance} = require('../utils/urgent-event.js');
 const {gasTurn, withGasNotice, GAS_NOTICE} = require('./gas-policy.js');
+const {PHONE_TEXT} = require('../config/company-contact.js');
 const SITE = /(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/;
 const EVENT = /행사|견적|케이터링|커피차|푸드트럭|배식|진행|보내|운영|예약|커피|간식|인분|잔|지점|사업장|학교/;
 const COMPARE = /(?:중|중에서)\s*(?:한|하나|1)\s*(?:곳|군데)?|비교|택\s*1|선택할\s*곳|후보|어디가|어느\s*곳|또는|혹은/;
@@ -22,6 +23,11 @@ const UNKNOWN = /미정|모르|몰라|확인\s*중|아직\s*확인|정해지지/
 const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기))/;
 const GAS_MIXED = /일부|지역별|장소별|지점별|현장별|곳마다|장소마다|지점마다|지역마다|각각|서로\s*다르|중(?:에서)?\s*\d+|\d+\s*(?:곳|군데)\s*(?:은|는|만)/;
 const GAS_UNIFORM = /모두|전부|전체|모든\s*(?:곳|장소|지점)|전\s*지점/;
+const CALLBACK = /(?:담당자|매니저|실장|직원)(?:님)?[^.!?\n]{0,25}(?:통화|전화|연락|콜백)|(?:전화|통화|연락)\s*(?:부탁|요청|주세|해\s*주|하고\s*싶|받고\s*싶)|\b(?:call me|speak (?:to|with) (?:a |the )?(?:manager|staff)|callback)\b/i;
+const NO_CALLBACK = /(?:전화|통화|연락|콜백)[^.!?\n]{0,12}(?:필요\s*없|하지\s*마|안\s*해도|원하지|싫|말아|취소)|(?:don't|do not|no need to)\s*call/i;
+const CALLBACK_INFO = /(?:전화|연락)\s*번호|연락처|몇\s*번|어디로\s*(?:전화|연락)|\b(?:phone number|contact number)\b/i;
+const POWER_WORD = /전기|콘센트|220\s*V/i;
+const POWER_QUESTION = /[?？]|가능한가요|가능할까요|불가하면|불가능하면|없으면|경우|이라면|되나요|된다면/;
 const normalized = s => String(s || '').replace(/\s+/g,'').toLowerCase();
 const regionWords = Object.values(REGION_KEYWORDS).flat().filter(w=>!['중구','강서'].includes(w)).sort((a,b)=>b.length-a.length);
 function regionFrom(text, data) {
@@ -65,7 +71,7 @@ function readMultiSite(texts,data) {
     const p=parseMultiSite(t);
     const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
     const hadContext=!!ctx;
-    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,active:true};
+    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,powerDetail:null,callback:false,active:true};
     if(!ctx) continue;
     if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))) ctx.siteCount=p.siteCount;
     if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
@@ -85,12 +91,22 @@ function readMultiSite(texts,data) {
       // 제한 상태가 동일하더라도 장소별 세부 제약이 바뀌면 담당자에게 추가 전달한다.
       ctx.gasDetail=GAS_MIXED.test(t)?cleanLeadValue(t,180):null;
     }
+    if(NO_CALLBACK.test(t)) ctx.callback=false;
+    else if(CALLBACK.test(t)&&!CALLBACK_INFO.test(t)) ctx.callback=true;
     const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
-    if(/전기|콘센트|220\s*V/i.test(t)){
-      if(UNKNOWN.test(t)||SITE_SUBSET.test(t)||/일부|장소마다|지점마다|지역마다|곳마다|각각\s*다르/.test(t))ctx.power='unknown';
-      else if(uniform&&!/[?？]|가능한가요|가능할까요/.test(t)){
-        if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t))ctx.power='no';
-        else if(/가능|있|지원/.test(t))ctx.power='yes';
+    if(POWER_WORD.test(t)&&!POWER_QUESTION.test(t)){
+      const mixed=SITE_SUBSET.test(t)||GAS_MIXED.test(t);
+      if(mixed){
+        ctx.power='unknown';
+        // 일부 현장의 제약은 비용과 독립적으로 유지한다. 전화번호/이메일 등은 세부 조건 문자열에 포함하지 않는다.
+        const count=t.match(/(\d+)\s*(?:곳|군데|개\s*(?:장소|지점|현장|사업장))/);
+        const polarity=/불가|불가능|없|안\s*(?:돼|되)|못\s*쓰/.test(t)?'사용 불가':/가능|있|지원/.test(t)?'사용 가능':'확인 필요';
+        ctx.powerDetail=(count?count[1]+'곳':'일부 장소')+' 전기 '+polarity+' · 나머지 장소 별도 확인';
+      }else if(UNKNOWN.test(t)){
+        ctx.power='unknown';ctx.powerDetail=null;
+      }else if(uniform){
+        if(/불가(?:능)?\s*(?:한\s*건\s*)?(?:아니|아닙|아님)|금지\s*아니/.test(t)||(/가능|있|지원/.test(t)&&!/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t))) {ctx.power='yes';ctx.powerDetail=null;}
+        else if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t)){ctx.power='no';ctx.powerDetail=null;}
       }
     }
     if(/발전기/.test(t)&&uniform&&!/[?？]/.test(t)){
@@ -118,6 +134,12 @@ function buildMultiSite(ctx,data) {
     power:ctx.power,ownGenerator:ctx.power==='no'&&ctx.ownGenerator!==true?false:ctx.ownGenerator}],generatorFee:Number.isSafeInteger(data.fees?.gen)&&data.fees.gen>=0?data.fees.gen:null});
   return {...q,menu:exact?menu.name:null,servingsPerSite:ctx.servingsPerSite,servingUnit:ctx.servingUnit,region:ctx.region,mixed:ctx.mixed};
 }
+function powerLabel(ctx){
+  if(ctx.powerDetail)return ctx.powerDetail;
+  if(ctx.power==='yes')return '전체 장소 전기 사용 가능';
+  if(ctx.power==='no')return ctx.ownGenerator===true?'전체 장소 전기 사용 불가 · 고객 자체 발전기 준비':'전체 장소 전기 사용 불가 · 발전기 대여 기준';
+  return '장소별 전기 사용 여부 확인 필요';
+}
 const won=n=>Number(n).toLocaleString('ko-KR')+'원';
 function staffQuote(ctx,q) {
   const info=[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.region|| (ctx.mixed?'복수 권역·장소별 확인':'지역 미정'),ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',q.menu||ctx.menu||'메뉴 구성 미정'].join(' · ');
@@ -136,6 +158,9 @@ function customerReply(ctx,q,english=false) {
   lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
   return lines.join('\n\n');
 }
+function staffSummary(ctx,q){
+  return staffQuote(ctx,q)+'\n전기 조건: '+powerLabel(ctx)+(ctx.ownGenerator===true&&ctx.power!=='no'?'\n고객 자체 발전기 준비':'')+(ctx.gasDetail?'\n장소별 가스 조건: '+ctx.gasDetail:'')+(ctx.callback?'\n담당자 통화 요청':'');
+}
 async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessionId,page}){
   const {allUserTexts,own,leadBefore,alertPending,retryAsNew,resent,english,lastUser,urgentDays}=conv;
   const q=buildMultiSite(ctx,conv.menuData);
@@ -149,17 +174,29 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   reply=withGasNotice(reply,allUserTexts,english);
   if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
   if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
-  const summary=staffQuote(ctx,q)+(ctx.gasDetail?'\n장소별 가스 조건: '+ctx.gasDetail:'');
+  const summary=staffSummary(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
-  const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData))+(prev.gasDetail?'\n장소별 가스 조건: '+prev.gasDetail:''):'';
+  const prevSummary=prev?staffSummary(prev,buildMultiSite(prev,conv.menuData)):'';
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
   const gasChange=!!ctx.gas && (ctx.gas!==prev?.gas || ctx.gasDetail!==prev?.gasDetail);
-  const change=leadBefore && !COMPARE.test(latest) && (summary!==prevSummary || gasChange || looksLikeChange(latest));
+  const callbackAsk=CALLBACK.test(latest)&&!NO_CALLBACK.test(latest)&&!CALLBACK_INFO.test(latest);
+  const callbackInfo=CALLBACK_INFO.test(latest)&&/담당|전화|연락|통화|phone|contact/i.test(latest);
+  const callbackChanged=ctx.callback!==!!prev?.callback;
+  const conditionChanged=summary!==prevSummary || gasChange;
+  const change=leadBefore && !COMPARE.test(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
+  if(callbackAsk||callbackInfo){
+    reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
+    if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
+  }else if(prev&&!conditionChanged&&leadBefore&&/같은\s*날|동시|일정|배정/.test(latest)&&/[?？]|가능한가요|가능할까요/.test(latest)){
+    reply=english?'Our team must confirm vehicle availability for your event dates.':'직영 차량 13대로 운영하고 있어요. 같은 날 모든 장소의 실제 배차 가능 여부는 담당자가 확인해 드려요.';
+  }else if(prev&&!conditionChanged&&leadBefore&&UNKNOWN.test(latest)){
+    reply=english?'We can leave that detail unconfirmed for our team to check.':'아직 미정인 조건은 그대로 두고 담당자가 확인할 수 있어요. 예상 견적은 이전과 같아요.';
+  }
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
   if(canSend&&(!leadBefore||alertPending||change&&!resent)){
-    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
+    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / '+(ctx.callback?'담당자 통화 요청 / ':'')+'전기 조건: '+powerLabel(ctx)+' / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
     const vet=vetContact(input,messages);
     if(!vet.status){
       if(vet.dropPhone)delete input.phone;
@@ -169,12 +206,14 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
       meta.tools.push({name:'submit_lead',input,status:out.status,delivery:out.delivery,fields:out.fields});
       meta.lead=true;
       lstate=leadState([out.delivery]);
-      reply+='\n\n'+leadMark(lstate==='delivered'?'delivered':'stored',change?'change':input.isUpdate?'update':'new',english);
+      if(callbackAsk&&lstate==='delivered')reply+='\n\n'+(english?'Your request for a call has been sent to our staff.':'통화 요청도 담당자에게 전달했어요.');
+      if(!out.sameAsSent)reply+='\n\n'+leadMark(lstate==='delivered'?'delivered':'stored',change?'change':input.isUpdate?'update':'new',english);
+      else if(callbackAsk)reply+='\n\n'+(english?'The same request has already been sent.':'동일한 통화 요청은 이미 전달되어 있어요.');
     }
   }else if(!canSend&&!leadBefore){
     const lang=english?'en':'ko', shown=messages.some(m=>m.role==='assistant'&&String(m.content).includes(MULTI_CARD[lang]));
     const skipped=messages.some(m=>m.role==='user'&&SKIP_TEXT.test(m.content)) || (shown&&SKIP_SAID.test(latest));
-    if(!skipped){card='ask';if(!shown)reply+='\n\n'+MULTI_CARD[lang];}
+    if(!skipped){card='ask';if(!shown||callbackAsk)reply+='\n\n'+MULTI_CARD[lang];}
   }
   meta.usage=usage;
   const lg=await logChat({sessionId,page,userText:latest,reply,meta}).catch(()=>({ok:false}));
@@ -185,4 +224,4 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   // 단일 행사 cond를 유지하지 않는다. 다음 턴에도 사용자 메시지로 다회 조건을 재구성한다.
   return res.status(200).json({reply,usage,state:{type:'catering',...(meta.leadSnap?{snap:meta.leadSnap}:inState.snap?{snap:inState.snap}:{})},...(card?{card,cardKind:'inquiry'}: {})});
 }
-module.exports={readMultiSite,buildMultiSite,staffQuote,customerReply,runMultiSite};
+module.exports={readMultiSite,buildMultiSite,staffQuote,powerLabel,customerReply,runMultiSite};
