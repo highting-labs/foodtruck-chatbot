@@ -251,3 +251,22 @@ test('12-02: explicit province survives missing model calculation and lead regio
   assert.ok(notice.includes('출장비(경상남도권): '+won(busanFee)),notice);
   assert.ok(r.reply.includes('출장비(경상남도) — '+won(busanFee)),r.reply);
 });
+
+test('12-03: gas restriction is independent of electrical fees, appears in Slack and sheet even when the model omits it', async(t)=>{
+  const phone='010-0000-0199';
+  const tool=(name,input)=>({content:[{type:'tool_use',id:name,name,input}],stop_reason:'tool_use'});
+  const r=await run(t,[user('용인에서 베이직세트 200잔, 14시 시작, 전기 사용 가능해요. 가스 사용 불가능합니다. '+phone)],{
+    script:[tool('calculate_quote',{items:[{name:'베이직세트(커피음료 7종)',servings:200}],region:'용인',startTime:'14:00',powerAvailable:true}),
+      tool('submit_lead',{contactName:'미기재',phone,region:'용인'}),modelText('**합계 800,000원** (확정 전 예상 금액)')]
+  });
+  assert.match(r.reply,/전기로만 진행.*메뉴에 제한/);
+  const slack=r.calls.leads.find(c=>c.text);
+  const sheet=r.calls.leads.find(c=>c.note);
+  assert.match(slack.text,/가스 사용 불가.*메뉴·장비/);
+  assert.match(sheet.note,/가스 사용 불가/);
+  assert.equal(r.state.cond.costs.자가발전기,undefined);
+  assert.equal(r.state.snap.gas,'no');
+  const r2=await run(t,[user('용인 베이직세트 200잔'),{role:'assistant',content:r.reply},user('가스 사용 가능해요. '+phone)],{state:r.state,script:[modelText('네, 확인했습니다.')]});
+  assert.equal(r2.state.snap.gas,'yes');
+  assert.match(r2.calls.leads.find(c=>c.text).text,/가스 사용 가능/);
+});

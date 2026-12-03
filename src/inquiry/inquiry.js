@@ -3,6 +3,7 @@
 // 가격·요금은 실무가 확정한 기업 렌탈 비용(WRAP_RENTAL)만 둔다. 일반판매·밥차의 비용은 정해진 것이 없어 담당자 확인으로만 연결.
 
 const { PHONE_TEXT } = require('../config/company-contact.js');
+const { popupBrochure } = require('./popup-contacts.js');
 const TYPES = ['catering', 'meal', 'sales', 'rental_event', 'rental_personal', 'vehicle_trade', 'vehicle_build'];
 const LABEL = {
   catering: '케이터링', meal: '밥차', sales: '일반판매(방문객 직접 구매)', rental_event: '행사·기업 목적 차량 렌탈',
@@ -29,7 +30,7 @@ function cleanState(state) {
   // 마지막으로 '전달에 성공한' 정규화 상담 상태(PR #126 코드 검수) — 정해진 칸만, 글자 수 제한·줄바꿈 제거
   if (state.snap && typeof state.snap === 'object') {
     const s = {};
-    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, 300);
+    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'gas', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, 300);
     if (Object.keys(s).length) out.snap = s;
   }
   // 조건별로 서버가 물으라고 한 횟수(사용자 결정 12-01: 2번 물어도 답이 없으면 미정으로 넘김)
@@ -223,7 +224,7 @@ const TYPE_GUIDE = {
 - ★ 기업이 자체 상품을 홍보·판매하는 팝업도 이 상담입니다(12-02 확정). 케이터링 견적·메뉴·최소 주문 금액(음식값)은 이 상담에 해당하지 않으니 말하지 않습니다.
 - 행사 날짜·장소가 미정이어도 상담 접수가 됩니다. 손님이 미정이라고 하면 "미정"으로 받고 다시 묻지 않습니다.
 - 대략적인 진행 과정을 물으면 진행 단계 목록은 직접 쓰지 않습니다(서버가 정해진 세 단계 — 상담 접수 → 담당 매니저 연락 → 비용 안내 — 를 붙임). 다른 질문에만 답하고, 그 밖의 단계·기간은 지어내지 않습니다.
-- 담당 매니저 이름·전화번호, 소개서 링크, "몇 분 안에 연락" 같은 연락 시간 약속은 직접 쓰지 않습니다(서버가 운영 설정과 실제 접수 결과대로 붙임).
+- 담당 매니저 이름·전화번호, 소개서 링크, "몇 분 안에 연락" 같은 연락 시간 약속은 직접 쓰지 않습니다(서버가 운영 설정과 실제 접수 결과대로 붙임). ★ 앞 답에 이미 붙어 있는 "팝업 푸드트럭 담당 매니저" 연락처·소개서 링크는 서버가 붙인 맞는 정보입니다 — "앞서 드린 연락처는 정정할게요"처럼 뒤집거나 사과하지 말고, 손님이 다시 물으면 "위에 안내드린 담당 매니저 연락처로 연락하시면 돼요"라고 답합니다(12-03 테스터).
 - 개인 창업·개인 판매 목적의 렌탈은 이 안내 대상이 아닙니다(별도 유형).
 - 정보가 모이면 연락처를 받아 접수합니다.`,
   meal: `# 밥차 상담
@@ -231,7 +232,13 @@ const TYPE_GUIDE = {
 - 모을 정보: 행사 일자, 장소, 식사 인원, 식사 시간. 정보가 모이면 연락처를 받아 접수합니다.`,
 };
 
-function systemFor(type) { return COMMON + '\n\n' + (TYPE_GUIDE[type] || ''); }
+// 소개서 링크가 운영 설정(POPUP_BROCHURE_URL)에 들어오면 "소개서 없음" 안내를 바꿈 — 서버가 링크를 붙이는데 봇이 없다고 말하지 않게
+const NO_BROCHURE = '렌탈 소개서·랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.';
+const HAS_BROCHURE = '렌탈 소개서는 서버가 링크로 붙이니 직접 링크를 쓰지 않습니다(이미 붙었으면 "위 소개서 링크에서 보실 수 있어요"). 랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.';
+function systemFor(type) {
+  const g = TYPE_GUIDE[type] || '';
+  return COMMON + '\n\n' + (popupBrochure() ? g.replace(NO_BROCHURE, HAS_BROCHURE) : g);
+}
 
 // 진행하지 않는 범위 — 처음 안내하는 정해진 글(회사 확정 문구가 오면 여기만 바꿈)
 const CLOSE_TEXT = {

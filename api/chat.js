@@ -11,6 +11,7 @@ const { alertFailure } = require('../src/notification/slack-alert.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
+const { gasChanged, withGasNotice } = require('../src/chat/gas-policy.js');
 const { readConversation } = require('../src/chat/conversation-state.js');
 const { polishReply } = require('../src/chat/reply-guards.js');
 const { finishReply } = require('../src/chat/reply-finish.js');
@@ -134,8 +135,8 @@ module.exports = async function handler(req, res) {
     if (multiSite) return await runMultiSite({ctx:multiSite,conv,messages,req,res,inState,meta,usage,sessionId,page});
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
       ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
-    if (info && !info.mixed) {
-      const { reply } = info;
+    if (info && !info.mixed && !(leadBefore && gasChanged(allUserTexts))) {
+      const reply = withGasNotice(info.reply, allUserTexts, english);
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, cateringInfo: true } }).catch(() => {});
       return res.status(200).json({ reply, usage, state: { type: 'catering', ...inState } });
     }

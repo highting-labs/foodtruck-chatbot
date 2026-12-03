@@ -12,6 +12,8 @@ const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 
+const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
+
 async function handleLead(input, ctx = {}) {
   const p = input || {};
   const multi = ctx.multiSite || null;
@@ -179,6 +181,13 @@ async function handleLead(input, ctx = {}) {
   const callNote = String(p.note || '');
   if (p.callTime || (/전화|통화/.test(callNote) && /원|요청|연락|부탁|주세요|희망/.test(callNote))) tags.push('전화 요청');
   const warn = [...warnTop];
+  // 전기 지원 여부와 별개로 실제 고객의 가스 사용 조건을 보존한다.
+  const gas = gasCondition(ctx.userTexts) || (['yes','no','unknown'].includes(ctx.prevSnap?.gas) ? ctx.prevSnap.gas : undefined);
+  if (gas) {
+    const gasNote = GAS_NOTE[gas];
+    if (gas === 'no') warn.push('⚠ ' + gasNote);
+    if (!String(p.note || '').includes(gasNote)) p.note = [p.note, gasNote].filter(Boolean).join(' / ');
+  }
   if (drinkWarn) warn.push(drinkWarn);
   if (/개인정보\s*삭제|삭제\s*요청|번호\s*(지워|삭제)/.test(p.note || '')) warn.push('⚠ 개인정보 삭제 요청 — 연락 전 처리 여부 확인');
   if (/본인 번호 아님/.test(p.note || '')) warn.push('⚠ 본인 번호 아님(손님 말) — 이 번호로 연락해도 되는지 확인');
@@ -333,6 +342,7 @@ async function handleLead(input, ctx = {}) {
   // 이번 접수에 없는 칸(계산 없는 턴의 메뉴·금액 등)은 직전 전달 상태의 값으로 봄. 문의·바뀐 내용은 글 대신 주제 낱말로(할인 문의처럼 새 주제가 생기면 보냄)
   const snap = leadSnapshot({ p, lc, inqT, when, power, banner, xSaid });
   if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote).digest('hex').slice(0,16); }
+  if (gas) snap.gas = gas;
   const prevSnap = ctx.prevSnap || null;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
   if (p.isUpdate && prevSnap && Object.keys(snap).every((k) => (snap[k] || '') === (prevSnap[k] || ''))) {
@@ -362,6 +372,7 @@ async function handleLead(input, ctx = {}) {
   const said = {};
   ['contactName', 'company', 'contactPerson', 'phone', 'email', 'eventDate', 'serveTime', 'address', 'region', 'menu', 'payMethod', 'callTime'].forEach((k) => { if (p[k] && p[k] !== '미기재' && !auto) said[k] = p[k]; });
   if (p.drinkChoice && !/^기본 구성\(임시\)/.test(p.drinkChoice)) said.drinkChoice = p.drinkChoice;
+  if (gas) said.gasRestriction = gas;
   const assumed = [];
   if (power.startsWith('확인')) assumed.push('전기 220V 연결 가능');
   if (banner.startsWith('확인')) assumed.push('현수막 좌·우 기본 디자인');
@@ -373,7 +384,7 @@ async function handleLead(input, ctx = {}) {
     travelPending: !!detailQuote.travelPending, travelEstimated: !!detailQuote.travelEstimated || detailQuote.regionGroup === '경기권(임시)',
     bannerFree: !!detailQuote.bannerFree, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
-  const fields = { said, computed, assumed, needsCheck: missing, ...(multi ? { multiSite: {priority:'important',context:multi.context,estimate:multi.estimate} } : {}) };
+  const fields = { said, computed, assumed, needsCheck: gas === 'no' || gas === 'unknown' ? [...missing, '가스 사용 조건에 맞는 메뉴·장비 확인'] : missing, ...(multi ? { multiSite: {priority:'important',context:multi.context,estimate:multi.estimate} } : {}) };
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
   return res.ok

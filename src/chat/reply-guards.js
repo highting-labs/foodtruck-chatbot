@@ -274,7 +274,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   {
     const MENU_IMG = /^!\[[^\]]*\]\([^)]*\/menus\/[^)]+\)$/;
     const isImg = (p) => p.trim().split(/\n|(?<=\))\s+(?=!\[)/).every((l) => MENU_IMG.test(l.trim()));
-    const RANK = ['menu-coffee-set', 'menu-coffee-classic', 'menu-snack', 'menu-meal'];
+    const RANK = ['menu-coffee-set', 'menu-coffee-classic', 'menu-snack', 'menu-meal', 'menu-winter'];
     const rank = (l) => { const k = RANK.findIndex((r) => l.includes('/' + r + '-')); return k < 0 ? RANK.length : k; };
     const paras = reply.split(/\n{2,}/);
     const first = paras.findIndex(isImg), last = paras.length - 1 - [...paras].reverse().findIndex(isImg);
@@ -289,6 +289,33 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
         if (reordered) meta.menuImageOrder = true;
       }
     }
+  }
+  // 메뉴판 사진 중복 막기(12-03 겨울간식 메뉴판 연동): 한 답 안의 같은 메뉴판은 한 번만, 앞 답에서 이미 보여 준 메뉴판은
+  // 손님이 사진·메뉴판을 다시 보여 달라고 할 때만 다시 붙임(지식 5장 "같은 사진은 한 대화에서 한 번만", 사진 요청이면 다시)
+  {
+    const again = /사진|메뉴판|보여|생겼|이미지|picture|photo|menu\s?board/i.test(lastUserText);
+    const seen = new Set(); let cut = false;
+    const out = reply.replace(/!\[[^\]]*\]\([^)]*\/menus\/(menu-[a-z-]+)-chat\.jpg\)/g, (full, k) => {
+      if (seen.has(k) || (!again && shownBefore(new RegExp('/' + k + '-chat\\.jpg')))) { cut = true; return ''; }
+      seen.add(k); return full;
+    });
+    if (cut) {
+      // 사진이 번호·글머리 목록 안에 있었으면 표시만 남은 빈 줄("2."·"-")도 지움(12-03 테스터: "호빵도 추가" 답에 빈 "2.")
+      const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => !/^\s*(?:\d+[.)]|[-·•*])$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (tidy) { reply = tidy; meta.menuImageDedup = true; }
+    }
+  }
+  // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.
+  // 줄 맨 앞 목록은 글 줄이 끼면 다른 목록으로 보고 따로, 한 줄 안에 나열한 것도 따로. 겹침이 없으면 건드리지 않음
+  {
+    const C = '①②③④⑤⑥⑦⑧⑨';
+    const renum = (marks) => { if (new Set(marks).size === marks.length) return null; const s = Math.max(0, C.indexOf(marks[0])); return marks.map((_, k) => C[Math.min(s + k, C.length - 1)]); };
+    const ls = reply.split('\n'); let fixed = false, group = [];
+    const flush = () => { const nm = renum(group.map((i) => ls[i].trim()[0])); if (nm) { group.forEach((i, k) => { ls[i] = ls[i].replace(/^(\s*)[①-⑨]/, '$1' + nm[k]); }); fixed = true; } group = []; };
+    ls.forEach((l, i) => { const t = l.trim(); if (t && C.includes(t[0])) group.push(i); else if (t) flush(); });
+    flush();
+    ls.forEach((l, i) => { const ms = l.match(/[①-⑨]/g) || []; if (ms.length < 2) return; const nm = renum(ms); if (!nm) return; let k = 0; ls[i] = l.replace(/[①-⑨]/g, () => nm[k++]); fixed = true; });
+    if (fixed) { reply = ls.join('\n'); meta.circledRenumber = true; }
   }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
