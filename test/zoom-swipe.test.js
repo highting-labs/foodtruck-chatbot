@@ -166,7 +166,8 @@ test('메뉴판 보기: 창 높이에서 탭·여백을 뺀 높이로 맞춰 스
 });
 
 test('좁은 화면: ‹ ›는 사진 위가 아니라 아래 순서 표시 옆, 아래 버튼 자리를 비움(사진 묶음일 때만)', () => {
-  const m = html.match(/@media \(max-width:640px\)\{([\s\S]*?)\n\}/);
+  const m = html.match(/@media \(max-width:640px\), \(orientation:portrait\)\{([\s\S]*?)\n\}/);   // 태블릿 세로도 포함
+  assert.match(html, /\n\.imgview\.nav\{padding-bottom:52px\}/);   // PC도 아래 순서 표시 자리 비움
   assert.ok(m, '좁은 화면 규칙');
   assert.match(m[1], /\.imgview \.zn\{top:auto;bottom:8px;transform:none/);
   assert.match(m[1], /\.imgview\.nav\{padding-bottom:64px\}/);
