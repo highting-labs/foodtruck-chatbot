@@ -12,11 +12,16 @@ const {handleLead} = require('../notification/lead.js');
 const {logChat} = require('../integrations/chat-log.js');
 const {alertFailure} = require('../notification/slack-alert.js');
 const {withUrgentEventGuidance} = require('../utils/urgent-event.js');
+const {gasTurn, withGasNotice, GAS_NOTICE} = require('./gas-policy.js');
 const SITE = /(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/;
 const EVENT = /행사|견적|케이터링|커피차|푸드트럭|배식|진행|보내|운영|예약|커피|간식|인분|잔|지점|사업장|학교/;
 const COMPARE = /(?:중|중에서)\s*(?:한|하나|1)\s*(?:곳|군데)?|비교|택\s*1|선택할\s*곳|후보|어디가|어느\s*곳|또는|혹은/;
 const SINGLE = /(?:^|[^\d,])1\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|으로|로|에서|에|이요|이에요|입니다|$)|한\s*(?:곳|군데)만|다회\s*행사\s*(?:취소|아니)/;
 const UNKNOWN = /미정|모르|몰라|확인\s*중|아직\s*확인|정해지지/;
+// 장소별 제약에 포함된 숫자는 행사 총 장소 수로 읽지 않는다.
+const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기))/;
+const GAS_MIXED = /일부|지역별|장소별|지점별|현장별|곳마다|장소마다|지점마다|지역마다|각각|서로\s*다르|중(?:에서)?\s*\d+|\d+\s*(?:곳|군데)\s*(?:은|는|만)/;
+const GAS_UNIFORM = /모두|전부|전체|모든\s*(?:곳|장소|지점)|전\s*지점/;
 const normalized = s => String(s || '').replace(/\s+/g,'').toLowerCase();
 const regionWords = Object.values(REGION_KEYWORDS).flat().filter(w=>!['중구','강서'].includes(w)).sort((a,b)=>b.length-a.length);
 function regionFrom(text, data) {
@@ -54,14 +59,14 @@ function readMultiSite(texts,data) {
   let ctx=null;
   for (const raw of texts||[]) {
     const t=String(raw||'');
-    if(SINGLE.test(t) && !COMPARE.test(t)) {ctx=null;continue;}
+    if(SINGLE.test(t) && !COMPARE.test(t) && !SITE_SUBSET.test(t)) {ctx=null;continue;}
     if(/다른\s*(?:행사|견적)|새로운\s*행사|새\s*상담/.test(t)&&!parseMultiSite(t)) {ctx=null;continue;}
     if(COMPARE.test(t)) continue;
     const p=parseMultiSite(t);
     const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
-    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,active:true};
+    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,active:true};
     if(!ctx) continue;
-    if(actual && (p.siteCount!==null || SITE.test(t))) ctx.siteCount=p.siteCount;
+    if(actual && (p.siteCount!==null || SITE.test(t)) && !SITE_SUBSET.test(t)) ctx.siteCount=p.siteCount;
     if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
     const q=perSiteQuantity(t);
     if(q) {ctx.servingsPerSite=q.n;ctx.servingUnit=q.unit;}
@@ -70,9 +75,16 @@ function readMultiSite(texts,data) {
     const reg=regionFrom(t,data);
     if(reg){ctx.region=reg.region;ctx.mixed=reg.mixed;}
     if(/지역마다|장소마다|지점마다|일부\s*(?:장소|지역|지점)|곳은\s*다르/.test(t)&&/지역|출장비|전기/.test(t)&&!q){ if(/지역|출장비/.test(t)){ctx.region=null;ctx.mixed=true;} }
+    const gt=gasTurn(t);
+    if(gt) {
+      // 일부 장소만 사용 가능해져도 다른 장소의 제한이 해제된 것은 아니다.
+      if(GAS_MIXED.test(t)) ctx.gas=gt==='no'||ctx.gas==='no'?'no':'unknown';
+      else if(gt==='yes' && ctx.gas==='no' && !GAS_UNIFORM.test(t)) ctx.gas='unknown';
+      else ctx.gas=gt;
+    }
     const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
     if(/전기|콘센트|220\s*V/i.test(t)){
-      if(UNKNOWN.test(t)||/일부|장소마다|지점마다|지역마다|곳마다|각각\s*다르/.test(t))ctx.power='unknown';
+      if(UNKNOWN.test(t)||SITE_SUBSET.test(t)||/일부|장소마다|지점마다|지역마다|곳마다|각각\s*다르/.test(t))ctx.power='unknown';
       else if(uniform&&!/[?？]|가능한가요|가능할까요/.test(t)){
         if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t))ctx.power='no';
         else if(/가능|있|지원/.test(t))ctx.power='yes';
@@ -131,12 +143,16 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   }
   if(!english && !ctx.region && !ctx.mixed && !ctx.servingsPerSite && !UNKNOWN.test(String(lastUser?.content||'')) && !/지역별로|장소별로|지점별로/.test(String(lastUser?.content||''))) reply+='\n\n가능한 범위에서 행사 지역과 인원을 알려 주세요. 미정이면 운영 매니저와 조율하실 수 있어요.';
   if(urgentDays!==null)reply=withUrgentEventGuidance(reply,english);
+  reply=withGasNotice(reply,allUserTexts,english);
+  if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
+  if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   const summary=staffQuote(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
   const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData)):'';
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
-  const change=leadBefore && !COMPARE.test(latest) && (summary!==prevSummary || looksLikeChange(latest));
+  const gasChange=!!ctx.gas && ctx.gas!==prev?.gas;
+  const change=leadBefore && !COMPARE.test(latest) && (summary!==prevSummary || gasChange || looksLikeChange(latest));
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
   if(canSend&&(!leadBefore||alertPending||change&&!resent)){
