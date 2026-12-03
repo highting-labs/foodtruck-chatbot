@@ -1133,16 +1133,16 @@ test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견
   const CALC = { items: [{ name: '간편세트(커피음료 4종)', servings: 400 }], region: '용인', eventDate: '2026-12-24', startTime: '12:00', powerAvailable: true };
   // ① 최초 접수 → 상태에 조건(전기 있음·시작 12:00)
   const a = await run({ messages: [START], script: [tool('calculate_quote', CALC), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '간편세트 400잔' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
-  assert.deepEqual(a.body.state.cond, { power: 'yes', start: '12:00', date: '2026-12-24', items: [{ name: '간편세트(커피음료 4종)', unitPrice: 3300, servings: 400, amount: 1320000, unit: '잔' }], costs: { 출장비: 100000 }, sub: 1420000, rg: '서울·경기남부', trucks: 1 });   // 직전 유효 견적 명세(5차 검수 #113)
+  assert.deepEqual(a.body.state.cond, { power: 'yes', start: '12:00', range: '12:00~15:00', date: '2026-12-24', items: [{ name: '간편세트(커피음료 4종)', unitPrice: 3300, servings: 400, amount: 1320000, unit: '잔' }], costs: { 출장비: 100000 }, sub: 1420000, region: '용인', rg: '서울·경기남부', trucks: 1 });   // 직전 유효 견적 명세(5차 검수 #113)
   // ② 좌우 현수막 제거(계산 있음) → 현수막 '상단·중앙만'이 상태에 남음
   const hist = [START, A(a.reply), U('좌우 현수막은 빼 주세요')];
   const b = await run({ messages: hist, state: a.body.state, script: [tool('calculate_quote', Object.assign({}, CALC, { sideBanners: [] })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 → 없음' }), text('**합계 1,420,000원** (확정 전 예상 금액)')] });
-  assert.deepEqual(b.body.state.cond, { power: 'yes', start: '12:00', date: '2026-12-24', sides: [], items: [{ name: '간편세트(커피음료 4종)', unitPrice: 3300, servings: 400, amount: 1320000, unit: '잔' }], costs: { 출장비: 100000 }, sub: 1420000, rg: '서울·경기남부', trucks: 1 });
+  assert.deepEqual(b.body.state.cond, { ...a.body.state.cond, sides: [] });
   // ③ 시간만 변경(계산 없음): 모델이 바뀐 내용에 앞서 처리한 현수막 제거를 섞고, 이전 시각을 14시로 잘못 씀
   const hist2 = [...hist, A(b.reply), U('배식 시작 시간을 오후 3시로 변경해 주세요')];
   const c = await run({ messages: hist2, state: b.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '현수막: 좌우 제거 / 배식 시작: 14시 → 15시' }), text('변경 요청을 담당자에게 전달했어요.')] });
   const sms = c.calls.sms[0];
-  assert.match(sms, /바뀐 내용: 배식 시작: 12시 → 15시\n/);
+  assert.match(sms, /바뀐 내용: 배식 시간: 12:00~15:00 → 15:00~18:00\n/);
   assert.doesNotMatch(sms, /바뀐 내용:[^\n]*현수막/);
   assert.match(sms, /전기: 있음/);
   assert.match(sms, /현수막: 상단·중앙 서비스 · 좌·우 기본 디자인/);
@@ -1155,7 +1155,7 @@ test('#113: 변경 요청 데이터 — 조건 유지, 바뀐 내용 정리, 견
   const sms2 = d.calls.sms[0];
   assert.match(sms2, /견적: 1,090,000원 \(부가세 별도\) · 부가세 포함 1,199,000원\n/);
   assert.doesNotMatch(sms2, /1,000,000원 아님/);
-  assert.match(sms2, /바뀐 내용: 커피: 400잔 → 300잔\n/);
+  assert.match(sms2, /바뀐 내용: 간편세트\(커피음료 4종\): 400잔 → 300잔\n/);
   // 상태로 받은 조건은 정해진 값만(엉뚱한 값은 버림)
   const inquiry = require('../src/inquiry/inquiry.js');
   assert.deepEqual(inquiry.cleanState({ cond: { power: 'maybe', sides: ['좌', '<b>'], start: '25:99' } }), {});

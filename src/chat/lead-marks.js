@@ -63,6 +63,15 @@ const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''))
 const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
 // 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
 const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
+const DECISION = /(?:바꾸고|변경하고|추가하고|되돌리고|빼고)\s*(?:단가|가격|비용)|(?:바꿔|변경해|추가해|빼|옮겨|줄여|늘려|진행해|취소해)\s*주(?:세요|실|시고)|(?:진행|변경|추가|취소)할게요/;
+const priceComparison = (s = '') => (isQuestion(s) || /얼마|알려\s*주/.test(s))
+  && /얼마|단가|가격|비용|추가금|요금|부가세|\b(?:price|cost|VAT|how much)\b/i.test(s)
+  && !DECISION.test(s);
+const quoteInquiry = (s = '') => !DECISION.test(s) && (priceComparison(s)
+  || /비교\s*(?:해|하면|할|견적)|차이[^.!?\n]*(?:얼마|무엇|뭐|알려|있나)/.test(s)
+  || (isQuestion(s) && /현수막|배너/.test(s) && !/해\s*주실|변경\s*가능/.test(s)));
+const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
+  && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
 // (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
@@ -71,7 +80,9 @@ function alreadyDelivered(messages) {
   if (lastIdx < 0) return false;
   const key = sameText(messages[lastIdx].content);
   if (key.length < 10) return false;
-  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
+  const receipt = messages.slice(0, lastIdx).findLastIndex((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
+  if (receipt < 1 || !endsWithSentMark(messages[receipt].content)) return false;
+  return messages[receipt - 1].role === 'user' && sameText(messages[receipt - 1].content) === key;
 }
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };

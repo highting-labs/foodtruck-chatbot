@@ -31,7 +31,7 @@ async function buildNextState({ askedNow, calcs, card, inState, meta, powerState
     if (okQ) { const ex = (Array.isArray(ci.extras) ? ci.extras : []).filter((e) => e && !/발전기/.test(String(e.name || e))).map((e) => ({ name: String(e.name || e), qty: Number(e.qty) || 1 })); if (ex.length) cond.extras = ex; else delete cond.extras; }
     else if (!okQ && Array.isArray(sidesSaid)) cond.sides = sidesSaid;   // 계산 없이 좌·우를 정한 말도 상태에 남김
     if (/^\d{2}:\d{2}$/.test(ci.startTime || '')) cond.start = ci.startTime;
-    if (timeState === 'unknown' && !/^\d{2}:\d{2}$/.test(ci.startTime || '')) delete cond.start;   // 손님이 마지막으로 시간 미정이라고 했으면 직전 시작 시각도 지움
+    if (timeState === 'unknown' && !/^\d{2}:\d{2}$/.test(ci.startTime || '')) { delete cond.start; delete cond.range; }
     { const lt = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && t.input.drinkChoice && !t.duplicate).pop(); if (lt) cond.drink = String(lt.input.drinkChoice); }   // 직전에 전달한 음료 구성
     if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
     // 직전 유효 견적의 명세(메뉴별 금액·비용·합계) — 계산 없는 턴의 알림 명세와 다음 계산의 '바뀐 내용' 비교에 씀(5차 검수 #113)
@@ -39,11 +39,17 @@ async function buildNextState({ askedNow, calcs, card, inState, meta, powerState
       cond.items = (okQ.items || []).map((i) => ({ name: i.name, unitPrice: i.unitPrice, servings: i.servings, amount: i.amount, unit: i.unit }));
       cond.costs = Object.fromEntries(Object.entries(okQ.costs || {}).filter(([, v]) => Number(v) > 0));
       cond.sub = okQ.subtotal; cond.rg = okQ.regionGroup || ''; cond.trucks = okQ.trucks || 1;
+      if (okQ.serveTime) cond.range = okQ.serveTime;
+      if (okQ.region && okQ.region !== '미정') cond.region = okQ.region; else delete cond.region;
       if (okQ.bannerFree && ci.sideBanners?.length) cond.bannerFree = true; else delete cond.bannerFree;
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
-    const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();
-    if (leadT) { const m = leadT.input.serveTime.match(/^(\d{1,2}):(\d{2})/); cond.start = m[1].padStart(2, '0') + ':' + m[2]; }
+    const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && !t.duplicate && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();
+    if (leadT) {
+      const m = leadT.input.serveTime.match(/^(\d{1,2}):(\d{2})/);
+      cond.start = m[1].padStart(2, '0') + ':' + m[2];
+      if (/^\d{2}:\d{2}~\d{2}:\d{2}$/.test(leadT.input.serveTime)) cond.range = leadT.input.serveTime;
+    }
     if (Object.keys(cond).length) outState.cond = inquiry.cleanState({ cond }).cond;
   }
   return { outState };

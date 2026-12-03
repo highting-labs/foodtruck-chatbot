@@ -3,6 +3,7 @@
 const { fixPastDate } = require('./text-fixes.js');
 const { drinkRequest, STD_DRINK_COUNTS, milkWish } = require('./request-parsers.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
+const { serveRange, RULES } = require('../quote/quote-calc.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
 
 // handler의 도구 실행(runTool) 중 calculate_quote 분기. 손님 말과 직전 상태로 모델이 넣은 값을 바로잡고 계산기를 부른다.
@@ -72,7 +73,15 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
     if (cin.startTime && !keepStart && !/\d\s?시|:\d{2}|오전|오후|아침|점심|저녁|낮|정오|자정|noon|[ap]\.?m\b|o'?clock/i.test(userAll)) { delete cin.startTime; delete cin.endTime; meta.startInventGuard = true; }
     // 손님이 시간에 대해 마지막으로 '미정'이라고 했으면 예전 시각으로 계산하지 않음(PR #126 코드 검수)
     if (cin.startTime && timeState === 'unknown') { delete cin.startTime; delete cin.endTime; meta.startUnknownGuard = true; }
-    if (keepStart && timeState !== 'unknown' && cin.startTime !== keepStart && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)) { cin.startTime = keepStart; delete cin.endTime; meta.startKeepGuard = true; }
+    const keepRange = inState.cond?.range;
+    const keepEnd = keepRange && keepRange !== serveRange(keepStart, RULES.BASE_HOURS) ? keepRange.split('~')[1] : undefined;
+    if (keepStart && timeState !== 'unknown' && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)
+        && (cin.startTime !== keepStart || (keepRange && (cin.endTime !== keepEnd || cin.serviceHours)))) {
+      cin.startTime = keepStart;
+      if (keepEnd) cin.endTime = keepEnd; else delete cin.endTime;
+      if (keepRange) delete cin.serviceHours;
+      meta.startKeepGuard = true;
+    }
     // 좌·우 현수막도 손님이 이번 말에서 현수막 이야기를 하지 않았으면 직전 유효 견적 값 유지(모델이 sideBanners를 빠뜨리면 '확인 필요'로 되돌아가던 일 — 테스터 G12-113 6차)
     const keepSides = inState.cond && inState.cond.sides;
     if (Array.isArray(keepSides) && !Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|옆면/i.test(ut)) { cin.sideBanners = [...keepSides]; meta.sidesKeepGuard = true; }

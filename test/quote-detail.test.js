@@ -250,3 +250,115 @@ test('#227 리뷰: 단가만 묻는 턴에 실패한 기존 접수만 한 번 �
   assert.deepEqual(lookup.state, retry.state);
   assert.equal(lookup.calls.slack.length + lookup.calls.sheet.length, 0);
 });
+
+const V9_MENU = '간편세트(커피음료 4종)';
+const v9Coffee = (servings, sides = []) => calculate({ items: [MENU(V9_MENU, servings)], region: '용인', startTime: '12:00', sideBanners: sides });
+const v9Start = user('용인에서 간편세트 커피 400잔, 12월 24일 12시 시작, 전기 있어요. 좌우 현수막은 기본 디자인으로 해 주세요. ' + PHONE);
+
+test('v9: 제공 개수 변경을 거친 뒤 배식 전·후 범위를 서버가 명세에 기록', async () => {
+  const first = user('용인 미니붕어빵 300인분, 12월 24일 12시 시작, 전기 있어요. ' + PHONE);
+  const quote = (startTime) => calculate({ region: '용인', startTime, items: [MENU('미니붕어빵(5ea)', 300)] });
+  const initial = await run([first], [quote('12:00'), lead(), text('견적이에요.')]);
+  const history = [first, bot(initial.reply), user('미니붕어빵은 1인분당 3개씩으로 변경해 주세요.')];
+  const portion = await run(history, [quote('12:00'), lead({ isUpdate: true }), text('수정한 견적이에요.')], initial.state);
+  const changed = await run([...history, bot(portion.reply), user('배식 시작을 15시로 변경해 주세요.')],
+    [quote('15:00'), lead({ isUpdate: true, changes: '배식 시간: 12:00~15:00 → 15:00~18:00' }), text('배식 15:00~18:00 예정이에요.')], portion.state);
+  assert.match(changed.calls.slack[0], /바뀐 내용: 배식 시간: 12:00~15:00 → 15:00~18:00/);
+  assert.match(changed.calls.sheet[0].note, /배식 시간: 12:00~15:00 → 15:00~18:00/);
+  assert.match(changed.tools.find((t) => t.name === 'submit_lead').input.changes, /12:00~15:00 → 15:00~18:00/);
+  assert.equal(changed.state.snap.time, '15:00~18:00');
+  assert.equal(changed.state.cond.items[0].unitPrice, 2100);
+});
+
+test('v9: 142만 원 무료 현수막은 실제 선택만 좌측부터 알림에 반영', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const history = [v9Start, bot(first.reply), user('좌측 맞춤 현수막을 추가하면 얼마예요?')];
+  const info = await run(history, [v9Coffee(400, ['좌']), lead({ isUpdate: true, changes: '좌측 추가' }), text('추가 비용은 없어요.')], first.state);
+  assert.equal(info.calls.slack.length, 0);
+  assert.equal(info.calls.sheet.length, 0);
+  assert.deepEqual(info.state, first.state);
+  history.push(bot(info.reply), user('좌측 맞춤 현수막을 추가해 주세요.'));
+  const left = await run(history, [v9Coffee(400, ['좌']), text('좌측 맞춤 견적이에요.')], info.state);
+  assert.equal(left.calls.slack.length, 1);
+  assert.equal(left.calls.sheet.length, 1);
+  assert.match(left.calls.slack[0], /바뀐 내용: 현수막:[^\n]*좌측 따로 제작/);
+  for (const detail of [left.reply, left.calls.slack[0], left.calls.sheet[0].quote]) {
+    assert.match(detail, /현수막 따로 제작 1장[^\n]*무료\(0원\)/);
+    assert.match(detail, /합계 1,420,000원/);
+  }
+  assert.equal(left.tools.find((t) => t.name === 'submit_lead').fields.computed.bannerFree, true);
+  history.push(bot(left.reply), user('우측도 맞춤 현수막으로 추가해 주세요.'));
+  const both = await run(history, [v9Coffee(400, ['좌', '우']), text('양쪽 맞춤 견적이에요.')], left.state);
+  assert.equal(both.calls.slack.length, 1);
+  assert.match(both.calls.slack[0], /현수막 따로 제작 2장[^\n]*무료\(0원\)/);
+  const repeat = await run([...history, bot(both.reply), user('좌우 모두 맞춤 현수막으로 넣어 주세요.')],
+    [v9Coffee(400, ['우', '좌']), lead({ isUpdate: true, changes: '좌우 맞춤으로 변경' }), text('확인했어요.')], both.state);
+  assert.equal(repeat.calls.slack.length + repeat.calls.sheet.length, 0);
+});
+
+test('v9: 300잔 진행 의사는 한 번 전달하고 앞선 400→300 변경을 되풀이하지 않음', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const history = [v9Start, bot(first.reply), user('커피를 300잔으로 줄여 주세요.')];
+  const change = await run(history, [v9Coffee(300), lead({ isUpdate: true, changes: '커피 수량: 400잔 → 300잔' }), text('수정한 견적이에요.')], first.state);
+  assert.match(change.calls.slack[0], /400잔 → 300잔/);
+  history.push(bot(change.reply), user('간편세트 커피 300잔으로 진행해 주세요.'));
+  const stale = lead({ isUpdate: true, changes: '커피 수량: 400잔 → 300잔', note: '수량: 400잔 → 300잔' });
+  const proceed = await run(history, [stale, text('진행 요청을 확인했어요.')], change.state);
+  assert.equal(proceed.calls.slack.length, 1);
+  assert.match(proceed.calls.slack[0], /진행 의사/);
+  assert.match(proceed.calls.sheet[0].note, /진행 의사/);
+  assert.doesNotMatch([proceed.calls.slack[0], proceed.calls.sheet[0].note].join('\n'), /400잔\s*→\s*300잔|바뀐 내용/);
+  const again = await run([...history, bot(proceed.reply), user('같은 300잔 조건으로 진행 부탁드려요.')], [stale, text('확인했어요.')], proceed.state);
+  assert.equal(again.calls.slack.length + again.calls.sheet.length, 0);
+  assert.doesNotMatch(again.reply, /✅/);
+});
+
+test('v9: 재계산 없이 이미 안내한 상세를 다시 표시할 때 공급가액·VAT·예상 견적 표기 유지', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const again = await run([v9Start, bot(first.reply), user('기존 견적을 다시 보여 주세요.')],
+    [text('- 간편세트 400잔\n**합계 1,420,000원**')], first.state);
+  assert.equal(again.tools.length, 0);
+  assert.equal(again.calls.slack.length + again.calls.sheet.length, 0);
+  assert.match(again.reply, /간편세트\(커피음료 4종\) 3,300원 × 400잔 — 1,320,000원/);
+  assert.match(again.reply, /\*\*합계 1,420,000원\*\* \(공급가액 · 부가세 별도 · 확정 전 예상 금액\)/);
+});
+
+test('v9: 같은 금액의 변경 전송 실패 시 성공 상태를 유지하고 다음 턴에 한 번 재시도', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const history = [v9Start, bot(first.reply), user('왼쪽에 맞춤 현수막을 추가해 주세요.')];
+  const failed = await run(history, [v9Coffee(400, ['좌']), text('현수막 변경을 확인했어요.')], first.state, { slackOK: false });
+  assert.equal(failed.calls.slack.length, 1);
+  assert.match(failed.reply, /변경 요청 접수 완료/);
+  assert.doesNotMatch(failed.reply, /변경 요청 전달 완료/);
+  assert.deepEqual(failed.state.snap, first.state.snap);
+  history.push(bot(failed.reply), user('앞서 요청한 변경의 전달을 다시 확인해 주세요.'));
+  const retry = await run(history, [text('확인했어요.')], failed.state);
+  assert.equal(retry.calls.slack.length, 1);
+  assert.match(retry.calls.slack[0], /현수막 따로 제작 1장[^\n]*무료\(0원\)/);
+  assert.notDeepEqual(retry.state.snap, failed.state.snap);
+  const repeat = await run([...history, bot(retry.reply), user('왼쪽 맞춤 현수막으로 해 주세요.')],
+    [v9Coffee(400, ['좌']), lead({ isUpdate: true, changes: '현수막 변경' }), text('확인했어요.')], retry.state);
+  assert.equal(repeat.calls.slack.length + repeat.calls.sheet.length, 0);
+});
+
+test('v9: 배식 종료를 직접 정한 뒤 제공 개수만 수정해도 전체 시간과 추가 시간료 유지', async () => {
+  const first = user('용인 미니붕어빵 300인분, 12월 24일 12시부터 16시까지, 전기 있어요. ' + PHONE);
+  const items = [MENU('미니붕어빵(5ea)', 300)];
+  const quote = (input) => calculate({ items, region: '용인', startTime: '12:00', ...input });
+  const initial = await run([first], [quote({ endTime: '16:00' }), lead(), text('견적이에요.')]);
+  const next = await run([first, bot(initial.reply), user('1인분에 3개씩으로 바꿔 주세요.')], [quote({}), lead({ isUpdate: true }), text('수정한 견적이에요.')], initial.state);
+  assert.equal(next.state.cond.range, '12:00~16:00');
+  assert.equal(next.state.cond.costs.추가시간, initial.state.cond.costs.추가시간);
+  assert.match(next.calls.slack[0], /날짜·시간:[^\n]*12:00~16:00/);
+  assert.doesNotMatch(next.calls.slack[0], /배식 시간: .* → /);
+});
+
+test('v9: 같은 턴의 최종 계산이 최소 미달이면 앞선 가격을 담당자 견적에 싣지 않음', async () => {
+  const start = user('미니붕어빵은 1인분에 3개씩 주세요. 용인에서 250인분, 12월 24일 12시, 전기 있어요. ' + PHONE);
+  const quote = (n) => calculate({ items: [MENU('미니붕어빵(5ea)', n)], region: '용인', startTime: '12:00' });
+  const turn = await run([start], [quote(300), quote(250), lead({ quote: '730,000원' }), text('250인분은 75,000원이 부족해요.')]);
+  assert.match(turn.reply, /75,000원/);
+  assert.doesNotMatch([turn.calls.slack[0], turn.calls.sheet[0].quote].join('\n'), /730,000원|× 300인분/);
+  const logged = turn.tools.find((t) => t.name === 'submit_lead');
+  assert.equal(logged.fields.computed.status, 'below_minimum');
+});

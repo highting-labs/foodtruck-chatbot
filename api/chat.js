@@ -23,7 +23,7 @@ const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js'
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState, looksLikeChange } = require('../src/chat/lead-marks.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -91,9 +91,11 @@ module.exports = async function handler(req, res) {
       if (!leadDraft) return null;
       const input = leadDraft, ctxFn = leadDraftCtx; leadDraft = null; leadDraftCtx = null;
       const full = await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
-        prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content }, ctxFn ? ctxFn() : {}));
-      leadDeliveries.push(full.delivery); if (full.snap) meta.leadSnap = full.snap;
-      meta.tools.push(Object.assign({ name: 'submit_lead', input, status: full.status, delivery: full.delivery, fields: full.fields }, leadCapLevel ? { capacity: leadCapLevel } : {}, leadDraftCalls > 1 ? { merged: leadDraftCalls } : {}, full.sameAsSent ? { sameAsSent: true } : {}));
+        prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, alertPending,
+        previousQuoteStatus: inState.quote }, ctxFn ? ctxFn() : {}));
+      if (full.delivery) leadDeliveries.push(full.delivery);
+      if (full.snap) meta.leadSnap = full.snap;
+      meta.tools.push(Object.assign({ name: 'submit_lead', input, status: full.status, delivery: full.delivery, fields: full.fields }, leadCapLevel ? { capacity: leadCapLevel } : {}, leadDraftCalls > 1 ? { merged: leadDraftCalls } : {}, full.sameAsSent || full.skippedQuestion ? { duplicate: true, sameAsSent: !!full.sameAsSent } : {}));
       return full;
     };
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
@@ -279,7 +281,9 @@ module.exports = async function handler(req, res) {
         continue; // 결과를 넣고 한 번 더 AI에게 물어본다
       }
 
-      await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
+      const flushed = await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
+      if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
+      else if (flushed?.kind) leadKind = flushed.kind;
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
@@ -289,7 +293,7 @@ module.exports = async function handler(req, res) {
       const { card } = followed;
       reply = followed.reply;
       leadKind = followed.leadKind;
-      const finished = await finishReply({ allUserTexts, calcs, english, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
+      const finished = await finishReply({ allUserTexts, calcs, english, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays, previousQuote: !gate && inState.quote === 'ok' ? inState.cond : null });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
       const { lstate } = finished;
       reply = finished.reply;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
@@ -312,12 +316,15 @@ module.exports = async function handler(req, res) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      const { outState } = await buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState });   // 다음 요청용 상담 상태 — src/chat/next-state.js
+      const previewOnly = leadBefore && !leadKind && quoteInquiry(lastUserText);
+      const { outState } = await buildNextState({ askedNow, calcs: previewOnly ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState });
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
-    await flushLead();   // 모아 둔 접수가 있으면 보냄
+    const flushed = await flushLead();   // 모아 둔 접수가 있으면 보냄
+    if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
+    else if (flushed?.kind) leadKind = flushed.kind;
     if (leadKind) {
       const lstate = leadState(leadDeliveries);
       const done = english ? 'Your request has been received. Our staff will contact you soon.' : lstate === 'delivered' ? '접수는 됐어요. ' + contactWhen() : '접수는 됐어요. 담당자가 확인 후 연락드릴게요.';
