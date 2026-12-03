@@ -64,9 +64,10 @@ function readMultiSite(texts,data) {
     if(COMPARE.test(t)) continue;
     const p=parseMultiSite(t);
     const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
-    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,active:true};
+    const hadContext=!!ctx;
+    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,active:true};
     if(!ctx) continue;
-    if(actual && (p.siteCount!==null || SITE.test(t)) && !SITE_SUBSET.test(t)) ctx.siteCount=p.siteCount;
+    if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))) ctx.siteCount=p.siteCount;
     if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
     const q=perSiteQuantity(t);
     if(q) {ctx.servingsPerSite=q.n;ctx.servingUnit=q.unit;}
@@ -81,6 +82,8 @@ function readMultiSite(texts,data) {
       if(GAS_MIXED.test(t)) ctx.gas=gt==='no'||ctx.gas==='no'?'no':'unknown';
       else if(gt==='yes' && ctx.gas==='no' && !GAS_UNIFORM.test(t)) ctx.gas='unknown';
       else ctx.gas=gt;
+      // 제한 상태가 동일하더라도 장소별 세부 제약이 바뀌면 담당자에게 추가 전달한다.
+      ctx.gasDetail=GAS_MIXED.test(t)?cleanLeadValue(t,180):null;
     }
     const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
     if(/전기|콘센트|220\s*V/i.test(t)){
@@ -146,12 +149,12 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   reply=withGasNotice(reply,allUserTexts,english);
   if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
   if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
-  const summary=staffQuote(ctx,q);
+  const summary=staffQuote(ctx,q)+(ctx.gasDetail?'\n장소별 가스 조건: '+ctx.gasDetail:'');
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
-  const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData)):'';
+  const prevSummary=prev?staffQuote(prev,buildMultiSite(prev,conv.menuData))+(prev.gasDetail?'\n장소별 가스 조건: '+prev.gasDetail:''):'';
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
-  const gasChange=!!ctx.gas && ctx.gas!==prev?.gas;
+  const gasChange=!!ctx.gas && (ctx.gas!==prev?.gas || ctx.gasDetail!==prev?.gasDetail);
   const change=leadBefore && !COMPARE.test(latest) && (summary!==prevSummary || gasChange || looksLikeChange(latest));
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
