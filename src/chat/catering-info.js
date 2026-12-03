@@ -87,6 +87,10 @@ function alignQuotedTravel(reply, calcs, english) {
       lines[index] = feeLine;
     }
   } else if (quote.travelPending && !/(?:출장비[^\n]*(?:별도|미포함)|travel fee[^\n]*(?:separate|exclud))/i.test(reply)) lines.push('', separate);
+  else if (!quote.travelPending && !/출장비|Travel fee/i.test(reply)) {
+    const totalIndex = lines.findIndex(line => /^\s*(?:[-·•]\s*)?\*\*(?:합계|Total)/i.test(line));
+    if (totalIndex >= 0) lines.splice(totalIndex, 0, feeLine);
+  }
   if (quote.travelEstimated && !/세부 지역 확인 후 조정|정확한 행사 지역에 따라 달라|subject to exact location/i.test(lines.join('\n'))) lines.push(english ? 'Travel fee is provisional and subject to exact location.' : '경기권 출장비는 임시 적용한 금액이며 세부 지역 확인 후 조정돼요.');
   return lines.join('\n');
 }
