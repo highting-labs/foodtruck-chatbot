@@ -256,6 +256,9 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
 /* 사진 크게 보기 */
 .imgview{position:fixed;inset:0;z-index:1000;background:rgba(6,12,31,.88);display:flex;align-items:center;justify-content:center;padding:14px;overflow:auto;cursor:zoom-out}
 .imgview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff}
+.imgview .zn{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:var(--navy);font-size:26px;line-height:46px;text-align:center;cursor:pointer}
+.imgview .zn.prev{left:10px}.imgview .zn.next{right:10px}.imgview .zn:disabled{opacity:.3;cursor:default}
+.imgview .zc{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:13px}
 .imgview .x{position:fixed;top:10px;right:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:var(--navy);font-size:18px;line-height:44px;text-align:center;cursor:pointer}
 .imgview.mp{flex-direction:column;justify-content:flex-start;gap:10px;cursor:default}
 .imgview.mp .mtabs{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:720px;padding-right:48px}
@@ -1004,7 +1007,11 @@ document.getElementById('calc').onclick=()=>{
       b.classList.add('rich');
       b.querySelectorAll('img').forEach(im=>{
         im.addEventListener('load', scrollDown);
-        im.addEventListener('click', function(){ zoomImg(im.src, im.alt); });   // 누르면 크게 보기
+        im.addEventListener('click', function(){   // 누르면 크게 보기 — 캐러셀 사진이면 같은 묶음을 옆으로 넘겨 봄
+          const car = im.closest('.q-car');
+          const list = car ? Array.prototype.map.call(car.querySelectorAll('img'), function(x){ return { src: x.src, alt: x.alt }; }) : null;
+          zoomImg(im.src, im.alt, list);
+        });
       });
       b.querySelectorAll('.q-car').forEach(initCarousel);
     }
@@ -1014,14 +1021,41 @@ document.getElementById('calc').onclick=()=>{
     scrollDown();
     return row;
   }
-  // 크게 보기 — 현수막·메뉴판 사진은 더 선명한 것(…-zoom.jpg)으로
-  function zoomImg(src, alt){
+  // 크게 보기 — 현수막·메뉴판 사진은 더 선명한 것(…-zoom.jpg)으로. 사진 묶음(list)이 2장 이상이면 밀기·‹ ›·←→로 넘겨 봄
+  function zoomImg(src, alt, list){
+    const pics = list && list.length > 1 ? list : [{ src: src, alt: alt }];
+    let i = Math.max(0, pics.findIndex(function(p){ return p.src === src; }));
+    const multi = pics.length > 1;
     const v=document.createElement('div'); v.className='imgview';
-    v.innerHTML='<button class="x" type="button" aria-label="닫기">✕</button>';
-    const big=document.createElement('img'); big.src=src.replace(/-chat\.jpg$/,'-zoom.jpg');
-    big.alt=alt; v.appendChild(big);
-    v.onclick=function(){ v.remove(); };
-    document.body.appendChild(v);
+    v.innerHTML='<button class="x" type="button" aria-label="닫기">✕</button>'
+      +(multi ? '<button class="zn prev" type="button" aria-label="이전 사진">‹</button><button class="zn next" type="button" aria-label="다음 사진">›</button><div class="zc" aria-live="polite"></div>' : '');
+    const big=document.createElement('img'); v.appendChild(big);
+    const show=function(){
+      big.src=pics[i].src.replace(/-chat\.jpg$/,'-zoom.jpg'); big.alt=pics[i].alt;
+      if(multi){ v.querySelector('.zc').textContent=(i+1)+' / '+pics.length; v.querySelector('.prev').disabled=i===0; v.querySelector('.next').disabled=i===pics.length-1; }
+    };
+    const go=function(d){ const j=i+d; if(j<0||j>=pics.length) return; i=j; show(); };
+    const close=function(){ v.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey=function(e){
+      if(!v.isConnected){ document.removeEventListener('keydown', onKey); return; }
+      if(e.key==='ArrowLeft'){ e.preventDefault(); go(-1); } else if(e.key==='ArrowRight'){ e.preventDefault(); go(1); }
+    };
+    let sx=null, sy=0, swiped=false;
+    v.addEventListener('touchstart', function(e){ if(e.touches.length!==1){ sx=null; return; } sx=e.touches[0].clientX; sy=e.touches[0].clientY; }, { passive: true });
+    v.addEventListener('touchend', function(e){
+      if(sx===null||!multi) return;
+      const dx=e.changedTouches[0].clientX-sx, dy=e.changedTouches[0].clientY-sy; sx=null;
+      if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)){ swiped=true; go(dx<0?1:-1); }
+    });
+    v.addEventListener('click', function(e){
+      if(swiped){ swiped=false; return; }   // 민 다음 따라오는 누름은 닫기로 보지 않음
+      const b=e.target.closest('button');
+      if(b&&b.classList.contains('prev')){ go(-1); return; }
+      if(b&&b.classList.contains('next')){ go(1); return; }
+      close();
+    });
+    if(multi) document.addEventListener('keydown', onKey);
+    show(); document.body.appendChild(v);
   }
   // 사진 모아보기 — 이 대화에 나온 사진(메뉴판·현수막 예시 등)을 종류별로 모아 다시 열어 봄(같은 사진은 한 번만)
   const ALBUM_KINDS=[['메뉴판',/\/menus\//],['현수막·차량 예시',/\/banners\//],['기타 사진',/./]];
@@ -1054,7 +1088,7 @@ document.getElementById('calc').onclick=()=>{
       if(!t){ if(e.target===v) v.remove(); return; }
       if(t.classList.contains('x')){ v.remove(); return; }
       if(t.dataset.k!=null){ i=Number(t.dataset.k); draw(); return; }
-      if(t.dataset.p!=null){ const p=groups[i].pics[Number(t.dataset.p)]; zoomImg(p.src, p.alt); }
+      if(t.dataset.p!=null){ const p=groups[i].pics[Number(t.dataset.p)]; zoomImg(p.src, p.alt, groups[i].pics); }
     });
     draw(); document.body.appendChild(v);
   });
