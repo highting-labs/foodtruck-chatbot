@@ -17,8 +17,8 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
     const ut = String((lastUser && lastUser.content) || '').trim();
     const hits = [...new Set(ut.match(/전라남도|전라북도|경상남도|경상북도|충청남도|충청북도|강원도|경기도|경기권|전남|전북|경남|경북|충남|충북/g) || [])];
     const known = hits.length === 1 && hits[0];
-    const eventContext = known && (ut === known || new RegExp(known + '(?:에서|에(?:서)?\\s*행사|\\s*(?:지역|권역|행사|주소))').test(ut) || /(?:행사\\s*지역|행사\\s*장소|지역|장소)(?:은|는|이|가|:)?\\s*/.test(ut));
-    if (eventContext && !/말고|아니|대신|비교|출발|본사|거주|어디|또는|혹은|여러\\s*(?:곳|지역)|\\d+\\s*(?:곳|개\\s*장소)/.test(ut) && resolveRegion({}, known) === resolveRegion({}, ut)) {
+    const eventContext = known && (ut === known || new RegExp(known + '(?:에서|에(?:서)?\\s*행사|\\s*(?:지역|권역|행사|주소))').test(ut) || new RegExp('(?:행사\\s*지역|행사\\s*장소|지역|장소)\\s*(?:은|는|이|가|:)?\\s*' + known).test(ut));
+    if (eventContext && !/말고|아니|대신|비교|출발|본사|거주|어디|또는|혹은|여러\s*(?:곳|지역)|\d+\s*(?:곳|개\s*장소)/.test(ut) && resolveRegion({}, known) === resolveRegion({}, ut)) {
       cin.region = known;
       meta.provinceRegionGuard = known;
     }
