@@ -29,3 +29,26 @@ test('12-03: 개수와 인분을 분리하고 명시된 변경을 기존 ea 표�
   assert.equal(portionRequests(['베이직세트 7종 200잔'],menus).size,0);
   assert.equal(portionRequests(['컵과일 1인분에 3개'],menus).get('컵과일'),'ambiguous');
 });
+
+test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 단가 반영',async(t)=>{
+  Object.assign(process.env,{SUPABASE_URL:'https://sb.test',SUPABASE_ANON_KEY:'test'});
+  const rows = require('../src/menu/menu-snapshot.json').rows;
+  t.mock.method(globalThis,'fetch',async(url)=>{
+    assert.match(String(url),/\/rest\/v1\/site_menus/);
+    return {ok:true,json:async()=>rows};
+  });
+  const {calculateQuote}=require('../src/quote/quote-engine.js');
+  const {quoteSpec}=require('../src/notification/quote-spec.js');
+  const input = {items:[{name:'미니붕어빵(5ea)',servings:300}],region:'용인',powerAvailable:true};
+  const q = await calculateQuote({...input,userTexts:['미니붕어빵 5개를 3개로 줄이고 300인분 용인이요']});
+  assert.equal(q.status,'ok');
+  assert.deepEqual([q.items[0].name,q.items[0].unitPrice,q.items[0].servings,q.items[0].amount],['미니붕어빵(3ea)',2100,300,630000]);
+  assert.equal(q.foodValue,630000);
+  assert.match(quoteSpec(q,{customer:true}).join('\n'),/미니붕어빵\(3ea\) 2,100원 × 300인분 — 630,000원/);
+  assert.match(quoteSpec(q).join('\n'),/미니붕어빵\(3ea\) 2,100원 × 300인분 = 630,000원/);
+  const low=await calculateQuote({...input,items:[{name:'미니붕어빵(5ea)',servings:100}],userTexts:['미니붕어빵 3개씩 100인분']});
+  assert.equal(low.status,'below_minimum');
+  assert.equal(low.foodValue,210000);
+  const unchanged=await calculateQuote({...input,items:[{name:'미니붕어빵(5ea)',servings:300,piecesPerServing:3}],userTexts:['미니붕어빵 300인분']});
+  assert.equal(unchanged.items[0].unitPrice,3500);
+});
