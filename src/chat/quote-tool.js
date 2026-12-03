@@ -117,7 +117,8 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
       meta.milkSetRevert = { from: it.name, to: from.name };
       return Object.assign({}, it, { name: from.name });
     }); }
-  out = await calculateQuote(cin);
+  // 모델이 아닌 실제 사용자 발화로 제공 개수를 판정(모델 입력 userTexts 무시).
+  out = await calculateQuote({ ...cin, userTexts: allUserTexts });
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)
   if (meta.startKeepGuard && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), `[봇에게] 배식 시작 시각은 손님이 앞서 정한 ${cin.startTime} 그대로예요(이번 말에 시간 이야기가 없음). 시간을 바꾸거나 되돌린다고 말하지 말고, 배식 시간은 이 견적의 범위만 쓰세요. submit_lead의 changes에도 시간 변경을 넣지 마세요.`] });
   if (drinkBasis && out.status === 'ok') {
