@@ -1,0 +1,124 @@
+// test/popup-rental.test.js — 챗봇 강화(1202) 작업 C: 기업 팝업 상담(분류·케이터링 금지·담당 매니저 연락처 설정·소개서 링크·15분 연락 안내와 실제 알림 일치)
+// 바깥 서비스는 전부 가짜. 담당자 연락처는 가짜 값(운영 값은 Vercel 환경변수에만 둠). 실제 알림·시트·보드에는 아무것도 가지 않는다.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0212345678', ALERT_TO: '01000000000', LEAD_SMS_ENABLED: 'true',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.SLACK_WEBHOOK_LEAD;
+delete process.env.POPUP_MANAGERS; delete process.env.POPUP_BROCHURE_URL;
+const handler = require('../api/chat.js');
+const inquiry = require('../src/inquiry/inquiry.js');
+const { popupManagers, popupBrochure, popupBlock } = require('../src/inquiry/popup-contacts.js');
+const { popupContactWhen } = require('../src/knowledge/runtime-notes.js');
+
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+let tid = 0;
+const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 'p' + ++tid, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
+const FAKE_ENV = { POPUP_MANAGERS: '테스트 실장|010-0000-0001;테스트 매니저|010-0000-0002', POPUP_BROCHURE_URL: 'https://example.test/popup-brochure' };
+// 평일 한국 시간 오전 10시(영업시간)
+const WEEKDAY_10 = Date.UTC(2026, 11, 3, 1, 0, 0);
+async function run({ messages, script, state, env = {}, smsFail = false, now = WEEKDAY_10 }) {
+  const calls = { sms: [], model: [] };
+  const queue = [...script];
+  const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const realFetch = global.fetch, realNow = Date.now, keepEnv = {};
+  Object.keys(env).forEach((k) => { keepEnv[k] = process.env[k]; process.env[k] = env[k]; });
+  Date.now = () => now;
+  let logged = null;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
+    if (u.startsWith('https://api.anthropic.com/')) { calls.model.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return smsFail ? json(500, {}) : json(200, { statusCode: '2000' }); }
+    if (u === 'https://sheet.test/hook') return json(200, {});
+    if (u.includes('/rpc/chat_log_add')) { logged = (body.p_rows || []).find((r) => r.role === 'assistant'); return json(200, {}); }
+    if (u.startsWith('https://slack.test/')) return json(200, {});
+    if (u.startsWith('https://sb.test/')) return json(500, {});
+    throw new Error('시험이 모르는 주소로 나감: ' + u);
+  };
+  const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
+  try { await handler({ method: 'POST', body: Object.assign({ messages, sessionId: 'popup-test-0001', page: 'test' }, state ? { state } : {}), headers: {} }, res); }
+  finally { global.fetch = realFetch; Date.now = realNow; Object.keys(env).forEach((k) => { if (keepEnv[k] === undefined) delete process.env[k]; else process.env[k] = keepEnv[k]; }); }
+  return { reply: (res.body && res.body.reply) || '', body: res.body || {}, calls, meta: logged && logged.meta };
+}
+const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
+const PHONE = '010-5555-0177';
+const REAL = '팝업트럭 관련 견적 문의드립니다. 정확한 행사나 장소는 정해지지 않았고 자사 제품을 판매하는 데 하루당 견적과 대략적인 프로세스가 궁금합니다.';
+
+// ── 분류: 실제 문의가 케이터링 견적으로 가지 않고 기업 팝업·렌탈로 ──
+test('강화 C: 실제 팝업 문의 — 분류 호출 없이 기업 팝업·렌탈 상담, 케이터링 도구·최소 음식값 없음', async () => {
+  const r = await run({ messages: [U(REAL)],
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }),
+      text('차량 렌탈은 1일 1,000,000원이에요(부가세 별도).\n최소 주문 금액은 600,000원이에요.\n\n필요한 집기나 설비가 있으신가요?')] });
+  assert.equal(r.body.state.type, 'rental_event');
+  assert.equal(r.meta.inquiry.rule, 'popup_rental');
+  assert.equal(r.calls.model.length, 2);                                     // 분류 호출 없음(상담 2번만)
+  const sys = JSON.stringify(r.calls.model[0].system);
+  assert.match(sys, /행사·기업 목적 차량 렌탈 상담/);
+  assert.match(sys, /자체 상품을 홍보·판매하는 팝업도 이 상담/);
+  assert.ok(!r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
+  assert.match(r.reply, /1일 1,000,000원/);
+  assert.doesNotMatch(r.reply, /최소 주문 금액|600,000/);
+  assert.equal(r.calls.sms.length, 0);
+});
+test('강화 C: 분류 규칙 경계 — 참석자에게 음식 제공은 케이터링, 판매·홍보 말 없는 팝업 행사 견적은 규칙으로 정하지 않음', () => {
+  assert.equal(inquiry.plan(['팝업스토어 오픈 행사에 방문 고객들께 커피 무료로 제공하려고요'], null).keep, 'catering');
+  const p = inquiry.plan(['팝업 행사에 커피차 견적 받고 싶어요'], null);
+  assert.notEqual(p.rule, 'popup_rental');
+  assert.equal(inquiry.plan(['저희 브랜드 신제품을 행사장에서 홍보하고 싶어요'], null).keep, 'rental_event');
+  assert.equal(inquiry.plan(['팝업으로 우리 회사 굿즈 팔아 보려고요'], { type: 'unclear' }).keep, 'rental_event');
+  assert.equal(inquiry.plan(['팝업 판매도 같이 하나요?'], { type: 'catering' }).rule, undefined);   // 케이터링 상담 중에는 규칙으로 바꾸지 않음
+  assert.equal(inquiry.afterAskType(['자사 제품 판매 팝업이에요']), 'rental_event');
+  assert.notEqual(inquiry.plan(['차만 빌려서 저희 상품을 팔고 싶어요'], null).rule, 'popup_rental');   // 회사·브랜드가 안 드러나면 목적 확인 흐름 그대로
+});
+
+// ── 담당 매니저 연락처·소개서: 운영 설정에서만, 한 대화에 한 번 ──
+test('강화 C: 운영 설정이 있으면 담당 매니저 연락처·소개서 링크를 한 번 붙이고, 없으면 붙이지 않음', async () => {
+  const s = [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text('필요한 집기나 설비가 있으신가요?')];
+  const on = await run({ messages: [U(REAL)], env: FAKE_ENV, script: s });
+  assert.match(on.reply, /\*\*팝업 푸드트럭 담당 매니저\*\*\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002/);
+  assert.match(on.reply, /\[팝업 푸드트럭 소개서 바로가기\]\(https:\/\/example\.test\/popup-brochure\)/);
+  assert.equal(on.meta.popupContacts, true);
+  const again = await run({ messages: [U(REAL), A(on.reply), U('냉장고는 필요 없어요')], state: { type: 'rental_event' }, env: FAKE_ENV,
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('확인했어요.')] });
+  assert.doesNotMatch(again.reply, /담당 매니저\*\*|소개서 바로가기/);
+  const off = await run({ messages: [U(REAL)], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업' }), text('필요한 집기나 설비가 있으신가요?')] });
+  assert.doesNotMatch(off.reply, /담당 매니저|소개서|010-0000/);
+});
+test('강화 C: 운영 설정 값 검사 — 형식이 틀린 번호·https가 아닌 링크는 쓰지 않음', () => {
+  assert.deepEqual(popupManagers({ POPUP_MANAGERS: '가|010-1234;나 실장|010-0000-0003;<b>|010-0000-0004' }), [{ name: '나 실장', phone: '010-0000-0003' }]);
+  assert.equal(popupBrochure({ POPUP_BROCHURE_URL: 'http://example.test/x' }), '');
+  assert.equal(popupBrochure({ POPUP_BROCHURE_URL: 'javascript:alert(1)' }), '');
+  assert.equal(popupBlock('ko', {}), '');
+  assert.equal(popupBlock('ko', { POPUP_BROCHURE_URL: 'https://example.test/b' }), '[팝업 푸드트럭 소개서 바로가기](https://example.test/b)');
+});
+
+// ── 15분 이내 연락 안내: 담당자 알림이 실제로 갔을 때만(손님의 접수 완료 표시와 일치) ──
+const INFO = [U(REAL), A('필요한 집기나 설비가 있으신가요?'), U(`집기는 필요 없어요. 연락처는 ${PHONE}입니다`)];
+const LEAD_SCRIPT = () => [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }),
+  tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('기업 팝업 상담으로 접수했어요. 담당자가 15분 이내에 연락드릴게요.')];
+test('강화 C: 접수 알림이 간 경우 — 영업시간 15분 이내 연락 안내 + 접수 완료 표시, 날짜·장소 미정이어도 접수', async () => {
+  const r = await run({ messages: INFO, state: { type: 'rental_event' }, script: LEAD_SCRIPT() });
+  assert.equal(r.calls.sms.length, 1);
+  assert.match(r.calls.sms[0], /행사·기업 목적 차량 렌탈/);
+  assert.match(r.reply, /영업시간 기준 접수 후 15분 이내에 담당 매니저가 연락드려요\./);
+  assert.equal((r.reply.match(/15분/g) || []).length, 1);                     // 모델이 쓴 약속 문장은 빼고 서버 문장 하나만
+  assert.match(r.reply, /✅ 상담 접수 완료 — 담당자에게 전달됐어요$/);
+});
+test('강화 C: 접수 알림이 실패한 경우 — 15분 연락 약속 없이 "전달됐어요"도 쓰지 않음', async () => {
+  const r = await run({ messages: INFO, state: { type: 'rental_event' }, smsFail: true, script: LEAD_SCRIPT() });
+  assert.doesNotMatch(r.reply, /15분/);
+  assert.doesNotMatch(r.reply, /담당자에게 전달됐어요/);
+  assert.equal(r.meta.leadState, 'stored');
+});
+test('강화 C: 연락처 칸 안내 문구와 영업시간 밖 안내', async () => {
+  const r = await run({ messages: [U(REAL), A('필요한 집기나 설비가 있으신가요?'), U('집기는 필요 없어요')], state: { type: 'rental_event' },
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('확인했어요. 자사 제품 판매 팝업, 일정·장소 미정, 집기 없음으로 정리했어요.')] });
+  assert.equal(r.body.card, 'ask');
+  assert.match(r.reply, /남겨 주시면 영업시간 기준 15분 이내에 담당 매니저가 상세 내용을 안내드려요\./);
+  assert.match(popupContactWhen(Date.UTC(2026, 11, 5, 3, 0, 0)), /월요일 오전 영업 시작 후/);   // 토요일
+  assert.match(popupContactWhen(Date.UTC(2026, 11, 2, 22, 0, 0)), /오늘 오전 영업 시작 후/);    // 목요일 07시
+  assert.match(popupContactWhen(WEEKDAY_10), /^영업시간 기준 접수 후 15분 이내/);
+});
