@@ -25,7 +25,8 @@ function travelInfo(text, travel, previousRegion, english) {
   const rows = regions.map((region) => {
     const fee = travelFee(travel, region);
     const amount = fee === null ? confirmedOnly : `${fee.toLocaleString('ko-KR')}${english ? ' KRW' : '원'}`;
-    return `- **${region}** — ${amount}`;
+    const provisional = region === '경기권(임시)' && fee !== null ? (english ? ' (estimate; subject to exact location)' : ' (세부 지역 확인 후 조정)') : '';
+    return `- **${region}** — ${amount}${provisional}`;
   });
   return [english ? '**Travel fees per truck**' : '**출장비(차량 1대 기준)**', ...rows].join('\n');
 }
@@ -78,13 +79,15 @@ function alignQuotedTravel(reply, calcs, english) {
   const lines = reply.split('\n');
   const item = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?)(?:\s*\([^)]*\))?(?:\*\*)?\s*[:—–-]/i;
   const index = lines.findIndex((line) => item.test(line));
+  const feeLine = english ? `Travel fee (${quote.region}) — ${fee.toLocaleString('ko-KR')} KRW` : `출장비(${quote.region}) — ${fee.toLocaleString('ko-KR')}원`;
   if (index >= 0) {
     const displayed = lines[index].match(/([\d,]+)\s*(?:원|KRW)/i);
     if (quote.travelPending) lines[index] = separate;
     else if (!displayed || Number(displayed[1].replace(/,/g, '')) !== fee) {
-      lines[index] = english ? `Travel fee (${quote.region}) — ${fee.toLocaleString('ko-KR')} KRW` : `출장비(${quote.region}) — ${fee.toLocaleString('ko-KR')}원`;
+      lines[index] = feeLine;
     }
   } else if (quote.travelPending && !/(?:출장비[^\n]*(?:별도|미포함)|travel fee[^\n]*(?:separate|exclud))/i.test(reply)) lines.push('', separate);
+  if (quote.travelEstimated && !/세부 지역 확인 후 조정|정확한 행사 지역에 따라 달라|subject to exact location/i.test(lines.join('\n'))) lines.push(english ? 'Travel fee is provisional and subject to exact location.' : '경기권 출장비는 임시 적용한 금액이며 세부 지역 확인 후 조정돼요.');
   return lines.join('\n');
 }
 
