@@ -27,6 +27,7 @@ function portionRequest(text) {
   if (/(?:약|대략)\s*\d+\s*개씩|\d+\s*[~～–-]\s*\d+\s*개씩/.test(s)) return undefined;
   const patterns = [/\d+\s*(?:개|ea)\s*(?:를|에서|말고|대신)\s*(\d+)\s*(?:개|ea)\s*(?:로|씩)?/gi, /(?:1\s*인분|한\s*인분|한\s*사람당|1\s*인당|인분당)\s*(?:에|은|는|:)?\s*(\d+)\s*(?:개|ea)/gi, /(\d+)\s*(?:개|ea)\s*씩/g];
   const values = [];
+  for (const m of s.matchAll(/\(\s*(\d+)\s*ea\s*\)/gi)) values.push(Number(m[1]));
   for (const re of patterns) for (const m of s.matchAll(re)) values.push(Number(m[1]));
   if (!values.length) return undefined;
   return new Set(values).size === 1 ? values[0] : undefined;
