@@ -64,6 +64,16 @@ test('옆으로 밀기: 왼쪽으로 밀면 다음, 오른쪽이면 이전, 민 
   t.fire(img(v), 'click'); assert.strictEqual(t.view(), undefined, '그냥 누르면 닫힘');
 });
 
+test('민 뒤에 누름이 따라오지 않아도 다음에 일부러 누른 ✕는 바로 닫힘(Codex 리뷰)', () => {
+  const t = makeEnv(); t.zoom(PICS[0].src, PICS[0].alt, PICS);
+  const v = t.view();
+  t.fire(v, 'touchstart', { touches: [{ clientX: 300, clientY: 300 }] }); t.fire(v, 'touchend', { changedTouches: [{ clientX: 100, clientY: 300 }] });
+  assert.strictEqual(img(v).alt, '메뉴판2');
+  t.fire(v, 'touchstart', { touches: [{ clientX: 10, clientY: 10 }] });   // 새로 손을 댐(✕를 누르려는 동작)
+  t.fire(v.querySelector('.x'), 'click');
+  assert.strictEqual(t.view(), undefined);
+});
+
 test('키보드 ←→로 넘기고, 닫으면 키 처리도 빠짐', () => {
   const t = makeEnv(); t.zoom(PICS[0].src, PICS[0].alt, PICS);
   t.key('ArrowRight'); assert.strictEqual(img(t.view()).alt, '메뉴판2');
