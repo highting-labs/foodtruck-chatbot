@@ -209,10 +209,11 @@ test('판매 단서: "학생들한테 간식 팔 푸드트럭 구해요"처럼 \
 
 // ───────── #82 렌탈·비지원 ─────────
 test('행사 렌탈: 목적·집기를 묻고 "판매대행"이라는 말은 빠짐, 접수는 렌탈로 구분', async () => {
-  const r = await run({ messages: [U('브랜드 팝업 행사에 푸드트럭 차량만 대여해서 저희 제품을 나눠 드리고 싶어요')], script: [text('TYPE: rental_event'),
+  // 팝업 + 대여는 기업 팝업·렌탈 규칙으로 바로 정함(12-02 챗봇 강화 — 분류 호출 없음)
+  const r = await run({ messages: [U('브랜드 팝업 행사에 푸드트럭 차량만 대여해서 저희 제품을 나눠 드리고 싶어요')], script: [
     tool('note_inquiry', { purpose: '브랜드 팝업, 자체 제품 제공' }), text('브랜드 팝업용 차량 렌탈 문의 확인했어요.\n저희가 판매대행으로 진행해 드릴 수도 있어요.\n일자와 장소, 필요한 집기를 알려 주시겠어요?')] });
   assert.equal(r.body.state.type, 'rental_event');
-  noCatering(r.calls.model[1]);
+  noCatering(r.calls.model[0]);
   assert.ok(!/판매대행/.test(r.reply));
   assert.match(r.reply, /필요한 집기/);
   assert.equal(r.body.card, undefined);
@@ -246,8 +247,9 @@ test('모호한 문의: 목적을 한 번 정해진 질문으로 확인하고(�
   assert.match(r.reply, /어떤 목적으로 문의 주셨는지/);
   assert.ok(!/판매대행|menu-|원/.test(r.reply));
   assert.equal(r.body.state.type, 'unclear');
-  const next = await run({ messages: [U('차만 빌려서 저희 상품을 팔고 싶어요'), A(r.reply), U('회사 신제품 홍보 팝업이에요')], state: { type: 'unclear' }, script: [text('TYPE: rental_event'), tool('note_inquiry', { purpose: '신제품 홍보 팝업' }), text('일자와 장소를 알려 주시겠어요?')] });
+  const next = await run({ messages: [U('차만 빌려서 저희 상품을 팔고 싶어요'), A(r.reply), U('회사 신제품 홍보 팝업이에요')], state: { type: 'unclear' }, script: [tool('note_inquiry', { purpose: '신제품 홍보 팝업' }), text('일자와 장소를 알려 주시겠어요?')] });   // 팝업 홍보는 규칙으로 바로 렌탈(분류 호출 없음)
   assert.equal(next.body.state.type, 'rental_event');
+  assert.match(next.reply, /일자와 장소/);
 });
 
 test('목적 질문은 한 번만(12-02 사용자 결정, 테스터 G24-7): 물은 뒤에도 분류가 모호면 다시 묻지 않고 이어서 진행', async () => {

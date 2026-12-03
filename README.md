@@ -91,6 +91,8 @@ GitHub Actions는 `dev` 또는 `main`을 대상으로 하는 PR의 병합 결과
 | `SHEET_WEBHOOK_URL` | 구글시트 기록 (`docs/guides/google-sheet-lead-setup.md` 참고) |
 | `RL_*` · `CHAT_MAX_TURNS` | 호출 제한 기준 변경 (선택) |
 | `COMPANY_MOBILE` | 모바일 대표번호(`010-0000-0000` 형식). 있으면 고객 안내가 "모바일 / 1877-6901" 순서, 없거나 형식이 틀리면 1877-6901만 (`src/config/company-contact.js`) |
+| `POPUP_MANAGERS` | 기업 팝업·렌탈 상담에 보여 줄 담당 매니저. `이름 직함\|010-0000-0000;이름 직함\|010-0000-0000` (최대 5명, 비우면 안내 안 함) |
+| `POPUP_BROCHURE_URL` | 팝업 푸드트럭 소개서 링크(https만, 비우면 안내 안 함 — 자료 대기 중) |
 
 키는 Vercel 환경변수에만 둡니다. 화면 코드나 저장소에 넣지 않습니다.
 
