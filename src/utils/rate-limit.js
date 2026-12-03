@@ -5,6 +5,7 @@
 //  2) 보드 DB(chat_rate_hit) — 모든 서버가 같이 셈. 열쇠(CHAT_LOG_KEY)가 있을 때만. DB가 느리거나 안 되면 막지 않고 통과
 // 숫자는 환경변수로 바꿀 수 있음(아래 LIMITS). IP는 그대로 저장하지 않고 해시로만.
 const crypto = require('crypto');
+const { PHONE_TEXT } = require('../config/company-contact.js');
 
 const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabase.co';
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
@@ -77,7 +78,7 @@ async function checkRate(kind, req) {
   return { ok: true };
 }
 
-const PHONE = '1877-6901';
+const PHONE = PHONE_TEXT;   // 대표번호 공통 설정(이슈 #182)
 function limitMessage(why) {
   if (why === 'min') return `메시지가 너무 빠르게 이어지고 있어요. 잠시(1분 정도) 뒤에 다시 보내 주세요. 급하시면 대표번호 ${PHONE}로 전화 주세요.`;
   return `오늘은 상담 요청이 많아 대화 상담을 잠시 쉬고 있어요. 대표번호 ${PHONE}로 전화 주시면 바로 도와드릴게요.`;
