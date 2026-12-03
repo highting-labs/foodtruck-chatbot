@@ -75,6 +75,8 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
     }
   }
   { const fixedW = fixWeekdays(reply); if (fixedW !== reply) { reply = fixedW; meta.weekdayGuard = true; } }
+  // 대략 금액(approx)에 이미 "대략"이 있어 "대략 금액은 **대략 95만 원**"으로 겹치던 일(12-03 테스터) — 앞의 "대략"만 뺌
+  { const fx = reply.replace(/대략(?:적인)?\s?(금액|가격|견적)(은|는)\s?(\**)(?=대략\s?\d)/g, '$1$2 $3'); if (fx !== reply) { reply = fx; meta.approxDup = true; } }
   // 주소를 묻는 예시에 손님 장소 이름과 글자만 비슷한 다른 지역을 쓰면 예시를 뺌(5차 검수: 강남대학교 손님에게 "예: 서울 강남구 …")
   {
     const ua = allUserTexts.join(' ');

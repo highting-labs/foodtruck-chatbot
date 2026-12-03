@@ -118,3 +118,12 @@ test('v8 TC-07: 견적 답의 사진은 합계 아래로(견적 명세가 사진
   const ok = '견적이에요.\n**합계 1,320,000원**\n\n' + SNACK;
   assert.equal(picsAfterTotal(ok), ok);   // 이미 아래면 그대로
 });
+
+test('사진이 아래에 붙는다고 모델이 직접 말한 문장은 뺌(12-03 테스터 — 사진·참고용 줄은 서버가 붙임)', async (t) => {
+  const { reply } = await polish(t, '네, 커피차와 떡볶이 함께 가능해요. 떡볶이 참고 이미지는 아래에 붙어요. 인원이 몇 분인가요?', '커피차랑 떡볶이 같이 되나요? 떡볶이 사진도요');
+  assert.doesNotMatch(reply, /아래에 붙어요/);
+  assert.match(reply, /커피차와 떡볶이 함께 가능해요\. 인원이 몇 분인가요\?/);
+  assert.match(reply, /tteokbokki\.webp\)\n\n※ 음식 사진은 참고용/);
+  // 사진을 묻지 않은 답의 "아래" 문장은 건드리지 않음
+  assert.match((await polish(t, '자세한 조건은 아래에 적어 드릴게요.', '떡볶이 있어요?')).reply, /아래에 적어 드릴게요/);
+});

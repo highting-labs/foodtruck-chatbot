@@ -330,7 +330,8 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     }
     // 음식 사진을 물었는데 "메뉴판 사진으로 보여 드릴게요"·"실제 사진은 없어요"처럼 쓴 문장은 뺌(v8 TC-07) — 음식 사진은 서버가 붙임
     if (foodPhotosFor(lastUserText).length && /사진|보여|생겼|이미지|어떻게\s?나와|picture|photo/i.test(lastUserText)) {
-      const BAD = /메뉴판\s?(?:사진|이미지)?\s?(?:을|를|으로|로)?\s?(?:보내|보여|붙여|대신|확인)|(?:실제|음식)\s?사진(?:은|이)?\s?(?:없|준비되어\s?있지|따로\s?없)|사진을?\s?(?:붙였|첨부했|보내드렸)/;
+      // "떡볶이 참고 이미지는 아래에 붙어요"처럼 사진이 붙는다고 직접 말한 문장도 뺌(12-03 테스터 — 사진은 서버가 붙이고 참고용 줄이 따라옴)
+      const BAD = /메뉴판\s?(?:사진|이미지)?\s?(?:을|를|으로|로)?\s?(?:보내|보여|붙여|대신|확인)|(?:실제|음식)\s?사진(?:은|이)?\s?(?:없|준비되어\s?있지|따로\s?없)|사진을?\s?(?:붙였|첨부했|보내드렸)|(?:사진|이미지)(?:은|는|이|가|도)?\s?(?:아래|밑)(?:에|쪽에|로)?\s?(?:붙|첨부|보여|있어|드려|넣어|나와)|(?:아래|밑)\s?(?:사진|이미지)(?:을|를)?\s?(?:참고|확인|봐|보시)/;
       const out = reply.split('\n').map((l) => (/^(!\[|※)/.test(l.trim()) || !BAD.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !BAD.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (out && out !== reply) { reply = out; meta.foodPhotoWording = true; }
     }

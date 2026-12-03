@@ -1219,3 +1219,20 @@ test('G12-CHG: "원래대로"는 비교만 되돌림 — 시간 유지, 바뀐 �
   assert.match(sms, /17:00~20:00/);
   assert.doesNotMatch(sms, /850,000원 →/);
 });
+
+// ── 12-03 응답 품질: 조건 확인 답과 바로 다음 대략 금액 답에 같은 📍 장소 안내·"대략" 겹침 ──
+test('금액 없는 조건 확인·연락처 단계 도구 결과에는 짧은 장소 안내를 넘기지 않고, 대략 금액 단계에서 넘김', async () => {
+  const first = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }],
+    script: [tool('calculate_quote', BASIC200), text('베이직세트 200잔, 강남구 기준으로 확인했어요.')] });
+  const r1 = JSON.stringify(first.calls.bodies[1]);
+  assert.match(r1, /contact_first|need_conditions/);
+  assert.doesNotMatch(r1, /트럭 배치 장소는 고객사에서/);
+  const skip = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }, { role: 'assistant', content: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.' }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('대략 금액은 **대략 80만 원(확정 전)**이에요.')] });
+  const r2 = JSON.stringify(skip.calls.bodies[1]);
+  assert.match(r2, /range_only/);
+  assert.match(r2, /트럭 배치 장소는 고객사에서/);
+  assert.match(r2, /앞 답에서 확인한 행사 조건/);
+  assert.match(skip.reply, /금액은 \*\*대략 80만 원/);
+  assert.doesNotMatch(skip.reply, /대략 금액은 \*\*대략/);
+});
