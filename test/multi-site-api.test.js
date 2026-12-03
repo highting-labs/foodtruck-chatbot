@@ -59,3 +59,26 @@ test('다회 행사 API 예상 견적은 모델 호출 없이 제공, 연락처 
   assert.equal(r2.calls.model.length,0);
   assert.equal(r2.state.cond,undefined);
 });
+
+test('다회 접수 후 가스 제한 변경: 총액 유지·고객 안내·중요 거래처 Slack/시트 갱신',async(t)=>{
+  const first=user('경기권 35곳에 커피차 견적 요청합니다');
+  const contact=user('연락받을 곳: 010-0000-0299');
+  const initial=await run(t,[first,contact]);
+  assert.equal(initial.state.snap.total,'24500000');
+  const restriction=user('5곳은 가스 사용 불가입니다');
+  const r=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction],{state:initial.state});
+  assert.match(r.reply,/메뉴에 제한/);
+  assert.match(r.reply,/24,500,000원/);
+  assert.equal(r.state.snap.gas,'no');
+  assert.equal(r.state.snap.total,'24500000');
+  assert.match(r.calls.leads.find(c=>c.text).text,/중요 거래처/);
+  assert.match(r.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
+  assert.match(r.calls.leads.find(c=>c.note).note,/가스 사용 불가/);
+  const again=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction,{role:'assistant',content:r.reply},user('5곳은 가스 사용 불가입니다')],{state:r.state});
+  assert.equal(again.calls.leads.length,0);
+  assert.equal(again.state.snap.gas,'no');
+  const release=await run(t,[first,contact,{role:'assistant',content:initial.reply},restriction,{role:'assistant',content:r.reply},user('모든 장소 가스 사용 가능해요')],{state:r.state});
+  assert.equal(release.state.snap.gas,'yes');
+  assert.doesNotMatch(release.reply,/메뉴에 제한/);
+  assert.match(release.calls.leads.find(c=>c.note).note,/전체 장소 가스 사용 가능/);
+});
