@@ -308,8 +308,8 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   }
   // 메뉴 음식 사진(12-03 사용자 결정 A안): 손님이 특정 메뉴를 묻거나 고르면 그 메뉴 사진 1~3장을 메뉴판보다 앞에 붙임.
   // 한 대화에서 한 번만(사진을 다시 보여 달라고 하면 다시). 참고용·가격은 메뉴판 기준이라는 한 줄, 예시 이미지면 한 줄 더.
-  // 견적을 계산한 답에는 붙이지 않음(견적 명세가 사진 아래로 밀리지 않게 — 손님이 메뉴를 묻는 단계에서 보여 줌)
-  if (!calcs.some((c) => c && c.status === 'ok')) {
+  // 견적을 계산한 답(최소 주문 미달 안내 포함 — 12-03 테스터)에는 붙이지 않음(견적 명세·선택지가 사진에 묻히지 않게 — 손님이 메뉴를 묻는 단계에서 보여 줌)
+  if (!calcs.some((c) => c && ['ok', 'below_minimum', 'below_min_servings'].includes(c.status))) {
     const again = /사진|보여|생겼|이미지|picture|photo/i.test(lastUserText);
     const pics = foodPhotosFor(lastUserText).filter((p) => !reply.includes(p.src) && (again || !shownBefore(new RegExp(p.src.replace(/[.]/g, '\\.')))));
     if (pics.length) {

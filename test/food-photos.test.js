@@ -62,6 +62,15 @@ test('견적을 계산한 답에는 붙이지 않음(견적 명세가 밀리지 
     own: { phones: [], emails: [] }, powerUnknownSaid: false, preTexts: [],
   });
   assert.ok(!r.reply.includes('/images/foods/'));
+  for (const status of ['below_minimum', 'below_min_servings']) {   // 최소 주문 미달 안내(①② 선택지) 답도(12-03 테스터)
+    const m2 = [{ role: 'user', content: '호빵 100개 견적 부탁해요' }];
+    const r2 = await polishReply({
+      calcs: [{ status }], convo: m2, data: { content: [{ type: 'text', text: '① 맞춤으로 진행\n② 수량 늘리기' }] },
+      english: false, gate: null, menuText: '', knowledge: '', messages: m2, meta: {},
+      own: { phones: [], emails: [] }, powerUnknownSaid: false, preTexts: [],
+    });
+    assert.ok(!r2.reply.includes('/images/foods/'), status);
+  }
 });
 
 test('메뉴 이름이 없으면 붙이지 않음', async (t) => {
