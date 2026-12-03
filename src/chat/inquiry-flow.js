@@ -13,6 +13,14 @@ const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, 
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
 
+// 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
+const PROCESS_MARK = '진행 과정';
+const PROCESS_BLOCK = {
+  ko: `**${PROCESS_MARK}**\n① 상담 접수 — 아래 연락처 칸에 남겨 주시면 접수돼요\n② 담당 매니저 연락 — 일정·장소·차량·랩핑 여부를 확인해요\n③ 비용 안내 — 확인된 조건에 맞춰 안내드려요`,
+  en: '**How it works**\n1) Leave your contact below to submit the inquiry\n2) Our pop-up manager contacts you to check date, place, truck and wrapping\n3) We quote the cost based on those conditions',
+};
+const PROCESS_ASK = /프로세스|과정|절차|진행\s?(?:방식|방법|순서)|어떻게\s?진행|진행은\s?어떻게|process|how\s+(?:does\s+it|it)\s+work/i;
+
 // 문의 유형이 케이터링이 아니면 handler 대신 이 흐름이 답하고 응답(res)까지 보낸다(항상 응답을 보내고 끝남).
 // 진행하지 않는 범위는 정해진 글, 정보를 모으는 유형은 note_inquiry·submit_lead 도구로 모은 뒤 담당자 접수로 마무리.
 // leadSent·leadKind는 이 흐름 안에서만 바뀜(이 흐름이 응답을 보내고 끝나 handler가 다시 읽지 않음).
@@ -142,6 +150,16 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
       const MIN_PROMISE = /\d+\s?분\s?(?:이내|안에|내로|내에)|within\s+\d+\s+minutes/i;
       const out = reply.split('\n').map((l) => (MIN_PROMISE.test(l) && !l.includes(INQ_CARD[lang]) ? l.split(/(?<=[.?!])\s+/).filter((sn) => !MIN_PROMISE.test(sn) || sn.includes(INQ_CARD[lang])).join(' ').trim() || null : l)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (out !== reply) { reply = out; meta.popupMinutesGuard = true; }
+      // 진행 과정을 물으면 서버가 정해진 세 단계를 붙임(테스터 #186: 모델이 쓴 "① 연락처를 남겨 상담 접수" 줄을 위 연락처 요청 정리가 지워 빈 "1."·목록 빠짐)
+      if (PROCESS_ASK.test(lastText) && !prevBot.some((t) => t.includes(PROCESS_MARK))) {
+        const STEP = /^\s*(?:\d+\s?[.)]|[①②③④]|[-·•*]\s?(?:상담\s?)?접수)/;
+        const ls = reply.split('\n');
+        const kept = ls.filter((l) => !(STEP.test(l) && (/접수|매니저|담당|비용|견적|일정|랩핑/.test(l) || !l.replace(STEP, '').trim())) && !/^\s*\**\s*(?:진행\s?(?:과정|절차|순서|방식)|프로세스)\s*\**\s*:?\s*$/.test(l) && !/^\s*진행은\s?(?:이렇게|아래|다음)/.test(l));
+        let body = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), tail = '';
+        if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }   // 연락처 칸 안내는 맨 끝 그대로
+        reply = [body, PROCESS_BLOCK[lang], tail].filter(Boolean).join('\n\n');
+        meta.popupProcess = true;
+      }
       // 담당 매니저 연락처·소개서 링크(운영 설정에 있을 때만) — 한 대화에 한 번
       const pb = popupBlock(lang);
       if (pb && !popupShown(prevBot)) { reply = (reply ? reply + '\n\n' : '') + pb; meta.popupContacts = true; }

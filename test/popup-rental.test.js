@@ -85,7 +85,7 @@ test('강화 C: 운영 설정이 있으면 담당 매니저 연락처·소개서
     script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('확인했어요.')] });
   assert.doesNotMatch(again.reply, /담당 매니저\*\*|소개서 바로가기/);
   const off = await run({ messages: [U(REAL)], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업' }), text('필요한 집기나 설비가 있으신가요?')] });
-  assert.doesNotMatch(off.reply, /담당 매니저|소개서|010-0000/);
+  assert.doesNotMatch(off.reply, /담당 매니저\*\*|소개서|010-0000/);
 });
 test('강화 C: 운영 설정 값 검사 — 형식이 틀린 번호·https가 아닌 링크는 쓰지 않음', () => {
   assert.deepEqual(popupManagers({ POPUP_MANAGERS: '가|010-1234;나 실장|010-0000-0003;<b>|010-0000-0004' }), [{ name: '나 실장', phone: '010-0000-0003' }]);
@@ -121,4 +121,28 @@ test('강화 C: 연락처 칸 안내 문구와 영업시간 밖 안내', async (
   assert.match(popupContactWhen(Date.UTC(2026, 11, 5, 3, 0, 0)), /월요일 오전 영업 시작 후/);   // 토요일
   assert.match(popupContactWhen(Date.UTC(2026, 11, 2, 22, 0, 0)), /오늘 오전 영업 시작 후/);    // 목요일 07시
   assert.match(popupContactWhen(WEEKDAY_10), /^영업시간 기준 접수 후 15분 이내/);
+});
+
+// ── 테스터 #186 부분 실패: 진행 과정 목록이 빠지거나 빈 "1."만 남음(연락처 요청 문장 정리가 "① 연락처를 남겨 상담 접수"를 지움) ──
+const STEPS = /\*\*진행 과정\*\*\n① 상담 접수 — [^\n]+\n② 담당 매니저 연락 — [^\n]+\n③ 비용 안내 — [^\n]+/;
+for (const [name, said] of [
+  ['빈 "1."이 남던 답', '차량 렌탈은 1일 1,000,000원이에요(부가세 별도).\n\n**진행 과정**\n1. 연락처를 남겨 주시면 상담이 접수돼요.\n2. 담당 매니저가 연락드려 일정, 장소, 차량, 랩핑 여부를 확인합니다.\n3. 확인된 조건에 맞춰 비용을 안내드립니다.\n\n필요한 집기나 설비가 있으신가요?'],
+  ['목록이 통째로 빠지던 답', '차량 렌탈은 1일 1,000,000원이에요(부가세 별도).\n진행은 이렇게 됩니다. ① 연락처를 남겨 주시면 접수 ② 담당 매니저 연락 ③ 비용 안내\n\n필요한 집기나 설비가 있으신가요?'],
+  ['모델이 과정을 안 쓴 답', '차량 렌탈은 1일 1,000,000원이에요(부가세 별도).\n\n필요한 집기나 설비가 있으신가요?'],
+]) test(`강화 C(테스터 재현): 진행 과정을 물으면 세 단계가 온전히 한 번 — ${name}`, async () => {
+  const r = await run({ messages: [U(REAL)], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text(said)] });
+  assert.match(r.reply, STEPS);
+  assert.equal((r.reply.match(/진행 과정/g) || []).length, 1);
+  assert.doesNotMatch(r.reply, /^\s*\d+\.\s*$/m);
+  assert.doesNotMatch(r.reply, /진행은 이렇게/);
+  assert.match(r.reply, /1일 1,000,000원/);
+  assert.match(r.reply, /필요한 집기나 설비가 있으신가요\?/);
+});
+test('강화 C: 진행 과정을 묻지 않은 말에는 붙이지 않고, 정보가 모이면 연락처 칸 안내는 맨 끝', async () => {
+  const no = await run({ messages: [U('팝업으로 회사 제품 판매하려고 트럭 하루 빌리고 싶어요')], script: [tool('note_inquiry', { purpose: '회사 제품 판매 팝업' }), text('일자와 장소를 알려 주시겠어요?')] });
+  assert.doesNotMatch(no.reply, /진행 과정/);
+  const done = await run({ messages: [U(REAL + ' 집기는 필요 없어요.')], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('정리했어요.')] });
+  assert.match(done.reply, STEPS);
+  assert.match(done.reply, /안내드려요\.$/);
+  assert.ok(done.reply.indexOf('진행 과정') < done.reply.indexOf('남겨 주시면 영업시간 기준 15분'));
 });
