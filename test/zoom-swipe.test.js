@@ -155,12 +155,23 @@ test('메뉴판 보기: 창 높이에서 탭·여백을 뺀 높이로 맞춰 스
   const t = makeEnv(); t.menu(0);
   const v = t.view();
   v.clientHeight = 800; t.winListeners.resize.forEach((f) => f());
-  assert.strictEqual(mimg(v).style.maxHeight, (800 - 44 - 14 - 52 - 10) + 'px');
+  assert.strictEqual(mimg(v).style.maxHeight, (800 - 44 - 14 - 64 - 10) + 'px');
   v.clientHeight = 600; t.winListeners.resize.forEach((f) => f());
-  assert.strictEqual(mimg(v).style.maxHeight, (600 - 44 - 14 - 52 - 10) + 'px');
+  assert.strictEqual(mimg(v).style.maxHeight, (600 - 44 - 14 - 64 - 10) + 'px');
   t.fire(t.view().querySelector('.next'), 'click');                      // 넘긴 메뉴판도 같은 높이
-  assert.strictEqual(mimg(t.view()).style.maxHeight, (600 - 44 - 14 - 52 - 10) + 'px');
+  assert.strictEqual(mimg(t.view()).style.maxHeight, (600 - 44 - 14 - 64 - 10) + 'px');
   t.fire(t.view().querySelector('.x'), 'click');
   assert.strictEqual((t.winListeners.resize || []).length, 0);
   assert.match(html, /\.imgview\.mp img\{[^}]*max-height:none/);        // CSS 고정값이 아니라 계산값으로
+});
+
+test('좁은 화면: ‹ ›는 사진 위가 아니라 아래 순서 표시 옆, 아래 버튼 자리를 비움(사진 묶음일 때만)', () => {
+  const m = html.match(/@media \(max-width:640px\), \(orientation:portrait\)\{([\s\S]*?)\n\}/);   // 태블릿 세로도 포함
+  assert.match(html, /\n\.imgview\.nav\{padding-bottom:52px\}/);   // PC도 아래 순서 표시 자리 비움
+  assert.ok(m, '좁은 화면 규칙');
+  assert.match(m[1], /\.imgview \.zn\{top:auto;bottom:8px;transform:none/);
+  assert.match(m[1], /\.imgview\.nav\{padding-bottom:64px\}/);
+  const t = makeEnv();
+  t.zoom(PICS[0].src, PICS[0].alt, PICS); assert.strictEqual(t.view().className, 'imgview nav'); t.fire(t.view(), 'click');
+  t.zoom('/images/banners/b-chat.jpg', '배치도'); assert.strictEqual(t.view().className, 'imgview');
 });
