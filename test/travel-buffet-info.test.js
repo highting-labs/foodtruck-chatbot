@@ -235,3 +235,19 @@ test('6차 P2: 출장비와 다른 질문을 함께 받은 답 — 모델이 쓴
   assert.match(r2.reply, /실내부스는 행사 1건당 1회/);
   assert.match(r2.reply, /궁금한 점이 있으면/);
 });
+
+test('12-02: explicit province survives missing model calculation and lead region', async (t) => {
+  const phone = '010-0000-0199';
+  const tool = (name,input) => ({content:[{type:'tool_use',id:name,name,input}],stop_reason:'tool_use'});
+  const r = await run(t, [user('행사 지역은 경상남도이고 상세 주소는 미정입니다. 베이직세트 200잔, 14시 시작, 전기 있어요. '+phone)], {
+    script:[tool('calculate_quote',{items:[{name:'베이직세트(커피음료 7종)',servings:200}],startTime:'14:00',powerAvailable:true}),
+      tool('submit_lead',{contactName:'미기재',phone}),
+      modelText('**합계 '+won(700000+busanFee)+'** (확정 전 예상 금액)')]
+  });
+  assert.equal(r.state.cond.rg,'경상남도권');
+  assert.equal(r.state.cond.costs.출장비,busanFee);
+  const notice = r.calls.leads.find(call=>call.text)?.text || '';
+  assert.match(notice,/지역: 경상남도/);
+  assert.ok(notice.includes('출장비(경상남도권): '+won(busanFee)),notice);
+  assert.ok(r.reply.includes('출장비(경상남도) — '+won(busanFee)),r.reply);
+});
