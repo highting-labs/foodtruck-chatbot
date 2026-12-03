@@ -3,6 +3,7 @@
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { foodPhotosFor } = require('../menu/food-photos.js');
 const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 
 // 여러 지역·여러 곳 행사(12-02 챗봇 강화 확정 정책: 직영 차량 13대, 지역별 현장 일정·소통은 담당자가 조율, 특정 날짜 배정은 약속 안 함)
@@ -304,6 +305,43 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
       const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => !/^\s*(?:\d+[.)]|[-·•*])$/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (tidy) { reply = tidy; meta.menuImageDedup = true; }
     }
+  }
+  // 메뉴 음식 사진(12-03 사용자 결정 A안): 손님이 특정 메뉴를 묻거나 고르면 그 메뉴 사진 1~3장을 메뉴판보다 앞에 붙임.
+  // 한 대화에서 한 번만(사진을 다시 보여 달라고 하면 다시). 참고용·가격은 메뉴판 기준이라는 한 줄, 예시 이미지면 한 줄 더.
+  // 견적을 계산한 답(최소 주문 미달 안내 포함 — 12-03 테스터)에는 붙이지 않음(견적 명세·선택지가 사진에 묻히지 않게 — 손님이 메뉴를 묻는 단계에서 보여 줌)
+  if (!calcs.some((c) => c && ['ok', 'below_minimum', 'below_min_servings'].includes(c.status))) {
+    const again = /사진|보여|생겼|이미지|picture|photo/i.test(lastUserText);
+    const pics = foodPhotosFor(lastUserText).filter((p) => !reply.includes(p.src) && (again || !shownBefore(new RegExp(p.src.replace(/[.]/g, '\\.')))));
+    if (pics.length) {
+      const block = pics.map((p) => `![${p.name}${p.ex ? ' (예시 이미지)' : ''}](${p.src})`).join('\n');
+      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
+      if (bi >= 0) paras.splice(bi, 0, block); else paras.push(block);
+      const ex = pics.some((p) => p.ex);
+      paras.push(english
+        ? `Photos are for reference only; prices follow the menu board.${ex ? ' Photos marked "예시 이미지" are sample images and may differ from the actual dish.' : ''}`
+        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`);
+      reply = paras.join('\n\n'); meta.foodPhotos = pics.map((p) => p.id);
+    }
+  }
+  // 동그라미 번호 선택지가 겹치면(①②② — 12-03 테스터: 최소 주문 안내에 모델이 선택지를 하나 더 붙이며 번호를 되풀이) 순서대로 다시 매김.
+  // 줄 맨 앞 목록은 글 줄이 끼면 다른 목록으로 보고 따로, 한 줄 안에 나열한 것도 따로. 겹침이 없으면 건드리지 않음
+  // 번호 바로 뒤에 조사가 붙은 지칭("②로 하시면"·"'①'이라고"·"②번")은 선택지가 아니라 가리키는 말이라 세지도 바꾸지도 않음(12-03 테스터: "②로 하시면"이 "③로"로 바뀜)
+  {
+    const C = '①②③④⑤⑥⑦⑧⑨';
+    const REF = /^[①-⑨]['"’”」』]?(?:\s?번|으로|로|를|을|이라고|이요|이에요|이|가|은|는|만|에|와|과|도)/;
+    const isRef = (s) => REF.test(s);
+    const renum = (marks) => { if (new Set(marks).size === marks.length) return null; const s = Math.max(0, C.indexOf(marks[0])); return marks.map((_, k) => C[Math.min(s + k, C.length - 1)]); };
+    const ls = reply.split('\n'); let fixed = false, group = [];
+    const flush = () => { const nm = renum(group.map((i) => ls[i].trim()[0])); if (nm) { group.forEach((i, k) => { ls[i] = ls[i].replace(/^(\s*)[①-⑨]/, '$1' + nm[k]); }); fixed = true; } group = []; };
+    ls.forEach((l, i) => { const t = l.trim(); if (t && C.includes(t[0]) && !isRef(t)) group.push(i); else if (t) flush(); });
+    flush();
+    ls.forEach((l, i) => {
+      const at = [...l.matchAll(/[①-⑨]/g)].filter((m) => !isRef(l.slice(m.index)));   // 지칭은 빼고 나열된 번호만
+      if (at.length < 2) return; const nm = renum(at.map((m) => m[0])); if (!nm) return;
+      let out = l; for (let k = at.length - 1; k >= 0; k--) out = out.slice(0, at[k].index) + nm[k] + out.slice(at[k].index + 1);
+      ls[i] = out; fixed = true;
+    });
+    if (fixed) { reply = ls.join('\n'); meta.circledRenumber = true; }
   }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)

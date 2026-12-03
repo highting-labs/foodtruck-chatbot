@@ -1096,7 +1096,7 @@ document.getElementById('calc').onclick=()=>{
     show(); document.body.appendChild(v);
   }
   // 사진 모아보기 — 이 대화에 나온 사진(메뉴판·현수막 예시 등)을 종류별로 모아 다시 열어 봄(같은 사진은 한 번만)
-  const ALBUM_KINDS=[['메뉴판',/\/menus\//],['현수막·차량 예시',/\/banners\//],['기타 사진',/./]];
+  const ALBUM_KINDS=[['음식 사진',/\/foods\//],['메뉴판',/\/menus\//],['현수막·차량 예시',/\/banners\//],['기타 사진',/./]];
   const albumBtn=document.getElementById('albumBtn');
   function albumPics(){
     const seen={}, out=ALBUM_KINDS.map(function(k){ return { name:k[0], pics:[] }; });
