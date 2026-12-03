@@ -33,10 +33,14 @@ test('메뉴 이름 찾기: 긴 이름 먼저, "○○ 덮밥"은 앞말만으�
   assert.equal(foodPhotosFor('츄러스, 떡볶이, 순대, 호빵, 아메리카노').length, 3);
 });
 
-test('메뉴 사진을 물으면 음식 사진을 메뉴판보다 앞에 붙이고 참고용 한 줄', async (t) => {
+test('메뉴 사진을 물으면 음식 사진을 메뉴판보다 앞에 붙이고 참고용 한 줄은 음식 사진 바로 아래', async (t) => {
   const { reply, meta } = await polish(t, '떡볶이는 간식 메뉴판에 있어요.\n\n![간식·분식·디저트 메뉴판](/images/menus/menu-snack-chat.jpg)', '떡볶이 사진 있어요?');
-  assert.ok(reply.indexOf('/images/foods/tteokbokki.webp') < reply.indexOf('menu-snack-chat.jpg'));
-  assert.match(reply, /※ 음식 사진은 참고용 이미지예요\. 가격은 메뉴판·견적 기준이에요\.$/);
+  const photo = reply.indexOf('/images/foods/tteokbokki.webp'), note = reply.indexOf('※ 음식 사진은 참고용'), board = reply.indexOf('menu-snack-chat.jpg');
+  assert.ok(photo >= 0 && photo < note && note < board, reply);
+  assert.match(reply, /tteokbokki\.webp\)\n\n※ 음식 사진은 참고용 이미지예요\. 가격은 메뉴판·견적 기준이에요\.\n\n!\[간식/);
+  // 메뉴판 없이 글만 있는 답: 글 → 사진 → 참고용 줄
+  const plain = (await polish(t, '떡볶이는 1인분 4,000원이에요. 몇 분 행사인가요?', '떡볶이 사진 있어요?')).reply;
+  assert.match(plain, /몇 분 행사인가요\?\n\n!\[떡볶이\]\(\/images\/foods\/tteokbokki\.webp\)\n\n※ 음식 사진은 참고용 이미지예요\./);
   assert.deepEqual(meta.foodPhotos, ['tteokbokki']);
 });
 
@@ -113,4 +117,13 @@ test('v8 TC-07: 견적 답의 사진은 합계 아래로(견적 명세가 사진
   assert.ok(out.endsWith(SNACK));
   const ok = '견적이에요.\n**합계 1,320,000원**\n\n' + SNACK;
   assert.equal(picsAfterTotal(ok), ok);   // 이미 아래면 그대로
+});
+
+test('사진이 아래에 붙는다고 모델이 직접 말한 문장은 뺌(12-03 테스터 — 사진·참고용 줄은 서버가 붙임)', async (t) => {
+  const { reply } = await polish(t, '네, 커피차와 떡볶이 함께 가능해요. 떡볶이 참고 이미지는 아래에 붙어요. 인원이 몇 분인가요?', '커피차랑 떡볶이 같이 되나요? 떡볶이 사진도요');
+  assert.doesNotMatch(reply, /아래에 붙어요/);
+  assert.match(reply, /커피차와 떡볶이 함께 가능해요\. 인원이 몇 분인가요\?/);
+  assert.match(reply, /tteokbokki\.webp\)\n\n※ 음식 사진은 참고용/);
+  // 사진을 묻지 않은 답의 "아래" 문장은 건드리지 않음
+  assert.match((await polish(t, '자세한 조건은 아래에 적어 드릴게요.', '떡볶이 있어요?')).reply, /아래에 적어 드릴게요/);
 });

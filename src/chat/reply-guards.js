@@ -141,6 +141,30 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
   }
+  // 대략 금액 답(카드 건너뜀) 보정(12-03 테스터 재현):
+  // ① 서버가 정한 "대략 95만 원(확정 전)"을 "95만 원 안팎"처럼 범위로 바꿔 쓰면 정해진 표기로 되돌리고, 뒤에 덧붙인 "(확정 전 예상…)"는 뺌
+  // ② 바로 앞 답에서 이미 안내한 배식 시간을 다시 적은 문장은 뺌(조건 확인 답 → 대략 금액 답에서 "배식 시간은 14:00~17:00로 잡았어요" 반복)
+  {
+    const rc = calcs.find((c) => c && c._gate === 'range' && c._rough);
+    if (rc && !english) {
+      const n = rc._rough[0] / 10000;
+      // 앞에 다른 숫자가 붙은 금액("15만 원 정도"·"110만 원")은 건드리지 않음(리뷰 #231)
+      const fx = reply.replace(new RegExp(`(?:대략\\s?)?(?<![\\d.,])${String(n).replace('.', '\\.')}만\\s?원\\s?(?:안팎|정도|내외|가량|전후)`, 'g'), `대략 ${n}만 원(확정 전)`)
+        .replace(/(대략 \d+만 원\(확정 전\)\**(?:이에요|입니다|예요)?)\s?\(확정\s?전[^)\n]*\)/g, '$1')
+        .replace(/(대략 \d+만 원\(확정 전\)\**)예요/g, '$1이에요');   // "정도예요"를 바꾼 자리의 조사
+      if (fx !== reply) { reply = fx; meta.approxWording = true; }
+      const prevBot = [...messages].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string');
+      const times = prevBot ? prevBot.content.match(/\d{1,2}:\d{2}\s?~\s?\d{1,2}:\d{2}/g) || [] : [];
+      if (times.length) {
+        const k = (s) => s.replace(/\s/g, '');
+        // 금액이 같이 든 문장("배식 14:00~17:00 기준으로 대략 80만 원이에요")은 남김(리뷰 #231)
+        const same = (sn) => /배식/.test(sn) && times.some((t) => k(sn).includes(k(t))) && !/\?|바꾸|변경|연장|\d\s?만\s?원|\d[\d,]*\s?원|합계|대략/.test(sn);
+        const sents = (l) => l.split(/(?<=[.!?])\s+/);
+        const cut = reply.split('\n').map((l) => (!sents(l).some(same) ? l : sents(l).filter((sn) => !same(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut && cut !== reply) { reply = cut; meta.serveTimeRepeat = true; }
+      }
+    }
+  }
   // 대략 금액만 보여 주는 답(연락처 카드를 건너뜀)에서 모델이 따로 쓴 "금액은 부가세 별도예요" 문장도 뺌 — 손님이 부가세를 물었을 때는 그대로(테스터 G06-102SKIP)
   if (calcs.some((c) => c && c._gate === 'range') && !/부가세|vat|tax/i.test(lastUserText)) {
     const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -319,17 +343,19 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     const pics = foodPhotosFor(lastUserText).filter((p) => !reply.includes(p.src) && (again || !shownBefore(new RegExp(p.src.replace(/[.]/g, '\\.')))));
     if (pics.length) {
       const block = pics.map((p) => `![${p.name}${p.ex ? ' (예시 이미지)' : ''}](${p.src})`).join('\n');
-      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
-      if (bi >= 0) paras.splice(bi, 0, block); else paras.push(block);
       const ex = pics.some((p) => p.ex);
-      paras.push(english
+      const note = english
         ? `Photos are for reference only; prices follow the menu board.${ex ? ' Photos marked "예시 이미지" are sample images and may differ from the actual dish.' : ''}`
-        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`);
+        : `※ 음식 사진은 참고용 이미지예요. 가격은 메뉴판·견적 기준이에요.${ex ? ' "예시 이미지" 표시가 있는 사진은 실제 사진이 없는 메뉴라 실제 구성·용기와 다를 수 있어요.' : ''}`;
+      // 참고용 줄은 음식 사진 바로 아래(메뉴판 뒤 답 맨 끝에 붙어 어느 사진 이야기인지 흐려지던 일 — #218 테스터)
+      const paras = reply.split(/\n{2,}/), bi = paras.findIndex((p) => /^!\[[^\]]*\]\([^)]*\/menus\//.test(p.trim()));
+      if (bi >= 0) paras.splice(bi, 0, block, note); else paras.push(block, note);
       reply = paras.join('\n\n'); meta.foodPhotos = pics.map((p) => p.id);
     }
     // 음식 사진을 물었는데 "메뉴판 사진으로 보여 드릴게요"·"실제 사진은 없어요"처럼 쓴 문장은 뺌(v8 TC-07) — 음식 사진은 서버가 붙임
     if (foodPhotosFor(lastUserText).length && /사진|보여|생겼|이미지|어떻게\s?나와|picture|photo/i.test(lastUserText)) {
-      const BAD = /메뉴판\s?(?:사진|이미지)?\s?(?:을|를|으로|로)?\s?(?:보내|보여|붙여|대신|확인)|(?:실제|음식)\s?사진(?:은|이)?\s?(?:없|준비되어\s?있지|따로\s?없)|사진을?\s?(?:붙였|첨부했|보내드렸)/;
+      // "떡볶이 참고 이미지는 아래에 붙어요"처럼 사진이 붙는다고 직접 말한 문장도 뺌(12-03 테스터 — 사진은 서버가 붙이고 참고용 줄이 따라옴)
+      const BAD = /메뉴판\s?(?:사진|이미지)?\s?(?:을|를|으로|로)?\s?(?:보내|보여|붙여|대신|확인)|(?:실제|음식)\s?사진(?:은|이)?\s?(?:없|준비되어\s?있지|따로\s?없)|사진을?\s?(?:붙였|첨부했|보내드렸)|(?:사진|이미지)(?:은|는|이|가|도)?\s?(?:아래|밑)(?:에|쪽에|로)?\s?(?:붙|첨부|보여|있어|드려|넣어|나와)|(?:아래|밑)\s?(?:사진|이미지)(?:을|를)?\s?(?:참고|확인|봐|보시)/;
       const out = reply.split('\n').map((l) => (/^(!\[|※)/.test(l.trim()) || !BAD.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !BAD.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
       if (out && out !== reply) { reply = out; meta.foodPhotoWording = true; }
     }
