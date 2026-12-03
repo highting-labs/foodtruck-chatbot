@@ -69,30 +69,4 @@ function withTravelBlock(reply, block, travel) {
   return [kept, block].filter(Boolean).join('\n\n');
 }
 
-function alignQuotedTravel(reply, calcs, english) {
-  if (!/^\s*(?:[-·•]\s*)?\*\*(?:합계|Total)/im.test(reply)) return reply;
-  const quoted = calcs.filter((c) => c.status === 'ok');
-  if (quoted.length !== 1 || quoted[0]._gate || !quoted[0].regionGroup) return reply;
-  const quote = quoted[0];
-  const fee = quote.costs.출장비;
-  const separate = english ? 'Our team will confirm the travel fee separately. It is excluded from the estimate.' : '출장비는 담당자 확인 후 별도 안내해 드려요. 예상 합계에는 미포함이에요.';
-  const lines = reply.split('\n');
-  const item = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?)(?:\s*\([^)]*\))?(?:\*\*)?\s*[:—–-]/i;
-  const index = lines.findIndex((line) => item.test(line));
-  const feeLine = english ? `Travel fee (${quote.region}) — ${fee.toLocaleString('ko-KR')} KRW` : `출장비(${quote.region}) — ${fee.toLocaleString('ko-KR')}원`;
-  if (index >= 0) {
-    const displayed = lines[index].match(/([\d,]+)\s*(?:원|KRW)/i);
-    if (quote.travelPending) lines[index] = separate;
-    else if (!displayed || Number(displayed[1].replace(/,/g, '')) !== fee) {
-      lines[index] = feeLine;
-    }
-  } else if (quote.travelPending && !/(?:출장비[^\n]*(?:별도|미포함)|travel fee[^\n]*(?:separate|exclud))/i.test(reply)) lines.push('', separate);
-  else if (!quote.travelPending && !/출장비|Travel fee/i.test(reply)) {
-    const totalIndex = lines.findIndex(line => /^\s*(?:[-·•]\s*)?\*\*(?:합계|Total)/i.test(line));
-    if (totalIndex >= 0) lines.splice(totalIndex, 0, feeLine);
-  }
-  if (quote.travelEstimated && !/세부 지역 확인 후 조정|정확한 행사 지역에 따라 달라|subject to exact location/i.test(lines.join('\n'))) lines.push(english ? 'Travel fee is provisional and subject to exact location.' : '경기권 출장비는 임시 적용한 금액이며 세부 지역 확인 후 조정돼요.');
-  return lines.join('\n');
-}
-
-module.exports = { cateringInfo, alignQuotedTravel, withTravelBlock };
+module.exports = { cateringInfo, withTravelBlock };

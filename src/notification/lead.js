@@ -9,7 +9,7 @@ const { endsWithLeadMark } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
-const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff } = require('./quote-spec.js');
+const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 
 async function handleLead(input, ctx = {}) {
@@ -187,6 +187,9 @@ async function handleLead(input, ctx = {}) {
   else if (/견적 확인 필요/.test(quote)) warn.push('⚠ 챗봇이 적은 금액과 계산 결과가 다름 — 견적 확인');
   // 추가 접수에서 견적이 바뀌었으면 이전 → 지금
   const lc = [...calcs].reverse().find((c) => c && c.status === 'ok');
+  const detailQuote = !inqT && (lc || pcq);
+  const detailLines = detailQuote ? quoteSpec(detailQuote) : [];
+  const menuSummary = detailQuote ? detailQuote.items.map((i) => `${i.name} ${i.servings}${itemUnit(i.name, i.unit)}`).join(', ') : p.menu;
   // 미확정 출장비는 0원으로 보이지 않게 합계 미포함 사유를 표시한다.
   if (lc && lc.travelPending && quote) {
     quote += lc.regionGroup ? ' · 출장비 별도 확인(합계 미포함)' : ' · 출장비 미포함(행사 지역 확인 전)';
@@ -267,7 +270,7 @@ async function handleLead(input, ctx = {}) {
   if (!p.serveTime) missing.push('시간');
   if (!p.address || venueOnly) missing.push(lc && lc.travelPending && !lc.regionGroup ? '주소(출장비 지역)' : venueOnly ? '상세 주소' : '주소');
   if (!p.payMethod) missing.push('결제방식');
-  if (!p.menu && !lc) missing.push('메뉴·인분');
+  if (!menuSummary) missing.push('메뉴·인분');
   if (!power || power.startsWith('확인')) missing.push('전기');
   if (!banner || banner.startsWith('확인')) missing.push('출력물(현수막)');
   if (drinkWarn) missing.push('음료 구성');
@@ -293,7 +296,7 @@ async function handleLead(input, ctx = {}) {
   if (p.callTime) lines.push(`손님이 말한 통화 시간: ${p.callTime}`);
   if (p.payMethod) lines.push(`결제: ${p.payMethod}`);
   if (p.region) lines.push(`지역: ${p.region}`);
-  if (p.menu) lines.push(`메뉴/인분: ${p.menu}`);
+  if (menuSummary) lines.push(`메뉴/인분: ${menuSummary}`);
   if (p.drinkChoice) lines.push(`음료 구성: ${p.drinkChoice}`);
   // 이번 요청에 계산이 없으면(견적 다음 턴에 접수) 앞서 보여 준 답의 "차량 N대"로
   const prevTrucks = Number(((ctx.botTexts || []).join('\n').match(/차량\s?(\d)대/g) || []).map((s) => s.replace(/\D/g, '')).pop() || 1);
@@ -304,9 +307,9 @@ async function handleLead(input, ctx = {}) {
   if (lc && lc.discountable) lines.push('할인: 검토 대상(차량 1대 매출 기준) — 손님에게는 "담당자가 확인해 안내"라고만 함, 약속 안 함');
   if (power) lines.push(`전기: ${power}`);
   if (banner) lines.push(`현수막: ${banner}`);
-  if (quote) lines.push(`견적: ${quote}`);
+  if (quote || detailQuote) lines.push(`견적: ${!lc && detailQuote ? amountText([detailQuote.subtotal]) + ' (직전 견적 기준)' : quote}`);
   // 견적 명세(계산기 결과 — 이번 계산, 없으면 직전 유효 견적): 모든 접수 경로가 같은 모양(5차 검수 #113: 자동 수량 변경 알림에 X배너 2개 40,000원이 빠짐)
-  if (!inqT && (lc || pcq)) lines.push(`견적 명세${lc ? '' : '(직전 견적 기준)'}:`, ...quoteSpec(lc || pcq));
+  if (detailQuote) lines.push(`견적 명세${lc ? '' : '(직전 견적 기준)'}:`, ...detailLines);
   // 연락처 카드로 들어온 접수: 손님이 무엇을 봤고 무엇을 안내받았는지(첫 통화에서 "어디까지 보셨어요?"를 묻지 않게 — 페르소나 시험 11-24)
   // 숫자로: 건너뛴 손님이 처음 본 대략 금액 → 이번에 본 항목별 금액(부가세 별도). 카드 없이 번호를 준 접수에도 같은 줄(경로마다 문자 모양이 다르지 않게)
   const cf = ctx.card || {};
@@ -341,8 +344,8 @@ async function handleLead(input, ctx = {}) {
     contactName: sheetSafe(p.contactName),
     phone: sheetSafe(p.phone || (p.email ? `이메일 ${p.email}` : '')),
     region: sheetSafe(p.region),
-    menu: sheetSafe(p.menu),
-    quote: sheetSafe(quote),
+    menu: sheetSafe(menuSummary),
+    quote: sheetSafe(detailQuote ? [lc ? '견적 명세' : '견적 명세(직전 견적 기준)', ...detailLines].join('\n') : quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
     note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
@@ -361,7 +364,10 @@ async function handleLead(input, ctx = {}) {
   if (/^기본 구성\(임시\)/.test(p.drinkChoice || '')) assumed.push('음료 기본 구성');
   if (lc && (lc.serveHoursDefault !== undefined ? lc.serveHoursDefault : !ci.serviceHours)) assumed.push('배식 3시간');
   const lastAnyCalc = calcs[calcs.length - 1];
-  const computed = lc ? { subtotal: lc.subtotal, foodValue: lc.foodValue, travel: (lc.costs || {}).출장비, topUp: (lc.costs || {}).최소주문맞춤, trucks: lc.trucks || 1 }
+  const computed = detailQuote ? { subtotal: detailQuote.subtotal, foodValue: detailQuote.items.reduce((sum, i) => sum + i.amount, 0), travel: detailQuote.costs?.출장비 ?? 0,
+    topUp: detailQuote.costs?.최소주문맞춤 ?? 0, trucks: detailQuote.trucks || 1, regionGroup: detailQuote.regionGroup,
+    travelPending: !!detailQuote.travelPending, travelEstimated: !!detailQuote.travelEstimated || detailQuote.regionGroup === '경기권(임시)',
+    bannerFree: !!detailQuote.bannerFree, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
   const fields = { said, computed, assumed, needsCheck: missing };
 
