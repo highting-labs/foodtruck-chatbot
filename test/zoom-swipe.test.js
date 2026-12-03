@@ -127,11 +127,12 @@ test('메뉴판 보기: ‹ ›·순서 표시가 있고 버튼·탭으로 넘�
   const t = makeEnv(); t.menu(0);
   const v = t.view();
   assert.match(mimg(v).src, /menu-coffee-set-zoom\.jpg$/);
-  assert.strictEqual(v.querySelector('.zc').textContent, '1 / 4');
+  assert.strictEqual(v.querySelector('.zc').textContent, '1 / 5');
   assert.strictEqual(v.querySelector('.prev').disabled, true);
   t.fire(v.querySelector('.next'), 'click');
   assert.match(mimg(t.view()).src, /menu-coffee-classic-zoom\.jpg$/);
-  t.fire(t.view().children.find((c) => c.dataset.k === '3'), 'click');   // 탭 '식사'
+  t.fire(t.view().children.find((c) => c.dataset.k === '4'), 'click');   // 탭 '겨울간식'(마지막)
+  assert.match(mimg(t.view()).src, /menu-winter-zoom\.jpg$/);
   assert.strictEqual(t.view().querySelector('.next').disabled, true);
   t.fire(mimg(t.view()), 'click'); assert.ok(t.view(), '사진 누름은 닫지 않음');
   t.fire(t.view().querySelector('.x'), 'click'); assert.strictEqual(t.view(), undefined);
@@ -141,11 +142,11 @@ test('메뉴판 보기: ‹ ›·순서 표시가 있고 버튼·탭으로 넘�
 test('메뉴판 보기: 옆으로 밀기·←→로 넘기고, 민 직후 누름 한 번은 닫기로 안 봄, Esc는 이 창만 닫음', () => {
   const t = makeEnv(); t.menu(0);
   const swipe = (x0, x1) => { t.fire(t.view(), 'touchstart', { touches: [{ clientX: x0, clientY: 300 }] }); t.fire(t.view(), 'touchend', { changedTouches: [{ clientX: x1, clientY: 300 }] }); };
-  swipe(300, 100); assert.strictEqual(t.view().querySelector('.zc').textContent, '2 / 4');
+  swipe(300, 100); assert.strictEqual(t.view().querySelector('.zc').textContent, '2 / 5');
   t.fire(t.view(), 'click'); assert.ok(t.view(), '민 직후 바깥 누름 한 번은 무시');
-  swipe(100, 300); assert.strictEqual(t.view().querySelector('.zc').textContent, '1 / 4');
+  swipe(100, 300); assert.strictEqual(t.view().querySelector('.zc').textContent, '1 / 5');
   assert.strictEqual(t.key('ArrowRight').stopped, true);
-  assert.strictEqual(t.view().querySelector('.zc').textContent, '2 / 4');
+  assert.strictEqual(t.view().querySelector('.zc').textContent, '2 / 5');
   assert.strictEqual(t.key('Escape').stopped, true);
   assert.strictEqual(t.view(), undefined);
   assert.strictEqual((t.docListeners.keydown || []).length, 0);

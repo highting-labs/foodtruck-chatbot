@@ -631,7 +631,7 @@ function addRow(){
 document.getElementById('addMenu').onclick=addRow;
 addRow();
 // 메뉴판 보기 — 홈페이지에 둔 메뉴판 사진(커피 세트·커피 15종·간식/분식/디저트·식사). 시즌 메뉴판은 넣지 않음
-const MENU_PICS=[['커피 세트','/images/menus/menu-coffee-set'],['커피 15종','/images/menus/menu-coffee-classic'],['간식·분식·디저트','/images/menus/menu-snack'],['식사','/images/menus/menu-meal']];
+const MENU_PICS=[['커피 세트','/images/menus/menu-coffee-set'],['커피 15종','/images/menus/menu-coffee-classic'],['간식·분식·디저트','/images/menus/menu-snack'],['식사','/images/menus/menu-meal'],['겨울간식','/images/menus/menu-winter']];
 function openMenuPics(i){
   i=i||0; const v=document.createElement('div'); v.className='imgview mp'; const n=MENU_PICS.length;
   const close=()=>{v.remove(); document.removeEventListener('keydown',onKey,true); window.removeEventListener('resize',fit);};
