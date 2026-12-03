@@ -11,6 +11,8 @@ const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
 const { withQuoteDetails } = require('./quote-reply.js');
+const { withGasNotice } = require('./gas-policy.js');
+const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -149,6 +151,7 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
     const fx = fixNoLeadReply(reply, { urgent: URGENT_CONTACT.test(lastUserText), hasContact: hasPhone });
     if (fx.changed) { reply = fx.reply; meta.deliveredClaimGuard = 'no_lead_promise'; }
   }
+  reply = withGasNotice(reply, allUserTexts, english, [CARD_LINE, RANGE_LINE].map(x=>english?x.en:x.ko).find(t=>reply.endsWith(t)) || '');
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;
   return { lstate, reply };
