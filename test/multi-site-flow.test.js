@@ -34,3 +34,15 @@ test('단일 행사, 비교, 35잔, 장소별 미정/총량의 오인 방지',()
   assert.equal(readMultiSite(['35곳 커피차 행사','지역은 경기권'],data).region,'경기권(임시)');
   assert.equal(readMultiSite(['경기권 35곳 커피차 행사','전기는 일부 장소 불가'],data).power,'unknown');
 });
+
+test('일부 장소 가스·전기 제약은 전체 장소 수와 독립적으로 관리',()=>{
+  const first='경기권 35곳 커피차 행사';
+  const c=readMultiSite([first,'5곳은 가스 사용 불가입니다'],data);
+  assert.equal(c.siteCount,35);assert.equal(c.gas,'no');
+  assert.equal(buildMultiSite(c,data).subtotal,24500000);
+  const p=readMultiSite([first,'1곳만 전기 사용 불가입니다'],data);
+  assert.equal(p.siteCount,35);assert.equal(p.power,'unknown');
+  assert.equal(buildMultiSite(p,data).generator,0);
+  assert.equal(readMultiSite([first,'가스 사용 불가입니다','일부 장소 가스 사용 가능해요'],data).gas,'no');
+  assert.equal(readMultiSite([first,'가스 사용 불가입니다','모든 장소 가스 사용 가능해요'],data).gas,'yes');
+});
