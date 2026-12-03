@@ -54,6 +54,26 @@ test('#220: ea 단가 문의는 보드의 기본 단가에 비례하고 cc·cm·
   assert.equal(portionUnitInfo(['컵과일 12oz 단가는 얼마예요?'], menus), '');
 });
 
+test('#227 리뷰: 가격 질문과 이어진 제공 개수 변경·복귀를 기록하고 가정은 기록하지 않음', () => {
+  const start = ['미니붕어빵 300인분을 4개씩 주세요.'];
+  for (const request of ['미니붕어빵 3개씩으로 바꾸고 단가 알려 주세요.', '미니붕어빵 3개씩으로 변경하고 가격도 알려 주세요.',
+    '미니붕어빵 3개씩으로 바꿔 주시고 기본 제공 개수로 하면 단가도 얼마인지 알려 주세요.']) {
+    assert.equal(portionUnitInfo([...start, request], menus), '', request);
+    assert.equal(portionRequests([...start, request, '15시로 시간을 옮겨 주세요.'], menus).get('미니붕어빵'), 3, request);
+  }
+  const reset = '미니붕어빵 기본 제공 개수로 되돌리고 단가도 알려 주세요.';
+  assert.equal(portionUnitInfo([...start, reset], menus), '');
+  assert.equal(portionRequests([...start, reset], menus).get('미니붕어빵'), null);
+  for (const question of ['미니붕어빵 3개씩이면 얼마인가요?', '미니붕어빵 기본 제공 개수로 되돌리면 단가가 얼마인가요?',
+    '미니붕어빵을 3개씩으로 바꾸고 나면 단가가 얼마인가요?']) {
+    assert.match(portionUnitInfo([...start, question], menus), /1인분 단가/);
+    assert.equal(portionRequests([...start, question], menus).get('미니붕어빵'), 4, question);
+  }
+  const timeAndQuestion = '배식은 16시 시작으로 바꿔 주세요. 미니붕어빵 3개씩이면 단가가 얼마예요?';
+  assert.equal(portionUnitInfo([...start, timeAndQuestion], menus), '');
+  assert.equal(portionRequests([...start, timeAndQuestion], menus).get('미니붕어빵'), 4);
+});
+
 test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 단가 반영',async(t)=>{
   Object.assign(process.env,{SUPABASE_URL:'https://sb.test',SUPABASE_ANON_KEY:'test'});
   const rows = [...require('../src/menu/menu-snapshot.json').rows,

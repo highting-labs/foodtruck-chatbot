@@ -35,11 +35,24 @@ function portionRequest(text) {
   return new Set(values).size === 1 ? values[0] : 'ambiguous';
 }
 
-const isPortionPriceQuestion = (text) => /얼마|단가|가격/.test(text)
-  && /얼마|궁금|알려|문의|어떻게|어느\s*정도|[?？]|(?:단가|가격)(?:만)?[\s.!]*$/.test(text)
-  && !/(?:바꿔|변경해|진행해|줄여|돌려|[으]?로\s*해|씩)\s*(?:주세요|부탁(?:해요|드려요|합니다))|(?:변경|진행)할게요/.test(text);
-const isPortionUnitQuestion = (text) => isPortionPriceQuestion(text)
-  && !/\d+\s*(?:잔|명)/.test(text)
+const asksPrice = (text) => /얼마|단가|가격/.test(text)
+  && /얼마|궁금|알려|문의|어떻게|어느\s*정도|[?？]|(?:단가|가격)(?:만)?[\s.!]*$/.test(text);
+const PORTION_ACTION = /(?:바꾸|변경하|진행하|줄이|되돌리|돌리|복귀하)고|(?:바꿔|변경해|진행해|줄여|되돌려|돌려|복귀해|해)\s*주(?:세요|시고)|(?:바꿀|변경할|진행할|줄일|되돌릴|돌릴|복귀할)게요|주세요|부탁(?:해요|드려요|합니다)/g;
+// 가격 문의와 변경이 섞였으면 변경 동사 앞의 제공 개수만 읽는다.
+// "시간은 바꿔 주세요. 4개씩이면 단가는요?"의 변경 동사는 제공 개수에 걸리지 않는다.
+function portionDecision(text) {
+  for (const clause of text.split(/[,.!?，。！？;\n]+/)) {
+    for (const action of clause.matchAll(PORTION_ACTION)) {
+      const before = clause.slice(0, action.index).split(/단가|가격|얼마/).at(-1);
+      if (/(?:씩|개|ea)\s*(?:이|으)?면|(?:바꾸|변경하|줄이|하|되돌리|돌리)면|경우/i.test(before)
+          || /^\s*(?:나면|보면|싶으면)/.test(clause.slice(action.index + action[0].length))) continue;
+      const pieces = portionRequest(before);
+      if (pieces !== undefined) return { text: before, pieces };
+    }
+  }
+}
+const isPortionPriceQuestion = (text) => asksPrice(text) && !portionDecision(text);
+const hasNoOrderQuantity = (text) => !/\d+\s*(?:잔|명)/.test(text)
   && ![...text.matchAll(/(\d+)\s*인분/g)].some((m) => Number(m[1]) !== 1);
 const menuNames = (menus) => [...new Map(menus.map(m => [baseName(m.name), m])).entries()].filter(([n]) => n.length >= 2);
 function mentionedMenus(text, names) {
@@ -57,11 +70,13 @@ function portionRequests(texts, menus) {
   const names = menuNames(menus || []);
   let current = [];
   for (const t of texts || []) {
+    const price = asksPrice(t);
+    const decision = price ? portionDecision(t) : undefined;
     // 단가를 물어본 것만으로 저장된 제공 개수를 바꾸거나 다음 변경 대상을 옮기지 않는다.
-    if (isPortionUnitQuestion(t)) continue;
-    const mentioned = mentionedMenus(t, names);
+    if (price && !decision && hasNoOrderQuantity(t)) continue;
+    const mentioned = mentionedMenus(decision ? decision.text : t, names);
     if (mentioned.length) current = mentioned;
-    const p = portionRequest(t);
+    const p = decision ? decision.pieces : portionRequest(t);
     if (p !== undefined && current.length === 1) {
       const [[name, menu]] = current;
       if (eaCount(menu.name)) result.set(name, p);
@@ -75,9 +90,10 @@ function portionRequests(texts, menus) {
 }
 
 // 인분·행사 견적과 분리된 단가 문의. 주문 상태를 쓰지 않고 같은 보드 단가 함수만 사용한다.
-function portionUnitInfo(texts, menus) {
+function portionUnitInfo(texts, menus, { includeOtherTopics = false } = {}) {
   const text = texts[texts.length - 1] || '';
-  if (!isPortionUnitQuestion(text) || /출장비|최소\s*주문|합계|배식|발전기|현수막|연락처|\d+\s*시/.test(text)) return '';
+  if (!hasNoOrderQuantity(text) || !isPortionPriceQuestion(text)) return '';
+  if (!includeOtherTopics && /출장비|최소\s*주문|합계|지역|장소|주소|일정|날짜|배식|시간|시각|전기|콘센트|220\s*V|가스|\bgas\b|발전기|현수막|배너|연락처|\d+\s*(?:월|시)/i.test(text)) return '';
   let pieces = portionRequest(text);
   const sizes = [...text.matchAll(OTHER_SIZES)].map((m) => key(m[0]));
   if (pieces === undefined) {
