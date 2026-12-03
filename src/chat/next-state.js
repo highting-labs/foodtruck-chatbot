@@ -36,9 +36,10 @@ async function buildNextState({ askedNow, calcs, card, inState, meta, powerState
     if (okQ) { if (okQ.travelPending) cond.noRegion = true; else delete cond.noRegion; }
     // 직전 유효 견적의 명세(메뉴별 금액·비용·합계) — 계산 없는 턴의 알림 명세와 다음 계산의 '바뀐 내용' 비교에 씀(5차 검수 #113)
     if (okQ) {
-      cond.items = (okQ.items || []).map((i) => ({ name: i.name, unitPrice: i.unitPrice, servings: i.servings, amount: i.amount }));
+      cond.items = (okQ.items || []).map((i) => ({ name: i.name, unitPrice: i.unitPrice, servings: i.servings, amount: i.amount, unit: i.unit }));
       cond.costs = Object.fromEntries(Object.entries(okQ.costs || {}).filter(([, v]) => Number(v) > 0));
       cond.sub = okQ.subtotal; cond.rg = okQ.regionGroup || ''; cond.trucks = okQ.trucks || 1;
+      if (okQ.bannerFree && ci.sideBanners?.length) cond.bannerFree = true; else delete cond.bannerFree;
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(ci.eventDate || '')) cond.date = fixPastDate(ci.eventDate).date;
     const leadT = meta.tools.filter((t) => t.name === 'submit_lead' && t.input && /^\d{1,2}:\d{2}/.test(t.input.serveTime || '')).pop();

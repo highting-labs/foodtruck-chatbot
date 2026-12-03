@@ -1,5 +1,6 @@
 // src/notification/quote-spec.js — 알림용 견적 줄·명세·변경 비교
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
+const { RULES } = require('../quote/quote-calc.js');
 
 // 글 속 금액 → 숫자 목록 ("1,215,000~1,350,000원", "133만 1천 원")
 function amounts(s) {
@@ -14,7 +15,7 @@ function amounts(s) {
 function amountText(nums, withVat = true) {
   const won = (n) => Math.round(n).toLocaleString('ko-KR');
   const range = nums.length > 1, w = (xs) => (range ? '약 ' : '') + xs.map(won).join('~') + '원';
-  return `${w(nums)} (부가세 별도${range ? ', 확정 전' : ''})` + (withVat ? ` · 부가세 포함 ${w(nums.map((n) => n * 1.1))}` : '');
+  return `${w(nums)} (부가세 별도${range ? ', 확정 전' : ''})` + (withVat ? ` · 부가세 포함 ${w(nums.map((n) => n + Math.round(n * RULES.VAT)))}` : '');
 }
 
 // 모델 quote에 금액·기본 말 말고 다른 말("하루치", "제주 출장비 별도 안내" 등)이 있으면 원문을 뒤에 붙임 — 계산 결과로 바꿔 쓸 때 사라지지 않게
@@ -36,10 +37,9 @@ function quoteLine(modelQuote, botTexts, calcs = []) {
     const last = calcs[calcs.length - 1];
     if (last.status !== 'ok') return modelQuote || '최소 금액 미달 · 수량 조정 상담 필요';
     const nums = (c) => [c.subtotal];
-    const ok = calcs.filter((c) => c.status === 'ok');
-    const pick = [...ok].reverse().find((c) => same(nums(c))) || last;   // 같은 요청에 A·B를 계산했으면 모델이 고른 쪽
+    const pick = last;
     const allowed = [pick.subtotal, pick.total, pick.food, pick.foodValue, pick.vat, ...Object.values(pick.costs || {}), ...(pick.items || []).flatMap((x) => [x.amount, x.unitPrice])]
-      .filter((n) => typeof n === 'number').flatMap((n) => [Math.round(n), Math.round(n * 1.1)]);
+      .filter((n) => typeof n === 'number').flatMap((n) => [Math.round(n), Math.round(n * (1 + RULES.VAT))]);
     // 출장비가 들어간 계산인데 모델 설명이 "출장비 미포함"이면(앞 턴 설명을 그대로 씀) 붙이지 않음 — 3차 검수 재현
     if (!pick.travelPending && /출장비\s?(미포함|미반영|빠|없|제외|별도\s?확인)/.test(String(modelQuote || ''))) return amountText(nums(pick));
     return amountText(nums(pick)) + quoteExtra(modelQuote, allowed);
@@ -77,29 +77,42 @@ function leadSnapshot({ p, lc, inqT, when, power, banner, xSaid }) {
 
 // 계산기 결과(또는 상태에 남긴 직전 유효 견적)를 담당자 알림용 명세 줄로 — 메뉴별 단가·수량·금액, 출장비, 옵션별 비용, 부가세 별도·포함(5차 검수 #113)
 const DRINK_SET_ITEM = /커피음료|음료\s?\d+종|라떼|에이드|아메리카노/;
-const itemUnit = (name) => (DRINK_SET_ITEM.test(String(name || '')) ? '잔' : '인분');
-function quoteSpec(q) {
+const itemUnit = (name, unit) => unit === '잔' || unit === '인분' ? unit : DRINK_SET_ITEM.test(String(name || '')) ? '잔' : '인분';
+function quoteSpec(q, { customer = false, english = false } = {}) {
   const won = (n) => Math.round(Number(n) || 0).toLocaleString('ko-KR');
+  const money = (n) => english ? `${won(n)} KRW` : `${won(n)}원`;
+  const line = (label, value) => `- ${label}${customer ? ' — ' : ': '}${value}`;
   const c = q.costs || {}, ci = q._input || {}, ex = Array.isArray(ci.extras) ? ci.extras : [];
   const qtyOf = (re) => ex.filter((e) => re.test(String((e && e.name) || e))).reduce((s, e) => s + (Number(e.qty) || 1), 0);
-  const L = (q.items || []).map((i) => `- ${i.name} ${won(i.unitPrice)}원 × ${i.servings}${itemUnit(i.name)} = ${won(i.amount)}원`);
-  if (c.최소주문맞춤 > 0) L.push(`- 최소 주문 금액 맞춤: ${won(c.최소주문맞춤)}원`);
-  const travelLabel = q.regionGroup ? `출장비(${q.regionGroup}${q.trucks > 1 ? ` · ${q.trucks}대` : ''})` : '출장비';
-  const travelValue = q.travelPending ? (q.regionGroup ? '별도 확인(합계 미포함)' : '미포함(행사 지역 확인 전)') : `${won(c.출장비)}원${q.regionGroup === '경기권(임시)' ? ' (세부 지역 확인 후 조정)' : ''}`;
-  L.push(`- ${travelLabel}: ${travelValue}`);
+  const L = (q.items || []).map((i) => {
+    const unit = itemUnit(i.name, i.unit);
+    return `- ${i.name} ${money(i.unitPrice)} × ${i.servings}${english ? (unit === '잔' ? ' cups' : ' servings') : unit} ${customer ? '—' : '='} ${money(i.amount)}`;
+  });
+  const travel = english ? 'Travel fee' : '출장비';
+  const travelArea = customer && q.region && !q.travelPending && !q.travelEstimated ? q.region : q.regionGroup;
+  const travelLabel = travelArea ? `${travel}${english ? ' ' : ''}(${travelArea}${q.trucks > 1 ? ` · ${q.trucks}대` : ''})` : travel;
+  const group = customer && travelArea !== q.regionGroup && q.regionGroup ? ` (${q.regionGroup})` : '';
+  const provisional = q.travelEstimated || q.regionGroup === '경기권(임시)';
+  const travelValue = q.travelPending
+    ? (english ? 'Excluded from the estimate; staff will confirm' : q.regionGroup ? '별도 확인(합계 미포함)' : '미포함(행사 지역 확인 전)')
+    : money(c.출장비) + group + (provisional ? (english ? ' (subject to exact location)' : ' (세부 지역 확인 후 조정)') : '');
+  L.push(line(travelLabel, travelValue));
+  if (c.최소주문맞춤 > 0) L.push(line(english ? 'Minimum order adjustment' : '최소 주문 금액 맞춤', money(c.최소주문맞춤)));
   const sides = Array.isArray(ci.sideBanners) ? ci.sideBanners.length : 0;
-  if (c.좌우현수막 > 0) L.push(`- 좌·우 현수막 따로 제작${sides ? ` ${sides * (q.trucks || 1)}장` : ''}: ${won(c.좌우현수막)}원`);
-  else if (sides && (q.bannerFree === true || (q.banners || []).some(b => /측/.test(b.f) && b.free))) L.push(`- 좌·우 현수막 따로 제작 ${sides * (q.trucks || 1)}장: 무료(0원)`);
-  if (c.자가발전기 > 0) L.push(`- 자가발전기 대여: ${won(c.자가발전기)}원`);
-  if (c.추가시간 > 0) L.push(`- 추가 시간: ${won(c.추가시간)}원`);
+  const banner = (english ? 'Custom side banners' : '좌·우 현수막 따로 제작') + (sides ? ` ${sides * (q.trucks || 1)}${english ? ' prints' : '장'}` : '');
+  if (c.좌우현수막 > 0) L.push(line(banner, money(c.좌우현수막)));
+  else if (sides && (q.bannerFree === true || (q.banners || []).some(b => /측/.test(b.f) && b.free))) L.push(line(banner, english ? 'Free (0 KRW)' : '무료(0원)'));
+  if (c.자가발전기 > 0) L.push(line(english ? 'Generator rental' : '자가발전기 대여', money(c.자가발전기)));
+  if (c.추가시간 > 0) L.push(line(english ? 'Additional serving time' : '추가 시간', money(c.추가시간)));
   const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /부스|팝업|pop\s?up/i, '회']];
-  for (const [k, re, u] of OPT) if (c[k] > 0) { const n = qtyOf(re); L.push(`- ${k}${n ? ` ${n}${u}` : ''}: ${won(c[k])}원`); }
+  for (const [k, re, u] of OPT) if (c[k] > 0) { const n = qtyOf(re); L.push(line(`${k}${n ? ` ${n}${u}` : ''}`, money(c[k]))); }
   const sub = Number(q.subtotal) || 0;
-  L.push(`- 합계 ${won(sub)}원(부가세 별도) · 부가세 포함 ${won(sub + Math.round(sub * 0.1))}원`);
+  L.push(customer ? (english ? `**Total ${money(sub)}** (estimate; VAT excluded)` : `**합계 ${money(sub)}** (공급가액 · 부가세 별도 · 확정 전 예상 금액)`)
+    : `- 합계 ${money(sub)}(부가세 별도) · 부가세 포함 ${money(sub + Math.round(sub * RULES.VAT))}`);
   return L;
 }
 // 상태(cond)에 남긴 직전 유효 견적을 계산기 결과 모양으로 — 이번 턴에 계산이 없어도 명세·전기·현수막이 빠지지 않게
-const condQuote = (pc) => (pc && Array.isArray(pc.items) && pc.items.length && pc.sub ? { items: pc.items, costs: pc.costs || {}, subtotal: pc.sub, regionGroup: pc.rg || '', trucks: pc.trucks || 1, travelPending: !!pc.noRegion,
+const condQuote = (pc) => (pc && Array.isArray(pc.items) && pc.items.length && pc.sub ? { items: pc.items, costs: pc.costs || {}, subtotal: pc.sub, regionGroup: pc.rg || '', trucks: pc.trucks || 1, travelPending: !!pc.noRegion, bannerFree: pc.bannerFree === true,
   _input: { extras: pc.extras || [], sideBanners: pc.sides, powerAvailable: pc.power === 'yes' ? true : pc.power === 'no' ? false : undefined } } : null);
 // 직전 유효 견적 → 이번 견적에서 실제로 바뀐 항목(메뉴·수량·옵션·현수막) — 자동 견적 변경 알림의 '바뀐 내용'(5차 검수 #113: 단위·항목 설명 없이 '추가 정보'로 감)
 function quoteDiff(prev, now) {

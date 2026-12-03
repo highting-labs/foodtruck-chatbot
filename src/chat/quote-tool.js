@@ -128,7 +128,8 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   if (english && out.venueNoticeEn) out = Object.assign({}, out, { venueNotice: out.venueNoticeEn });
   if (askedBanner && Array.isArray(out.notes)) out = Object.assign({}, out, { notes: out.notes.filter((n) => !/현수막 위치를 아직 안 물어봤어요/.test(n)) });
   calcs.push(Object.assign({}, out, { _input: cin }));   // 같은 요청의 접수 문자 견적 줄에 씀(전기·현수막 칸에 쓰려고 넣은 조건도 같이)
-  meta.tools.push({ name: 'calculate_quote', input: cin, status: out.status, subtotal: out.subtotal, mode: out.mode, region: out.region, items: out.items, costs: out.costs, banners: out.banners, capacity: out.capacity });   // 보드에서 견적서 품목 채울 때 씀
+  meta.tools.push({ name: 'calculate_quote', input: cin, status: out.status, subtotal: out.subtotal, mode: out.mode, region: out.region, items: out.items, costs: out.costs, banners: out.banners, capacity: out.capacity,
+    ...(out.status === 'ok' ? { regionGroup: out.regionGroup, travelPending: !!out.travelPending, travelEstimated: !!out.travelEstimated, bannerFree: !!out.bannerFree } : {}) });   // 보드에서 견적서 품목 채울 때 씀
   // 연락처 전: 모델에게 금액을 넘기지 않음(ask) / 건너뛴 손님: 만 원 단위 대략 금액만(range) — 계산 결과 전체는 기록·접수 문자용으로 남김
   if (gate && out.status === 'ok') {
     const rough = roughAmount(out), c = calcs[calcs.length - 1];

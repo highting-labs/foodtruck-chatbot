@@ -1,0 +1,33 @@
+const { quoteSpec } = require('../notification/quote-spec.js');
+const { DRINK_RESET } = require('./request-parsers.js');
+
+const TOTAL = /^\s*(?:[-·•]\s*)?(?:\*\*\s*)?(?:합계|총액|공급가액|음식값|Total|Food subtotal)\s*(?:[:—]\s*)?(?:\*\*\s*)?\d/i;
+const COST = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?|좌[·\s]*우\s*(?:맞춤\s*)?현수막|Custom side banners|자가발전기|발전기|Generator|추가\s*시간|Additional serving time|X\s*배너|스티커|섹터\s*이동|모니터|실내\s*부스|최소 주문 금액 맞춤)[^\n]*?(?:[:—=]|\d[\d,]*\s*(?:원|KRW)|무료|미포함|별도 확인)/i;
+const ITEM = /(?:\d[\d,]*\s*(?:원|KRW)\s*[×x*]\s*\d|\d+\s*(?:잔|인분|cups?|servings?)\s*[:—=]\s*\d)/i;
+const VAT = /^\s*(?:[-·•]\s*)?(?:부가세\s*(?:별도|포함)|VAT\s*(?:excluded|included))/i;
+
+function withQuoteDetails(reply, calcs, english, lastUserText) {
+  const quote = calcs[calcs.length - 1];
+  // 조건 확인·연락처 카드·대략 금액은 기존 도구 결과와 노출 범위를 그대로 둔다.
+  if (!quote || quote.status !== 'ok' || quote._gate || !quote.items?.length) return reply;
+
+  const detail = quoteSpec(quote, { customer: true, english });
+  const total = detail.pop();
+  const lines = reply.split('\n');
+  const isPriceLine = (line) => TOTAL.test(line) || COST.test(line) || ITEM.test(line) || VAT.test(line)
+    || (quote.items.some(({ name }) => line.includes(name)) && /\d[\d,]*\s*(?:원|KRW)/i.test(line));
+  const start = lines.findIndex(isPriceLine);
+  // 구성 변경·희망 음료 안내는 가격 줄과 별개다. 기존 보정이 작성한 문구를 살린다.
+  const notes = lines.filter((line) => /^\s*(?:└|희망 구성:)/.test(line));
+  const contents = notes.filter((line) => /^\s*└/.test(line));
+  const defaults = DRINK_RESET.test(lastUserText || '') ? quote.items.filter((item) => item.contents) : [];
+  if (defaults.length) contents.splice(0, contents.length, ...defaults.map((item) => `└ ${english ? 'Standard selection' : '기본 구성'}: ${item.contents}`));
+  detail.splice(quote.items.length, 0, ...contents);
+  const wish = defaults.length ? [] : notes.filter((line) => /^\s*희망 구성:/.test(line));
+  const block = [...detail, ...wish, total];
+  if (start < 0) return [lines.filter((line) => !notes.includes(line)).join('\n').trim(), block.join('\n')].filter(Boolean).join('\n\n');
+  const tail = lines.slice(start).filter((line) => !isPriceLine(line) && !notes.includes(line));
+  return [...lines.slice(0, start).filter((line) => !notes.includes(line)), ...block, ...tail].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+module.exports = { withQuoteDetails };

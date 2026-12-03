@@ -220,7 +220,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     regionGroup: group || "",                                  // 출장비 요금 묶음(내부용 — 손님에게 쓰지 않음)
     trucks: R.trucks,                                          // 차량 대수 — 일반 견적은 1대 기준(증차는 운영매니저 검토)
     discountable: R.discountable,                              // 차량 1대 매출 기준 할인 검토 대상(담당자 알림에 표시)
-    items: R.items.map(i => { const p = priced.find(x => x.name === i.label); return Object.assign({ name: i.label, unitPrice: i.price, servings: i.qty, amount: i.amount }, p && p.contents ? { contents: p.contents } : {}); }),
+    items: R.items.map(i => { const p = priced.find(x => x.name === i.label); return Object.assign({ name: i.label, unitPrice: i.price, servings: i.qty, amount: i.amount, unit: i.cat === '커피음료' ? '잔' : '인분' }, p && p.contents ? { contents: p.contents } : {}); }),
     foodValue: R.food,   // 음식값(메뉴 합계) — 최소 주문 금액 맞춤이 붙었을 때 담당자 문자에 씀
     costs: { 최소주문맞춤: R.topUp, 출장비: R.travel, 자가발전기: R.gen, 추가시간: R.overFee, X배너: R.xb, 스티커: R.stk, 섹터이동: R.sector, 모니터: R.monitor, 실내부스: R.booth, 좌우현수막: R.bannerCost },
     bannerFree: R.sideFree,

@@ -10,7 +10,7 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
-const { alignQuotedTravel } = require('./catering-info.js');
+const { withQuoteDetails } = require('./quote-reply.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -28,6 +28,7 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
   }
   // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
+  reply = withQuoteDetails(reply, calcs, english, lastUserText);
   if (urgentDays !== null) reply = withUrgentEventGuidance(reply, english);
   // 이번 요청에서 접수했으면 답 끝에 정해진 접수 표시 줄(다음 턴의 '이미 접수됨' 판단 근거 + 손님에게도 분명히)
   reply = reply.replace(LEAD_MARK_ANY, '').replace(/\n{3,}/g, '\n\n').trim();   // 표시 줄은 서버만 붙임
@@ -136,7 +137,6 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
       reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
     }
   }
-  reply = alignQuotedTravel(reply, calcs, english);
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
   // 이번 답에서 접수(알림)를 하지 않았는데 모델이 "담당자에게 전달했어요"라고 씀 — 실제로 간 알림이 없으므로 그 문장을 뺌(6차 검수: 급건 현수막 문의에 '전달했어요'만 있고 알림 없음)
   if (!leadKind && !english && new RegExp(DELIVERED_CLAIM.source).test(reply)) {

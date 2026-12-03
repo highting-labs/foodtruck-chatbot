@@ -59,8 +59,10 @@ function cleanState(state) {
       if (c.costs && typeof c.costs === 'object') for (const k of COST_KEYS) if (int(c.costs[k], 1e8) && Number(c.costs[k]) > 0) costs[k] = Number(c.costs[k]);
       const sum = c.items.reduce((s, i) => s + Number(i.amount), 0) + Object.values(costs).reduce((s, v) => s + v, 0);
       if (sum === Number(c.sub)) {
-        cond.items = c.items.map((i) => ({ name: i.name.trim(), unitPrice: Number(i.unitPrice), servings: Number(i.servings), amount: Number(i.amount) }));
+        cond.items = c.items.map((i) => ({ name: i.name.trim(), unitPrice: Number(i.unitPrice), servings: Number(i.servings), amount: Number(i.amount),
+          ...(['잔', '인분'].includes(i.unit) ? { unit: i.unit } : {}) }));
         cond.costs = costs; cond.sub = Number(c.sub);
+        if (c.bannerFree === true && cond.sides?.length && !costs.좌우현수막) cond.bannerFree = true;
         if (typeof c.rg === 'string' && c.rg.length <= 20 && !/[\r\n<>]/.test(c.rg)) cond.rg = c.rg;
         if (int(c.trucks, 20) && Number(c.trucks) >= 1) cond.trucks = Number(c.trucks);
       }
