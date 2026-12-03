@@ -274,7 +274,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   {
     const MENU_IMG = /^!\[[^\]]*\]\([^)]*\/menus\/[^)]+\)$/;
     const isImg = (p) => p.trim().split(/\n|(?<=\))\s+(?=!\[)/).every((l) => MENU_IMG.test(l.trim()));
-    const RANK = ['menu-coffee-set', 'menu-coffee-classic', 'menu-snack', 'menu-meal'];
+    const RANK = ['menu-coffee-set', 'menu-coffee-classic', 'menu-snack', 'menu-meal', 'menu-winter'];
     const rank = (l) => { const k = RANK.findIndex((r) => l.includes('/' + r + '-')); return k < 0 ? RANK.length : k; };
     const paras = reply.split(/\n{2,}/);
     const first = paras.findIndex(isImg), last = paras.length - 1 - [...paras].reverse().findIndex(isImg);
@@ -288,6 +288,20 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
         if (moved) meta.menuTextAboveImages = true;
         if (reordered) meta.menuImageOrder = true;
       }
+    }
+  }
+  // 메뉴판 사진 중복 막기(12-03 겨울간식 메뉴판 연동): 한 답 안의 같은 메뉴판은 한 번만, 앞 답에서 이미 보여 준 메뉴판은
+  // 손님이 사진·메뉴판을 다시 보여 달라고 할 때만 다시 붙임(지식 5장 "같은 사진은 한 대화에서 한 번만", 사진 요청이면 다시)
+  {
+    const again = /사진|메뉴판|보여|생겼|이미지|picture|photo|menu\s?board/i.test(lastUserText);
+    const seen = new Set(); let cut = false;
+    const out = reply.replace(/!\[[^\]]*\]\([^)]*\/menus\/(menu-[a-z-]+)-chat\.jpg\)/g, (full, k) => {
+      if (seen.has(k) || (!again && shownBefore(new RegExp('/' + k + '-chat\\.jpg')))) { cut = true; return ''; }
+      seen.add(k); return full;
+    });
+    if (cut) {
+      const tidy = out.split('\n').map((l) => l.replace(/\s+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (tidy) { reply = tidy; meta.menuImageDedup = true; }
     }
   }
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
