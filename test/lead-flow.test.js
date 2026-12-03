@@ -1220,19 +1220,18 @@ test('G12-CHG: "원래대로"는 비교만 되돌림 — 시간 유지, 바뀐 �
   assert.doesNotMatch(sms, /850,000원 →/);
 });
 
-// ── 12-03 응답 품질: 조건 확인 답과 바로 다음 대략 금액 답에 같은 📍 장소 안내·"대략" 겹침 ──
-test('금액 없는 조건 확인·연락처 단계 도구 결과에는 짧은 장소 안내를 넘기지 않고, 대략 금액 단계에서 넘김', async () => {
-  const first = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }],
-    script: [tool('calculate_quote', BASIC200), text('베이직세트 200잔, 강남구 기준으로 확인했어요.')] });
-  const r1 = JSON.stringify(first.calls.bodies[1]);
-  assert.match(r1, /contact_first|need_conditions/);
-  assert.doesNotMatch(r1, /트럭 배치 장소는 고객사에서/);
-  const skip = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구요' }, { role: 'assistant', content: '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.' }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
-    script: [tool('calculate_quote', BASIC200), text('대략 금액은 **대략 80만 원(확정 전)**이에요.')] });
-  const r2 = JSON.stringify(skip.calls.bodies[1]);
-  assert.match(r2, /range_only/);
-  assert.match(r2, /트럭 배치 장소는 고객사에서/);
-  assert.match(r2, /앞 답에서 확인한 행사 조건/);
-  assert.match(skip.reply, /금액은 \*\*대략 80만 원/);
-  assert.doesNotMatch(skip.reply, /대략 금액은 \*\*대략/);
+// ── 12-03 응답 품질(테스터 재현 원문): 조건 확인 답 → "번호 없이 대략 금액만 보기" 답 ──
+test('대략 금액 답: "안팎"으로 바꾼 금액은 정해진 표기로, 앞 답과 같은 배식 시간 문장은 빼고, 앞 조건을 다시 늘어놓지 말라고 지시', async () => {
+  const first = '말씀하신 조건으로 견적 계산을 마쳤어요.\n\n- 장소: 서울 강남구\n- 배식 시간: 14:00~17:00 (3시간)\n- 메뉴: 베이직세트 200잔\n\n견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.';
+  const r = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('배식 시간은 14:00~17:00(3시간)로 잡았어요.\n\n대략 금액은 **80만 원 안팎**이에요(확정 전 예상, 부가세 별도).\n\n이 구성으로 진행하실까요?')] });
+  assert.match(JSON.stringify(r.calls.bodies[1]), /앞 답에서 확인한 행사 조건\(날짜·장소·배식 시간·전기\)은 다시 늘어놓지/);
+  assert.match(r.reply, /금액은 \*\*대략 80만 원\(확정 전\)\*\*이에요\./);
+  assert.doesNotMatch(r.reply, /안팎|확정 전 예상|대략 금액은 \*\*대략|부가세 별도/);
+  assert.doesNotMatch(r.reply, /배식 시간은 14:00~17:00/);
+  assert.match(r.reply, /이 구성으로 진행하실까요\?/);
+  // 배식 시간을 바꾸는 말이면 남김
+  const keep = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('대략 80만 원(확정 전)이에요. 배식 시간 14:00~17:00을 바꾸시려면 말씀해 주세요.')] });
+  assert.match(keep.reply, /배식 시간 14:00~17:00을 바꾸시려면/);
 });

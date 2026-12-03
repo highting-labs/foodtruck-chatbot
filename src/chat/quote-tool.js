@@ -4,8 +4,6 @@ const { fixPastDate } = require('./text-fixes.js');
 const { drinkRequest, STD_DRINK_COUNTS, milkWish } = require('./request-parsers.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
-const { VENUE_NOTICE_FULL } = require('../quote/quote-calc.js');
-const { VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 
 // handler의 도구 실행(runTool) 중 calculate_quote 분기. 손님 말과 직전 상태로 모델이 넣은 값을 바로잡고 계산기를 부른다.
 // 계산 결과 전체는 calcs·meta.tools에 남기고(접수 문자·보드용), 모델에게는 연락처 카드 단계(gate)에 맞는 만큼만 돌려준다.
@@ -158,13 +156,10 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
     if (gate === 'ask' && pending.length && !cardShown) { c._wait = true; askedNow.push(...pending); meta.tools[meta.tools.length - 1].waitConditions = pending; }
     const base = { menu: (out.items || []).map((x) => `${x.name} ${x.servings}인분`).join(', '), region: out.region, trucks: out.trucks, venueNotice: out.venueNotice,
       notes: (out.notes || []).filter((n) => !/\d{1,3}(,\d{3})+|\d+\s*만/.test(n)) };
-    // 금액 없는 조건 확인·연락처 단계에는 짧은 장소 안내를 넘기지 않음 — 금액을 보여 주는 답에서 붙음(지식 "견적을 보여 줄 때마다").
-    // 장소 미정·허가 필요의 긴 필수 고지는 그대로(12-03 테스터: 조건 확인 답과 바로 다음 대략 금액 답에 같은 📍 안내가 두 번)
-    const noAmount = [VENUE_NOTICE_FULL, VENUE_NOTICE_EN_FULL].includes(out.venueNotice) ? base : Object.assign({}, base, { venueNotice: undefined });
     out = c._wait
-      ? Object.assign(noAmount, { status: 'need_conditions', missing: c._wait && meta.tools[meta.tools.length - 1].waitConditions, message: `[봇에게] 계산은 됐지만 행사 조건이 아직 덜 모였어요. 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분 등)을 한 줄로 확인한 뒤, 아직 없는 것만 한 번에 물어보세요: ${meta.tools[meta.tools.length - 1].waitConditions.join(' / ')}. "모르시면 비워 두셔도 돼요"를 덧붙이세요. 연락처는 아직 묻지 마세요. 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.` })
+      ? Object.assign(base, { status: 'need_conditions', missing: c._wait && meta.tools[meta.tools.length - 1].waitConditions, message: `[봇에게] 계산은 됐지만 행사 조건이 아직 덜 모였어요. 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분 등)을 한 줄로 확인한 뒤, 아직 없는 것만 한 번에 물어보세요: ${meta.tools[meta.tools.length - 1].waitConditions.join(' / ')}. "모르시면 비워 두셔도 돼요"를 덧붙이세요. 연락처는 아직 묻지 마세요. 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.` })
       : gate === 'ask'
-      ? Object.assign(noAmount, { status: 'contact_first', message: '[봇에게] 계산은 끝났어요. 연락처를 받기 전이라 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분·지역·날짜)만 한두 줄로 확인하고 끝내세요. 연락처·contact를 묻거나 필요하다고 말하는 문장은 쓰지 말고(화면이 연락처 카드를 띄움), 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.' })
+      ? Object.assign(base, { status: 'contact_first', message: '[봇에게] 계산은 끝났어요. 연락처를 받기 전이라 금액은 말하지 마세요(합계·항목 금액·단가 곱셈 모두). 받은 조건(메뉴·인분·지역·날짜)만 한두 줄로 확인하고 끝내세요. 연락처·contact를 묻거나 필요하다고 말하는 문장은 쓰지 말고(화면이 연락처 카드를 띄움), 아직 접수 전이라 "접수"라는 말도 쓰지 마세요. 손님 언어로 답하세요.' })
       : Object.assign(base, { status: 'range_only', approx: english ? `about ${rough[0].toLocaleString('en-US')} KRW (estimate)` : `대략 ${rough[0] / 10000}만 원(확정 전)`,
         message: '[봇에게] 손님이 연락처 카드를 건너뛰었어요. approx 대략 금액만 그대로 보여 주세요(범위로 바꾸지 말 것). approx에 이미 "대략"이 있으니 앞에 "대략 금액은"을 또 쓰지 말고, 앞 답에서 확인한 행사 조건(날짜·장소·배식 시간·전기)은 다시 늘어놓지 마세요.항목별 금액·단가 곱셈·**합계** 줄은 쓰지 말고, 연락처를 다시 권하지 마세요(화면에 견적서 받기 버튼이 남아 있음). 손님이 연락처를 남기기 싫다고 했어도 대표번호를 붙이지 말고 이 금액으로 답하세요. 손님이 항목별 금액·출장비를 물으면 계산이 안 된 것처럼 말하지 말고 "항목별 금액은 [견적서 받기]로 번호나 이메일을 남겨 주시면 바로 보여 드려요"라고 이유를 말하세요. 할인 이야기는 손님이 묻기 전에는 하지 마세요. 손님 언어로 답하세요(영어 손님이면 영어).' });
   } else if (gate && out.status === 'below_minimum' && (out.items || []).length) {

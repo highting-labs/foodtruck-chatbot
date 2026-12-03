@@ -141,6 +141,26 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
   }
+  // 대략 금액 답(카드 건너뜀) 보정(12-03 테스터 재현):
+  // ① 서버가 정한 "대략 95만 원(확정 전)"을 "95만 원 안팎"처럼 범위로 바꿔 쓰면 정해진 표기로 되돌리고, 뒤에 덧붙인 "(확정 전 예상…)"는 뺌
+  // ② 바로 앞 답에서 이미 안내한 배식 시간을 다시 적은 문장은 뺌(조건 확인 답 → 대략 금액 답에서 "배식 시간은 14:00~17:00로 잡았어요" 반복)
+  {
+    const rc = calcs.find((c) => c && c._gate === 'range' && c._rough);
+    if (rc && !english) {
+      const n = rc._rough[0] / 10000;
+      const fx = reply.replace(new RegExp(`(?:대략\\s?)?${n}만\\s?원\\s?(?:안팎|정도|내외|가량|전후)`, 'g'), `대략 ${n}만 원(확정 전)`)
+        .replace(/(대략 \d+만 원\(확정 전\)\**(?:이에요|입니다|예요)?)\s?\(확정\s?전[^)\n]*\)/g, '$1');
+      if (fx !== reply) { reply = fx; meta.approxWording = true; }
+      const prevBot = [...messages].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string');
+      const times = prevBot ? prevBot.content.match(/\d{1,2}:\d{2}\s?~\s?\d{1,2}:\d{2}/g) || [] : [];
+      if (times.length) {
+        const k = (s) => s.replace(/\s/g, '');
+        const same = (sn) => /배식/.test(sn) && times.some((t) => k(sn).includes(k(t))) && !/\?|바꾸|변경|연장/.test(sn);
+        const cut = reply.split('\n').map((l) => (!same(l) ? l : l.split(/(?<=[.!?])\s+/).filter((sn) => !same(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (cut && cut !== reply) { reply = cut; meta.serveTimeRepeat = true; }
+      }
+    }
+  }
   // 대략 금액만 보여 주는 답(연락처 카드를 건너뜀)에서 모델이 따로 쓴 "금액은 부가세 별도예요" 문장도 뺌 — 손님이 부가세를 물었을 때는 그대로(테스터 G06-102SKIP)
   if (calcs.some((c) => c && c._gate === 'range') && !/부가세|vat|tax/i.test(lastUserText)) {
     const cut = reply.split('\n').map((l) => { if (!/부가세\s?별도|VAT\s?(excluded|not included)/i.test(l) || /대략|합계|Total|about [\d,]+ KRW/i.test(l)) return l; return l.split(/(?<=[.?!])\s+/).filter((sn) => !/부가세\s?별도|VAT\s?(excluded|not included)/i.test(sn)).join(' ').trim() || null; }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
