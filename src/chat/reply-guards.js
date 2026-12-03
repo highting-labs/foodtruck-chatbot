@@ -148,15 +148,19 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     const rc = calcs.find((c) => c && c._gate === 'range' && c._rough);
     if (rc && !english) {
       const n = rc._rough[0] / 10000;
-      const fx = reply.replace(new RegExp(`(?:대략\\s?)?${n}만\\s?원\\s?(?:안팎|정도|내외|가량|전후)`, 'g'), `대략 ${n}만 원(확정 전)`)
-        .replace(/(대략 \d+만 원\(확정 전\)\**(?:이에요|입니다|예요)?)\s?\(확정\s?전[^)\n]*\)/g, '$1');
+      // 앞에 다른 숫자가 붙은 금액("15만 원 정도"·"110만 원")은 건드리지 않음(리뷰 #231)
+      const fx = reply.replace(new RegExp(`(?:대략\\s?)?(?<![\\d.,])${String(n).replace('.', '\\.')}만\\s?원\\s?(?:안팎|정도|내외|가량|전후)`, 'g'), `대략 ${n}만 원(확정 전)`)
+        .replace(/(대략 \d+만 원\(확정 전\)\**(?:이에요|입니다|예요)?)\s?\(확정\s?전[^)\n]*\)/g, '$1')
+        .replace(/(대략 \d+만 원\(확정 전\)\**)예요/g, '$1이에요');   // "정도예요"를 바꾼 자리의 조사
       if (fx !== reply) { reply = fx; meta.approxWording = true; }
       const prevBot = [...messages].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string');
       const times = prevBot ? prevBot.content.match(/\d{1,2}:\d{2}\s?~\s?\d{1,2}:\d{2}/g) || [] : [];
       if (times.length) {
         const k = (s) => s.replace(/\s/g, '');
-        const same = (sn) => /배식/.test(sn) && times.some((t) => k(sn).includes(k(t))) && !/\?|바꾸|변경|연장/.test(sn);
-        const cut = reply.split('\n').map((l) => (!same(l) ? l : l.split(/(?<=[.!?])\s+/).filter((sn) => !same(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        // 금액이 같이 든 문장("배식 14:00~17:00 기준으로 대략 80만 원이에요")은 남김(리뷰 #231)
+        const same = (sn) => /배식/.test(sn) && times.some((t) => k(sn).includes(k(t))) && !/\?|바꾸|변경|연장|\d\s?만\s?원|\d[\d,]*\s?원|합계|대략/.test(sn);
+        const sents = (l) => l.split(/(?<=[.!?])\s+/);
+        const cut = reply.split('\n').map((l) => (!sents(l).some(same) ? l : sents(l).filter((sn) => !same(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (cut && cut !== reply) { reply = cut; meta.serveTimeRepeat = true; }
       }
     }

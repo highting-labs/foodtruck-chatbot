@@ -1234,4 +1234,13 @@ test('대략 금액 답: "안팎"으로 바꾼 금액은 정해진 표기로, �
   const keep = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
     script: [tool('calculate_quote', BASIC200), text('대략 80만 원(확정 전)이에요. 배식 시간 14:00~17:00을 바꾸시려면 말씀해 주세요.')] });
   assert.match(keep.reply, /배식 시간 14:00~17:00을 바꾸시려면/);
+  // 금액이 같이 든 배식 문장은 남기고, 앞에 다른 숫자가 붙은 금액("180만 원 정도")은 바꾸지 않음(리뷰 #231)
+  const amt = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('배식 시간 14:00~17:00 기준으로 대략 80만 원(확정 전)이에요. 큰 행사는 180만 원 정도 들기도 해요.')] });
+  assert.match(amt.reply, /배식 시간 14:00~17:00 기준으로 대략 80만 원\(확정 전\)이에요\./);
+  assert.doesNotMatch(amt.reply, /\d대략/);
+  // 같은 줄에 금액 문장이 이어져도 앞 답과 같은 배식 시간 문장만 뺌
+  const line = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
+    script: [tool('calculate_quote', BASIC200), text('배식 시간은 14:00~17:00로 잡았어요. 대략 80만 원(확정 전)이에요.')] });
+  assert.equal(line.reply.split('\n')[0], '대략 80만 원(확정 전)이에요.');   // 계산기에 없는 "180만 원" 문장은 기존 보정이 빼고, 숫자가 "1대략 80만"으로 깨지지 않음
 });
