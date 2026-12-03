@@ -16,7 +16,7 @@ const tools = [
             type: 'object',
             properties: {
               name: { type: 'string', description: '현재 메뉴판의 메뉴 이름 (예: 감자핫도그, 베이직세트(커피음료 7종))' },
-              servings: { type: 'number', description: '인분 수' },
+              servings: { type: 'number', description: '인분 수(1인분당 제공 개수와 구분. 군밤 5개씩 400인분은 400. 제공 개수 비례 단가는 실제 사용자 발화와 메뉴판 ea 표기로 서버가 계산)' },
             },
             required: ['name', 'servings'],
           },
