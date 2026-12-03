@@ -19,7 +19,7 @@ const SWITCH = /케이터링|말고|아니고|아니라|대신|사실은|다시\
 const hasCue = (texts) => (texts || []).some((t) => CUE.test(String(t || '')));
 
 // 화면이 돌려준 상태 중 견적 상태·물은 조건(허용된 값만). 상태가 없으면 빈 객체
-const QUOTE_STATES = ['ok', 'wait', 'below_minimum', 'below_min_servings', 'unknown_menu', 'drink_basis_unconfirmed'];
+const QUOTE_STATES = ['ok', 'wait', 'below_minimum', 'below_min_servings', 'unknown_menu', 'drink_basis_unconfirmed', 'portion_unconfirmed'];
 const CONDITIONS = ['행사 날짜', '행사 장소 정확한 주소', '배식 시작 시각(기본 제공 3시간)', '전기(220V) 연결 가능 여부'];
 function cleanState(state) {
   if (!state || typeof state !== 'object') return {};
