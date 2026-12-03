@@ -2,6 +2,7 @@
 // 케이터링 메뉴판·가격 도구는 케이터링 문의에만 준다. 그 밖의 유형은 서버가 요청에서 아예 빼서 케이터링 견적으로 돌아갈 수 없게 한다.
 // 가격·요금은 실무가 확정한 기업 렌탈 비용(WRAP_RENTAL)만 둔다. 일반판매·밥차의 비용은 정해진 것이 없어 담당자 확인으로만 연결.
 
+const { PHONE_TEXT } = require('../config/company-contact.js');
 const TYPES = ['catering', 'meal', 'sales', 'rental_event', 'rental_personal', 'vehicle_trade', 'vehicle_build'];
 const LABEL = {
   catering: '케이터링', meal: '밥차', sales: '일반판매(방문객 직접 구매)', rental_event: '행사·기업 목적 차량 렌탈',
@@ -88,11 +89,19 @@ const SERVE = /(학생|아이|어린이|직원|임직원|사원|참석자|참가
 // 밥차라고 분명히 말한 문의, "차량만·트럭만·차만 대여"처럼 차량만 빌리려는 문의는 규칙으로 정하지 않고 분류(또는 목적 확인)로 넘김(리뷰 #107-3)
 const CATERING_PURPOSE = (s) => { s = String(s || ''); return FOOD.test(s) && SERVE.test(s) && !/판매|팔|구매|사\s?먹|장사|창업|수익|저희\s?(제품|상품)|자체\s?(제품|상품)|브랜드\s?(제품|상품)|밥차|(차량|트럭|차)\s?만/.test(s); };
 
+// 기업이 자체 상품을 홍보·판매하려는 팝업 문의는 기업 팝업·렌탈(12-02 챗봇 강화 확정 정책). 실제 문의: "팝업트럭 관련 견적 … 자사 제품을 판매하는 데 하루당 견적"
+// — '팝업'이 단서 목록에 없어 분류 없이 케이터링 견적(최소 음식값)으로 가던 일. 참석자에게 음식을 제공하는 목적(CATERING_PURPOSE)은 케이터링 그대로
+// "저희 상품"만으로는 개인 장사일 수 있어 정하지 않음(목적 확인 흐름 그대로) — 회사·브랜드 제품임이 드러날 때만
+const OWN_GOODS = /(자사|당사|기업|회사|브랜드)\s?(?:의\s?)?(제품|상품|굿즈|신제품|신상품)/;
+const POPUP_RENTAL = (s) => { s = String(s || ''); if (CATERING_PURPOSE(s)) return false;
+  return (/팝업|pop-?up/i.test(s) && /판매|팔|홍보|프로모션|렌탈|렌트|대여|빌리|빌려|하루당|1일당|일당/.test(s)) || (OWN_GOODS.test(s) && /판매|팔|홍보|프로모션/.test(s)); };
+
 function plan(userTexts, state) {
   const last = String(userTexts[userTexts.length - 1] || '');
   const cur = stateType(state);
   if (!cur && CATERING_PURPOSE(last) && !(userTexts.length > 1 && hasCue(userTexts.slice(0, -1)))) return { need: false, keep: 'catering', rule: 'catering_purpose' };
   if (cur !== 'catering' && (cur || hasCue(userTexts)) && CATERING_ASK(last)) return { need: false, keep: 'catering', rule: 'catering_ask' };   // 상태가 없는 화면(대화 전체로 다시 판정)에도 같은 규칙
+  if ((!cur || cur === 'unclear' || cur === 'sales') && POPUP_RENTAL(last)) return { need: false, keep: 'rental_event', rule: 'popup_rental' };
   if (cur && cur !== 'unclear') {
     const again = cur === 'catering' ? CUE.test(last) : (SWITCH.test(last) || (CLOSED.includes(cur) && CUE.test(last)));
     return again ? { need: true, keep: cur } : { need: false, keep: cur };
@@ -176,7 +185,7 @@ const COMMON = `당신은 푸드트럭하우스 상담 챗봇입니다. 정중�
 - 이미 접수된 손님에게는 앞서 받은 행사 정보를 다시 나열하지 않습니다. 손님이 묻는 것(예: 비용)에만 답하고, 바뀐 내용이 있으면 바뀐 것만 짧게 확인합니다.
 - ★ 연락처를 받아 submit_lead로 접수하기 전에는 "접수했어요"·"접수해 두었어요"라고 말하지 않습니다("확인했어요"·"정리했어요"로). 접수 표시는 서버가 붙입니다.
 - 가능 여부·차량 배정·날짜 확정을 약속하지 않습니다. "담당자가 검토 후 연락드려요"로 안내합니다.
-- 내부 도구 이름, 분류 이름(코드)은 손님에게 말하지 않습니다. 대표번호는 손님이 전화를 원할 때만 1877-6901.
+- 내부 도구 이름, 분류 이름(코드)은 손님에게 말하지 않습니다. 대표번호는 손님이 전화를 원할 때만 ${PHONE_TEXT}.
 - 손님이 영어 등 외국어로 말하면 그 언어로 답합니다.
 - 답하기 전에 note_inquiry로 지금까지 들은 정보를 전부 넘기고, 결과의 안내(아직 없는 정보·다음 할 일)대로 답합니다.
 - 연락처(전화번호 또는 이메일)를 받으면 submit_lead로 접수합니다. 성함을 모르면 contactName은 "미기재". note에는 손님이 말한 특이사항만 적습니다(상담 정보는 서버가 붙임). 접수한 뒤에는 "담당자가 검토 후 연락드릴게요"로 마무리합니다.`;
@@ -209,6 +218,10 @@ const TYPE_GUIDE = {
 - 비용(12-02 실무 확정, 이슈 #135): 차량 렌탈은 1일 ${WRAP_RENTAL.day}, 차량 랩핑을 원하면 랩핑 비용 ${WRAP_RENTAL.wrap}이 따로 듭니다. 비용을 물으면 이 두 가지만 그대로 안내하고, 날짜 수·차량 대수를 곱한 합계는 계산하지 않습니다. 두 금액은 부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로 붙는다고 안내합니다(12-02 실무 확정 — 부가세를 더한 금액도 계산하지 않음). 기업 렌탈에는 출장비가 붙지 않습니다(12-02 실무 확정 — 출장비를 물으면 "렌탈에는 출장비가 따로 붙지 않아요"). 여러 날·여러 대 적용과 장기 계약 조건은 "담당자가 조건을 확인해서 안내드려요"로 답합니다.
 - 랩핑을 하려면 최소 ${WRAP_RENTAL.leadWeeks}주 전에 연락 주셔야 합니다(12-02 실무 확정 — 랩핑 없는 렌탈에는 이 기한을 말하지 않음). 랩핑 비용을 안내할 때 함께 말하고, 랩핑을 원하는데 행사일이 ${WRAP_RENTAL.leadWeeks}주가 안 남았으면 진행 가능 여부는 담당자가 확인한다고 안내합니다(가능·불가를 정하지 않음).
 - 브랜드 컬러 차량·현수막·랩핑 차량 사례를 보고 싶어 하면 [푸드트럭하우스 블로그](https://blog.naver.com/qnehdtksjw)를 드립니다. 렌탈 소개서·랩핑 사례 사진은 아직 없으니 보내거나 있다고 말하지 않습니다.
+- ★ 기업이 자체 상품을 홍보·판매하는 팝업도 이 상담입니다(12-02 확정). 케이터링 견적·메뉴·최소 주문 금액(음식값)은 이 상담에 해당하지 않으니 말하지 않습니다.
+- 행사 날짜·장소가 미정이어도 상담 접수가 됩니다. 손님이 미정이라고 하면 "미정"으로 받고 다시 묻지 않습니다.
+- 대략적인 진행 과정을 물으면 진행 단계 목록은 직접 쓰지 않습니다(서버가 정해진 세 단계 — 상담 접수 → 담당 매니저 연락 → 비용 안내 — 를 붙임). 다른 질문에만 답하고, 그 밖의 단계·기간은 지어내지 않습니다.
+- 담당 매니저 이름·전화번호, 소개서 링크, "몇 분 안에 연락" 같은 연락 시간 약속은 직접 쓰지 않습니다(서버가 운영 설정과 실제 접수 결과대로 붙임).
 - 개인 창업·개인 판매 목적의 렌탈은 이 안내 대상이 아닙니다(별도 유형).
 - 정보가 모이면 연락처를 받아 접수합니다.`,
   meal: `# 밥차 상담
@@ -250,7 +263,7 @@ const UNCLEAR_SYSTEM = `당신은 푸드트럭하우스 상담 챗봇입니다. 
 - 두세 문장 이내로 답합니다.`;
 
 // 케이터링이 아닌 답에 나오면 안 되는 것 — 서버가 마지막에 그 줄을 뺌
-const CATERING_LEAK = /\/menu-[a-z-]+\.jpg|\*\*\s?(합계|Total)|\d[\d,]*\s?원\s?×|×\s?\d+\s?(인분|잔)|(실속|간편|베이직|클래식)\s?세트|1잔\s?[\d,]+\s?원|인분당\s?[\d,]+\s?원/i;
+const CATERING_LEAK = /\/menu-[a-z-]+\.jpg|최소\s?(?:주문|진행)\s?금액|음식값|\*\*\s?(합계|Total)|\d[\d,]*\s?원\s?×|×\s?\d+\s?(인분|잔)|(실속|간편|베이직|클래식)\s?세트|1잔\s?[\d,]+\s?원|인분당\s?[\d,]+\s?원/i;
 function stripCatering(reply, type) {
   let hit = false;
   const out = String(reply || '').split('\n').filter((l) => {
@@ -269,8 +282,8 @@ function askedPurpose(botTexts) {
 }
 function afterAskType(userTexts) {
   const s = (userTexts || []).join(' ');
-  return /렌탈|렌트|대여|빌리|빌려|(차량|트럭|차)\s?만|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s) ? 'rental_event' : null;
+  return (/렌탈|렌트|대여|빌리|빌려|(차량|트럭|차)\s?만|\brent/i.test(s) && /회사|기업|브랜드|홍보|팝업|프로모션|행사|company|brand|event|promotion|pop-?up/i.test(s)) || POPUP_RENTAL(s) ? 'rental_event' : null;
 }
 
-module.exports = { askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
+module.exports = { POPUP_RENTAL, askedPurpose, afterAskType, cleanState, CONDITIONS, CATERING_ASK, TYPES, LABEL, CLOSED, COLLECT, CUE, hasCue, stateType, plan, classifyRequest, parseType, SLOTS, slotLabels, missingSlots, slotLines,
   inquiryTools, systemFor, CLOSE_TEXT, CLOSED_SYSTEM, ASK_PURPOSE, UNCLEAR_SYSTEM, stripCatering, withRentalLeadTime, WRAP_RENTAL };

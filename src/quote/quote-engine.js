@@ -11,23 +11,24 @@ const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
 
 // 도시/키워드 → 출장비 지역(메뉴판 '출장비' 이름과 같아야 함)
 const ISLANDS = '제주·섬지역권';
+const GYEONGGI_ESTIMATE = '경기권(임시)';
 const REGION_KEYWORDS = {
   "서울·경기남부": ["서울","수원","성남","용인","화성","안양","평택","광명","과천","의왕","군포","안산","오산","시흥","부천","안성","하남","이천","여주","분당","판교","강남","서초","송파","강동","마포","영등포","여의도","용산","종로","중구","성동","성수","광진","동대문","성북","강북","도봉","노원","은평","서대문","양천","강서","구로","금천","관악","동작","잠실","광교","동탄","위례"],
   "경기북부·외곽": ["고양","일산","파주","의정부","남양주","구리","양주","동두천","포천","연천","가평","양평","김포","인천","송도","청라","영종","부평","계양","검단"],
   "천안·아산": ["천안","아산"],
-  "충청도권": ["충청","청주","대전","세종","충주","제천","공주","논산","서산","당진","보령","홍성","충남","충북"],
+  "충청도권": ["충청","청주","대전","세종","충주","제천","공주","논산","서산","당진","보령","홍성","충남","충북","충청남도","충청북도"],
   "강원도권": ["강원","춘천","원주","강릉","속초","동해","삼척","태백","정선","평창","홍천","횡성"],
-  "전라북도권": ["전북","전주","익산","군산","정읍","남원","김제","완주"],
-  "전라남도권": ["전남","광주","목포","여수","순천","나주","광양","무안"],
-  "경상북도권": ["경북","대구","포항","경주","구미","안동","김천","영주","경산","칠곡"],
-  "경상남도권": ["경남","부산","울산","창원","김해","진주","양산","거제","통영","밀양","마산"],
+  "전라북도권": ["전북","전라북도","전주","익산","군산","정읍","남원","김제","완주"],
+  "전라남도권": ["전남","전라남도","광주","목포","여수","순천","나주","광양","무안"],
+  "경상북도권": ["경북","경상북도","대구","포항","경주","구미","안동","김천","영주","경산","칠곡"],
+  "경상남도권": ["경남","경상남도","부산","울산","창원","김해","진주","양산","거제","통영","밀양","마산"],
   [ISLANDS]: ["제주","서귀포","울릉","독도"],
 };
 // 이름에 다른 지역 글자가 섞여 키워드로 잘못 잡힐 수 있는 행사장 → 실제 소재 시(근거 있는 매핑만, 4차 검수 TC-03). 키워드보다 먼저 봄
 // 예: 강남대학교는 서울 강남이 아니라 경기 용인시 기흥구에 있음
 const VENUE_CITY = { '강남대학교': '용인', '강남대': '용인' };
 const SHARED_DISTRICTS = new Set(['중구', '강서']);
-const PROVINCE_WORDS = new Set(['충청', '충남', '충북', '강원', '전북', '전남', '경북', '경남']);   // 도 이름 — 도시 이름보다 뒤로   // 서울·부산·인천 등에서 겹치는 이름으로 권역을 정하지 않는다.
+const PROVINCE_WORDS = new Set(['충청', '충남', '충북', '강원', '전북', '전남', '경북', '경남', '전라북도', '전라남도', '경상북도', '경상남도', '충청남도', '충청북도']);   // 도 이름 — 도시 이름보다 뒤로   // 서울·부산·인천 등에서 겹치는 이름으로 권역을 정하지 않는다.
 function resolveRegion(travel, input) {
   if (!input) return null;
   const text = String(input).trim();
@@ -53,11 +54,11 @@ function resolveRegion(travel, input) {
       else best = { group, index, length: word.length };
     }
   }
-  return (best || bestProv)?.group ?? null;
+  return (best || bestProv)?.group ?? (/경기(?:도|권)(?=$|[^가-힣]|은|는|이|가|을|를|에|에서|으로|내|쪽|지역)/.test(text) ? GYEONGGI_ESTIMATE : null);
 }
 
 function travelFee(travel, group) {
-  const amount = travel[group];
+  const amount = travel[group === GYEONGGI_ESTIMATE ? '서울·경기남부' : group];
   return group && group !== ISLANDS && Number.isSafeInteger(amount) && amount >= 0 ? amount : null;
 }
 
@@ -140,6 +141,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   }
   const group = resolveRegion(data.travel, region);
   const fee = travelFee(data.travel, group);
+  const travelEstimated = group === GYEONGGI_ESTIMATE && fee !== null;
   const sides = {}; (Array.isArray(sideBanners) ? sideBanners : []).forEach(k => { if (k === '좌' || k === '우') sides[k] = true; });   // 좌·우는 1장당 출력물 가격 × 차량 대수
 
   // 4) 빠른 견적과 같은 계산
@@ -173,12 +175,12 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   const notes = [];
   const won0 = (n) => Math.round(n).toLocaleString('ko-KR');
   // 현수막: 아직 위치를 안 물어봤으면(넣지 않음) 한 번 묻게 — 좌·우·X배너는 1장당 가격을 함께 알림
-  if (!Array.isArray(sideBanners)) notes.push(`[봇에게] 현수막 위치를 아직 안 물어봤어요 — 현수막 설명(사진은 서버가 붙임) 후 '상단·중앙은 서비스로 들어가요. 좌·우 옆면은 따로 요청이 없으면 기본 디자인 현수막이 붙어요. 좌·우 옆면이나 X배너에도 행사 문구로 따로 제작하실 생각 있으세요? 따로 제작은 1장당 ${won0(data.fees.print || 0)}원이에요.'를 한 번 물어보세요('부가세 별도'라는 말은 붙이지 말 것). 따로 제작한 좌·우가 무료·서비스가 된다는 말은 하지 말 것. 답을 받으면 sideBanners(따로 제작하면 ['좌','우'], 기본 디자인으로 두면 [])로 다시 계산. 한 번 물었는데 답이 없으면 sideBanners:[]`);
+  if (!Array.isArray(sideBanners)) notes.push(`[봇에게] 현수막 위치를 아직 안 물어봤어요 — 상단·중앙 무료, 좌·우 기본 디자인 무료. ${R.sideFree ? '현재 공급가액 기준 좌·우 맞춤도 무료' : `좌·우 맞춤 1장당 ${won0(data.fees.print || 0)}원(좌우 비용 자체를 제외한 공급가액 100만 원 이상이면 무료)`}. X배너는 1장당 ${won0(data.fees.print || 0)}원으로 유료. 희망 위치를 한 번 물어보고 sideBanners를 넣어 다시 계산. 기본 디자인 또는 답이 없으면 []로 계산.`);
   if (Number(serviceHours) && Number(serviceHours) !== RULES.BASE_HOURS && !startTime) notes.push("[봇에게] 배식 시간 길이만 들었어요 — 이 답 맨 끝에 '배식은 몇 시부터 시작할까요?'를 연락처 요청과 함께 꼭 물어보세요(이 문장은 손님에게 그대로 쓰지 말 것)");
   // 배식 시간은 시작만 말하지 말고 시작~끝 범위로(실무자 의견 12-01: "14시"만 받고 14~17시를 다시 짚지 않음)
   if (serveTime) notes.push(`[봇에게] 견적에 배식 시간을 한 줄로 꼭 적으세요: "배식 ${serveTime} (${hoursSaid ? `${serviceHours}시간` : `기본 제공 ${RULES.BASE_HOURS}시간`})" — 시작 시각만 쓰지 말고 이 범위 그대로. submit_lead의 serveTime에도 "${serveTime}"을 넣으세요${hoursSaid ? '' : '. 손님이 끝나는 시각이나 다른 길이를 말하면 그때 그 값으로 다시 계산(임의로 3시간으로 바꾸지 말 것)'}`);
   const sideRows = R.bannerRows.filter(b => b.f === '좌측' || b.f === '우측');
-  if (sideRows.length) { const n = sideRows.length * R.trucks; notes.push(`[봇에게] 손님이 고른 좌·우 현수막은 ${sideRows.map(b => b.f).join('·')} ${sideRows.length}면${R.trucks > 1 ? ` × 차량 ${R.trucks}대 = ${n}장` : ''}, 1장당 ${won0(data.fees.print || 0)}원으로 ${won0(R.bannerCost)}원이 견적에 들어갔어요(costs.좌우현수막) — 견적 줄에 "좌·우 현수막 ${n}장 — ${won0(R.bannerCost)}원"처럼 장수와 함께 그대로 쓰세요(한쪽만이면 '좌측'·'우측'으로). 행사 문구로 따로 제작한 좌·우 현수막은 견적 규모와 상관없이 무료·서비스가 아니에요(상단·중앙은 서비스, 좌·우는 요청이 없으면 기본 디자인)`); }
+  if (sideRows.length) { const n = sideRows.length * R.trucks; notes.push(`[봇에게] 손님이 고른 좌·우 현수막 ${n}장 — ${R.sideFree ? '100만 원 이상 무료 제공(0원)' : `${won0(R.bannerCost)}원`}. 견적에는 이 금액 그대로 표시. X배너는 별도 유료.`); }
   // X배너가 보통보다 많으면(오타·장난 가능) 계산은 하되 개수를 한 번 확인(11-23 실무자 시험: "100개!"를 그대로 받아 출력물만 200만 원)
   if (ex.print > 5) notes.push(`[봇에게] X배너 ${ex.print}개는 보통보다 많아요 — 견적을 보여 주기 전에 "X배너 ${ex.print}개가 맞으신가요?"라고 한 번 확인하세요. 맞다고 하면 그대로 진행`);
   if (vaguePrint) notes.push("[봇에게] 손님이 '출력물'이라고만 해서 X배너 등을 견적에 넣지 않았어요. 답 첫머리에 '상단·중앙 현수막은 기본으로 들어가요(서비스).'를 먼저 말하고, 출력물 안내 그림 ![푸드트럭 현수막 위치 안내](/images/banners/banner-guide-chat.jpg)을 보여 주고 ① 좌·우 옆면 현수막 따로 제작(요청이 없으면 기본 디자인) ② X배너(트럭 옆에 세우는 배너) ③ 컵홀더 로고 스티커 중 무엇을 원하시는지 물어보세요. 답을 받으면 sideBanners·extras로 다시 계산하세요");
@@ -197,9 +199,10 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
   for (const c of milkCheck) notes.push(`[봇에게] 손님이 ${c.set} 기본 구성에 없는 우유 들어간 음료(${c.drinks.join(', ')})를 원해요. 이 세트에서 우유 음료로 바꿀 때 가격은 운영 매니저가 확인해서 안내드려요 — 견적은 기본 가격 그대로 보여 주고, 견적 아래에 "${c.drinks.join('·')} 변경 시 가격은 운영 매니저가 확인해서 안내드려요." 한 줄을 쓰세요. "금액은 그대로예요"라고 말하거나 추가 금액을 만들어 말하지 마세요.`);
   // 지역이나 요금이 미정이면 합계에 포함하지 않았음을 알린다.
   const travelPending = fee === null;
+  if (travelEstimated) notes.push(`경기권 출장비는 ${won0(fee)}원으로 먼저 계산했어요. 정확한 행사 지역에 따라 달라질 수 있어요.`);
   if (!group) notes.push('[봇에게] 행사 지역을 아직 몰라 출장비가 빠진 금액이에요. 합계 줄 바로 아래에 "출장비는 행사 지역을 알려 주시면 더해 드려요(지금 합계에는 출장비가 없어요)." 한 줄을 쓰세요. 지역을 추측해 넣지 마세요.');
   else if (travelPending) notes.push('[봇에게] 이 지역의 출장비는 담당자 별도 확인이며 예상 합계에 미포함이에요. 0원이나 무료로 안내하지 마세요.');
-  const travelSummary = !group ? '출장비는 지역 확인 후 더해져요, ' : travelPending ? '출장비 별도 확인·합계 미포함, ' : '';
+  const travelSummary = !group ? '출장비는 지역 확인 후 더해져요, ' : travelPending ? '출장비 별도 확인·합계 미포함, ' : travelEstimated ? '경기권 출장비 임시 적용, ' : '';
 
   // 합계 줄은 여기서 글로 만들어 넘김 — 모델이 total(부가세 포함)을 합계로 쓰거나 범위로 안내하던 일 막기
   const mode = "fixed";   // 대표 결정(11-26): 범위 없이 정가 한 금액만(보드는 fixed면 subtotal을 씀)
@@ -208,6 +211,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     status: "ok", capacity: capacity ? capacity.level : undefined,
     ...(extraAsked.length ? { extraMenus: extraAsked } : {}),
     ...(milkUpgrade.length ? { milkUpgrade } : {}), ...(milkCheck.length ? { milkCheck } : {}),   // 우유 음료 변경(위 세트 가격 적용 / 운영 매니저 확인)
+    ...(travelEstimated ? { travelEstimated: true } : {}),
     ...(travelPending ? { travelPending: true } : {}),   // 출장비 미포함(지역 또는 요금 확인 전)
     ...(ownGenerator === true ? { ownGenerator: true } : {}),   // 손님이 발전기 직접 준비(대여료 없음)
     mode,
@@ -219,6 +223,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     items: R.items.map(i => { const p = priced.find(x => x.name === i.label); return Object.assign({ name: i.label, unitPrice: i.price, servings: i.qty, amount: i.amount }, p && p.contents ? { contents: p.contents } : {}); }),
     foodValue: R.food,   // 음식값(메뉴 합계) — 최소 주문 금액 맞춤이 붙었을 때 담당자 문자에 씀
     costs: { 최소주문맞춤: R.topUp, 출장비: R.travel, 자가발전기: R.gen, 추가시간: R.overFee, X배너: R.xb, 스티커: R.stk, 섹터이동: R.sector, 모니터: R.monitor, 실내부스: R.booth, 좌우현수막: R.bannerCost },
+    bannerFree: R.sideFree,
     banners: R.bannerRows, sideBannersWanted: (Array.isArray(sideBanners) ? sideBanners : []),
     subtotal: R.subtotal,
     serveTime, serveHours: serviceHours, serveHoursDefault: !hoursSaid,   // 배식 시간 범위(시작 시각을 알 때)·길이·기본 3시간 적용 여부 — 접수 데이터와 맞춤

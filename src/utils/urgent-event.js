@@ -1,3 +1,4 @@
+const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // UTC 날짜 연산으로 한국 시간의 달력 날짜만 비교한다.
@@ -35,8 +36,8 @@ function urgentEventDays(text, now = Date.now()) {
 
 const PROMPT = '[봇에게] 이번 행사는 한국 시간 기준 오늘·내일·모레에 해당하는 급건이에요. 기존대로 계산 가능한 견적을 안내하고 상담을 접수하세요. 견적이나 차량 여유 조회만으로 일정 가능·불가, 출력물 제작 가능·불가를 확약하지 마세요. 대표번호와 제작 제한 가능성은 서버가 별도로 안내합니다.';
 const GUIDANCE = {
-  ko: '가까운 일정이라 진행 가능 여부는 대표번호 **1877-6901**로 확인해 주세요. 현수막 등 맞춤 출력물은 제작이 어려울 수 있어요.',
-  en: 'For this short-notice event, please call **1877-6901** to check availability. Custom printed materials such as banners may be difficult to produce in time.',
+  ko: `가까운 일정이라 진행 가능 여부는 대표번호 **${PHONE_TEXT}**로 확인해 주세요. 현수막 등 맞춤 출력물은 제작이 어려울 수 있어요.`,
+  en: `For this short-notice event, please call **${PHONE_TEXT}** to check availability. Custom printed materials such as banners may be difficult to produce in time.`,
 };
 
 function withUrgentEventGuidance(reply, english) {
@@ -46,7 +47,7 @@ function withUrgentEventGuidance(reply, english) {
   const bareCommitment = /^(?:네,?\s*)?(?:(?:불)?가능(?:합니다|해요)|불가입니다)[.!]?$/;
   const clean = reply.split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sentence) => {
     const text = sentence.trim();
-    return !text.includes('1877-6901') && !commitment.test(text) && !bareCommitment.test(text) && (!text || !notice.includes(text));
+    return !COMPANY_PHONE_RE.test(text) && !commitment.test(text) && !bareCommitment.test(text) && (!text || !notice.includes(text));
   }).join(' ')).join('\n').trim();
   return [clean, notice].filter(Boolean).join('\n\n');
 }

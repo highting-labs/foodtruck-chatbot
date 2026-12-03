@@ -9,7 +9,7 @@ const { fixWeekdays } = require('./text-fixes.js');
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
-const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK } = require('./banner-examples.js');
+const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
 const { alignQuotedTravel } = require('./catering-info.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
@@ -126,6 +126,13 @@ async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, la
     if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
     if (inqType === 'catering' && !english && (asked || (firstQuote && !hadEx))) {
       reply = reply.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
+      // 손님이 현수막을 물으면 무료 제공 / 추가 제작 / 견적서 발행 정보로 나눈 안내를 사진 위에(12-02 챗봇 강화). 무료 여부는 실제 견적 결과대로
+      if (asked) {
+        const free = sideFreeFrom(calcs, messages);
+        reply = reply.split('\n').filter((l) => !/^상단·중앙 현수막은 기본으로 들어가요\(서비스\)\.?$/.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        reply += '\n\n' + bannerGuide({ print: ((await getMenuData()).fees || {}).print, free, askInfo: !leadKind && !/연락처|성함/.test(reply) });   // 이미 연락처를 묻는 답(연락처 카드 단계)이면 발행 정보 칸은 빼서 두 번 묻지 않게
+        meta.bannerGuide = free === null ? 'no_quote' : free ? 'free' : 'paid';
+      }
       reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
     }
   }

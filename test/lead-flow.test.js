@@ -103,7 +103,7 @@ test('견적: 전기가 없으면 자가발전기 비용이 붙고, 말하지 �
   assert.equal(off.subtotal - none.subtotal, off.costs.자가발전기);
 });
 
-// 좌·우 추가 현수막: 1장당 20,000원 × 차량 대수, 견적 규모와 상관없이 과금(2026-12-01 확정)
+// 좌·우 추가 현수막: 1장당 20,000원 × 차량 대수, 100만 원 미만일 때 과금(2026-12-02 확정)
 test('현수막: 차량 1대 — 좌측만·우측만 20,000원, 양쪽 40,000원, 고르지 않으면 0원', async () => {
   const none = await calculateQuote(Object.assign({}, BASIC200, { sideBanners: [] }));
   for (const [sides, cost] of [[['좌'], 20000], [['우'], 20000], [['좌', '우'], 40000]]) {
@@ -123,7 +123,7 @@ test('차량: 커피 300잔 + 츄러스 300인분도 차량 1대 기준 — 출�
   assert.equal(q.status, 'ok');
   assert.equal(q.trucks, 1);
   assert.equal(q.costs.출장비, one.costs.출장비);   // 인분이 600이어도 1대분
-  assert.equal(q.costs.좌우현수막, 40000);
+  assert.equal(q.costs.좌우현수막, 0);
   assert.ok(!q.notes.some((n) => /차량 2대/.test(n)));
   const big = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 1000 }], region: '강남구' });
   assert.equal(big.trucks, 1);
@@ -132,7 +132,7 @@ test('차량: 커피 300잔 + 츄러스 300인분도 차량 1대 기준 — 출�
 
 test('차량: 대수가 정해진 계산은 현수막·출장비가 대수만큼(#78 연동 유지) — 2대 한쪽 40,000원, 양쪽 80,000원', () => {
   const { calc } = require('../src/quote/quote-calc.js');
-  const base = { items: [{ name: 'A', price: 3500, qty: 500 }], region: '강남구', travel: { 강남구: 100000 } };
+  const base = { items: [{ name: 'A', price: 3000, qty: 200 }], region: '강남구', travel: { 강남구: 100000 } };
   const one = calc(Object.assign({}, base, { trucks: 2, sides: { 우: true } }), { print: 20000 });
   const both = calc(Object.assign({}, base, { trucks: 2, sides: { 좌: true, 우: true } }), { print: 20000 });
   assert.equal(both.trucks, 2);
@@ -183,18 +183,18 @@ test('할인·차량: 담당자 알림에 할인 검토 대상·증차 확인이
   assert.equal(r.leads[0].fields.computed.trucks, 1);
 });
 
-test('현수막: 고액 견적(100만 원 이상)도 좌·우는 무료가 아님', async () => {
+test('현수막: 고액 견적(100만 원 이상) 좌·우 무료', async () => {
   const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 400 }], region: '강남구', sideBanners: ['좌', '우'] });
   assert.ok(q.foodValue >= 1000000);
-  assert.equal(q.costs.좌우현수막, 40000);
-  assert.ok(q.banners.filter((b) => /측/.test(b.f)).every((b) => b.free === false && b.amount === 20000));
+  assert.equal(q.costs.좌우현수막, 0);
+  assert.ok(q.banners.filter((b) => /측/.test(b.f)).every((b) => b.free === true && b.amount === 0));
   assert.ok(!JSON.stringify([q.notes, q.benefits]).includes('좌·우도 서비스'));
   assert.ok(!(q.benefits || []).some((b) => /현수막/.test(b)));
 });
 
 test('현수막: 금액 계산식 — 차량 1~3대 × 좌/우/양쪽', () => {
   const { sideBannerCost, RULES } = require('../src/quote/quote-calc.js');
-  assert.equal(RULES.SIDE_FREE, undefined);
+  assert.equal(RULES.SIDE_FREE, 1000000);
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(1, t, 20000)), [20000, 40000, 60000]);
   assert.deepEqual([1, 2, 3].map((t) => sideBannerCost(2, t, 20000)), [40000, 80000, 120000]);
   assert.equal(sideBannerCost(0, 3, 20000), 0);
@@ -464,6 +464,16 @@ test('최소 수량 안내: 손님이 최소를 물었거나 메뉴별 최소보
   assert.match(few.reply, /50인분부터/);
   const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
   assert.equal(q.status, 'below_minimum');   // 여러 메뉴 각 50인분은 자동 확정되지 않음 — 동의 전에는 금액을 더하지 않음
+});
+
+test('최소 수량 안내: 계산 전이라도 손님이 메뉴별 최소보다 적게 말했으면 이유 문장을 남김 — "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)', async () => {
+  const ask = '다음주 수요일은 **12월 9일(수)**로 잡았어요. 연세대학교, 13시 시작으로 진행할게요.\n\n견적을 내려면 두 가지만 확인해 주세요.\n\n1. **커피 세트**: 아래 중 어느 것으로 하실지 골라 주세요.\n- 실속(2종) 1잔 3,000원\n- 간편(4종) 1잔 3,300원\n\n2. 츄러스는 50인분부터 주문할 수 있어요. 50인분으로 계산해 볼까요?';
+  const r = await run({ messages: [{ role: 'user', content: '커피츄러스할게요' }, { role: 'assistant', content: '인분 수를 알려 주세요.' }, { role: 'user', content: '커피100인분 츄러스 30인분\n다음주수요일\n연세대학교\n1시' }], script: [text(ask)] });
+  assert.match(r.reply, /츄러스는 50인분부터 주문할 수 있어요\. 50인분으로 계산해 볼까요\?/);
+  assert.ok(!r.meta.perMenuMinGuard);
+  // 최소보다 적게 말하지 않은 손님에게 먼저 꺼낸 최소 수량 문장은 그대로 뺌
+  const many = await run({ messages: [{ role: 'user', content: '커피 100인분 츄러스 100인분 견적 부탁해요' }], script: [text('커피와 츄러스 모두 가능해요. 츄러스는 50인분부터 주문할 수 있어요.')] });
+  assert.ok(!/50인분/.test(many.reply));
 });
 
 // ───────── 연락처 판정 ─────────

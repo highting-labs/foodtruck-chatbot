@@ -2,7 +2,7 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
 const { drinkRequest, STD_DRINK_COUNTS, milkWish } = require('./request-parsers.js');
-const { calculateQuote } = require('../quote/quote-engine.js');
+const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
 
 // handler의 도구 실행(runTool) 중 calculate_quote 분기. 손님 말과 직전 상태로 모델이 넣은 값을 바로잡고 계산기를 부른다.
@@ -11,6 +11,18 @@ const { roughAmount, COND_ASKED } = require('./contact-card.js');
 async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boothRefused, calcs, cardShown, condUnknown, english, gate, inState, indoorSaid, lastUser, messages, meta, ownGenSaid, powerState, req, timeState, tu, userAll }) {
   let out;
   const cin = Object.assign({}, tu.input, tu.input && tu.input.eventDate ? { eventDate: fixPastDate(tu.input.eventDate).date } : {});   // 지난 날짜면 다음 해로(날짜 여유 조회용)
+  // 도 단위 지역을 확실히 말했지만 모델이 region을 비운 경우만 보완한다.
+  // 여러 지역·비교·부정·출발지와 혼동될 표현은 기존 확인 흐름으로 둔다.
+  if (!String(cin.region || '').trim() || /^(미정|확인\s*중|모름|unknown)$/i.test(String(cin.region).trim())) {
+    const ut = String((lastUser && lastUser.content) || '').trim();
+    const hits = [...new Set(ut.match(/전라남도|전라북도|경상남도|경상북도|충청남도|충청북도|강원도|경기도|경기권|전남|전북|경남|경북|충남|충북/g) || [])];
+    const known = hits.length === 1 && hits[0];
+    const eventContext = known && (ut === known || new RegExp(known + '(?:에서|에(?:서)?\\s*행사|\\s*(?:지역|권역|행사|주소))').test(ut) || new RegExp('(?:행사\\s*지역|행사\\s*장소|지역|장소)\\s*(?:은|는|이|가|:)?\\s*' + known).test(ut));
+    if (eventContext && !/말고|아니|대신|비교|출발|본사|거주|어디|또는|혹은|여러\s*(?:곳|지역)|\d+\s*(?:곳|개\s*장소)/.test(ut) && resolveRegion({}, known) === resolveRegion({}, ut)) {
+      cin.region = known;
+      meta.provinceRegionGuard = known;
+    }
+  }
   // 최소 주문 금액 맞춤은 손님 동의가 있어야 함: 앞선 답에서 맞춤을 물어본 적이 없으면 동의로 보지 않음(모델이 혼자 true를 넣는 것 막기)
   // 현수막을 물은 적도, 손님이 말한 적도 없는데 모델이 넣은 좌·우 현수막 값은 뺌 → 담당자 알림에 "확인 필요"로 남고 챗봇이 한 번 묻게(11-27: 묻지 않고 "상단·중앙만"으로 접수됨)
   // 손님이 허가·승인·미정 이야기를 한 적이 없는데(예: 학교 이름만 말함) 모델이 넣은 '허가필요'는 뺌 — 학교라는 이유만으로 허가 안내가 반복되던 일(이슈 #86)
