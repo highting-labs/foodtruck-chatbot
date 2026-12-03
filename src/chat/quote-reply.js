@@ -25,9 +25,20 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
   detail.splice(quote.items.length, 0, ...contents);
   const wish = defaults.length ? [] : notes.filter((line) => /^\s*희망 구성:/.test(line));
   const block = [...detail, ...wish, total];
-  if (start < 0) return [lines.filter((line) => !notes.includes(line)).join('\n').trim(), block.join('\n')].filter(Boolean).join('\n\n');
-  const tail = lines.slice(start).filter((line) => !isPriceLine(line) && !notes.includes(line));
-  return [...lines.slice(0, start).filter((line) => !notes.includes(line)), ...block, ...tail].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const out = start < 0
+    ? [lines.filter((line) => !notes.includes(line)).join('\n').trim(), block.join('\n')].filter(Boolean).join('\n\n')
+    : [...lines.slice(0, start).filter((line) => !notes.includes(line)), ...block, ...lines.slice(start).filter((line) => !isPriceLine(line) && !notes.includes(line))].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return picsAfterTotal(out);
 }
 
-module.exports = { withQuoteDetails };
+// 견적 답의 사진(메뉴판 등)은 합계 아래로 — 사진 묶음이 견적 명세보다 위에 크게 뜨던 일(v8 TC-07 견적 명세·사진 순서)
+const IMG_LINE = /^\s*!\[[^\]]*\]\([^)\s]+\)\s*$/;
+function picsAfterTotal(text) {
+  const ls = text.split('\n'), ti = ls.findIndex((l) => TOTAL.test(l) && /합계|Total/i.test(l));
+  if (ti < 0 || !ls.slice(0, ti).some((l) => IMG_LINE.test(l))) return text;
+  const imgs = ls.slice(0, ti).filter((l) => IMG_LINE.test(l));
+  const rest = ls.filter((l, i) => !(i < ti && IMG_LINE.test(l)));
+  return (rest.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n\n' + imgs.map((l) => l.trim()).join('\n')).trim();
+}
+
+module.exports = { withQuoteDetails, picsAfterTotal };

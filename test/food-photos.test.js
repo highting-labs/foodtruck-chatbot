@@ -79,3 +79,38 @@ test('메뉴 이름이 없으면 붙이지 않음', async (t) => {
   assert.equal(reply, text);
   assert.equal(meta.foodPhotos, undefined);
 });
+
+// ───────── v8 TC-07: 음식 사진 안내 문구·메뉴판 반복·견적 명세와 사진 순서 ─────────
+const SNACK = '![간식·분식·디저트 메뉴판](/images/menus/menu-snack-chat.jpg)';
+test('v8 TC-07: 이미 본 메뉴판은 음식 사진을 물을 때 다시 붙이지 않음, 메뉴판을 다시 달라면 다시', async (t) => {
+  const prev = [{ role: 'user', content: '간식 메뉴 뭐 있어요?' }, { role: 'assistant', content: '간식 메뉴판이에요.\n\n' + SNACK }];
+  const r = await polish(t, '떡볶이는 이렇게 나가요.\n\n' + SNACK, '떡볶이 사진 보여 주세요', prev);
+  assert.ok(r.reply.includes('/images/foods/tteokbokki.webp'));
+  assert.ok(!r.reply.includes('menu-snack-chat.jpg'));
+  const again = await polish(t, '간식 메뉴판 다시 보여 드릴게요.\n\n' + SNACK, '간식 메뉴판 다시 보여 주세요', prev);
+  assert.ok(again.reply.includes('menu-snack-chat.jpg'));
+  const plain = await polish(t, '네, 다시 보여 드릴게요.\n\n' + SNACK, '사진 다시 보여 주세요', prev);   // 메뉴 이름 없이 사진만 다시 → 예전처럼 메뉴판 다시
+  assert.ok(plain.reply.includes('menu-snack-chat.jpg'));
+});
+
+test('v8 TC-07: 음식 사진을 물은 답의 "메뉴판 사진으로 보여 드릴게요"·"실제 사진은 없어요" 문장은 뺌', async (t) => {
+  const { reply, meta } = await polish(t, '떡볶이 사진은 메뉴판 사진으로 보여 드릴게요. 떡볶이는 컵에 담아 1인분씩 나가요.\n실제 사진은 따로 없어요.', '떡볶이 사진 있어요?');
+  assert.doesNotMatch(reply, /메뉴판 사진으로 보여|실제 사진은 따로 없/);
+  assert.match(reply, /떡볶이는 컵에 담아 1인분씩 나가요\./);
+  assert.ok(reply.includes('/images/foods/tteokbokki.webp'));
+  assert.match(reply, /※ 음식 사진은 참고용 이미지예요/);
+  assert.equal(meta.foodPhotoWording, true);
+  // 사진을 묻지 않은 말에는 손대지 않음
+  const keep = '간식 메뉴판으로 보여 드릴게요.';
+  assert.match((await polish(t, keep, '간식 뭐 있어요?')).reply, /간식 메뉴판으로 보여 드릴게요/);
+});
+
+test('v8 TC-07: 견적 답의 사진은 합계 아래로(견적 명세가 사진 묶음보다 먼저)', () => {
+  const { picsAfterTotal } = require('../src/chat/quote-reply.js');
+  const text = '견적이에요.\n\n' + SNACK + '\n\n떡볶이 2,500원 × 100인분 = 250,000원\n**합계 1,320,000원** (부가세 별도)\n\n연락처를 남겨 주세요.';
+  const out = picsAfterTotal(text);
+  assert.ok(out.indexOf('**합계') < out.indexOf('menu-snack-chat.jpg'));
+  assert.ok(out.endsWith(SNACK));
+  const ok = '견적이에요.\n**합계 1,320,000원**\n\n' + SNACK;
+  assert.equal(picsAfterTotal(ok), ok);   // 이미 아래면 그대로
+});
