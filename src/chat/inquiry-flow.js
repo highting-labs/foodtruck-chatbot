@@ -9,6 +9,7 @@ const { todayText, popupContactWhen } = require('../knowledge/runtime-notes.js')
 const { popupBlock, popupShown } = require('../inquiry/popup-contacts.js');
 const { vetContact } = require('../inquiry/contact.js');
 const { handleLead } = require('../notification/lead.js');
+const { gasChanged, withGasNotice } = require('./gas-policy.js');
 const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
@@ -130,7 +131,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
       meta.lead = true; leadKind = input.isUpdate ? 'update' : 'new'; if (alertPending) meta.alertRetry = true;
     }
     // 접수 뒤 손님이 내용을 바꿔 달라고 했는데 모델이 다시 전달하지 않았으면 손님 말 그대로 전달(#79와 같은 안전장치)
-    if (leadBefore && !meta.lead && !resent && looksLikeChange(lastText)) {
+    if (leadBefore && !meta.lead && !resent && (looksLikeChange(lastText) || gasChanged(allUserTexts))) {
       const input = { contactName: '(앞 접수와 같은 손님)', phone: own.phones.length ? own.phones[own.phones.length - 1] : '', email: own.emails[0] || '', note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달)', changes: cleanLeadValue(`손님 말 그대로: ${lastText}`, 200), isUpdate: true, inquiryType: T, inquirySlots: slots };
       const out = await handleLead(input, { botTexts: history, calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
       leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap; meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
@@ -179,6 +180,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   }
   // 기업 팝업·렌탈 새 접수가 담당자에게 실제로 전달됐고 전화번호가 있을 때만 15분 이내 연락 안내(알림 발송 결과와 손님 안내 일치)
   if (T === 'rental_event' && leadKind === 'new' && lstate === 'delivered' && own.phones.length) { reply += '\n\n' + popupContactWhen(requestTime, english); meta.popupContactWhen = true; }
+  if (T !== 'rental_event') reply = withGasNotice(reply, allUserTexts, english, INQ_CARD[lang]);
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;
   const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
@@ -189,7 +191,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
     await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
     return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, state: { type: T } });
   }
-  return res.status(200).json(Object.assign({ reply, usage, state: { type: T } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
+  return res.status(200).json(Object.assign({ reply, usage, state: { type: T, ...(meta.leadSnap ? { snap: meta.leadSnap } : inState.snap ? { snap: inState.snap } : {}) } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
 }
 
 module.exports = { runInquiry };

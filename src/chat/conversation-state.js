@@ -71,7 +71,9 @@ async function readConversation({ req, messages, meta }) {
   const truckN = trucksAsked(userAll);
   const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
   const milkQ = milkQuestion(lastUserText0), milkNow = milkWish([lastUserText0]);
+  const gas = require('./gas-policy.js').gasCondition(messages.filter(m=>m.role==='user').map(m=>m.content));
   const siteNote = [
+    ...(gas === 'no' ? [{ type: 'text', text: '[봇에게] 실제 행사장 가스 사용 불가 조건입니다. 전기 조리 방식만 검토 가능해 메뉴 제한이 있을 수 있고 담당자가 메뉴·장비 및 전기 지원을 확인합니다. 모든 메뉴 가능/진행 확약 금지. 가스 조건만으로 발전기 비용을 변경하지 마세요. 접수 후 새 조건이면 변경 정보를 전달하세요.' }] : []),
     // 우유 음료(12-02): 묻기만 하면 추가 금액이 붙는 세트를 알려 주고 접수·변경 전달은 하지 않음 / 바꾸겠다고 하면 calculate_quote로 다시 계산(테스터 G26-3: 계산 없이 접수만 부름)
     ...(milkQ ? [{ type: 'text', text: '[봇에게] 손님이 우유 들어간 음료를 묻기만 했어요. 세트별 추가 금액 안내 줄은 서버가 답 끝에 붙이니 금액을 직접 쓰지 말고, 바꿀 수 있는지와 바꾸려면 어떤 음료로 할지만 짧게 답하세요. 세트를 바꿔 넣지도, 다른 세트로 바꾸라고 권하지도 마세요(세트 가짓수는 그대로, 1잔 가격만 위 세트 가격). 바꿀지 손님이 정하기 전에는 다시 계산하지 말고, submit_lead도 부르지 마세요.' }] : []),
     ...(!milkQ && milkNow.length ? [{ type: 'text', text: `[봇에게] 손님이 세트 음료를 우유 들어간 음료(${milkNow.join(', ')})로 바꾸고 싶어 해요. 다른 조건은 그대로 두고 calculate_quote를 다시 불러, 그 결과(notes)대로 답하세요. 접수된 대화면 바뀐 견적을 submit_lead로 전달하세요.` }] : []),

@@ -30,7 +30,7 @@ function cleanState(state) {
   // 마지막으로 '전달에 성공한' 정규화 상담 상태(PR #126 코드 검수) — 정해진 칸만, 글자 수 제한·줄바꿈 제거
   if (state.snap && typeof state.snap === 'object') {
     const s = {};
-    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, 300);
+    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'gas', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, 300);
     if (Object.keys(s).length) out.snap = s;
   }
   // 조건별로 서버가 물으라고 한 횟수(사용자 결정 12-01: 2번 물어도 답이 없으면 미정으로 넘김)
