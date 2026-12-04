@@ -260,6 +260,10 @@ async function handleLead(input, ctx = {}) {
   if (!inqT && INDOOR_SAID.test(uAll)) warn.push(`⚠ 실내 행사 — 진행 가능 여부 담당자 확인 · 실내부스 세팅 비용은 행사 1건당 1회 반영(부스 수·일수와 상관없음) · 확인할 것: ${INDOOR_CHECK.join(' / ')}`);
   { const sl = siteSaid(SLOPE_SAID, uAll), en = siteSaid(ENTRY_SAID, uAll);   // "진입 제한 없어요"처럼 없다고 한 말은 경고하지 않음(테스터 #168)
   if (!inqT && (sl || en)) warn.push(`⚠ 배치 조건 언급(${[sl && '경사', en && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`); }
+  // 손님이 말한 현장 조건 원문(이슈 #233): 종류 표시만으로는 높이 2.3m·외부 주차 미정 같은 실제 값이 빠져 담당자가 다시 물어야 했음 → 알림 ⚠ 줄과 특이사항에 그대로
+  // (require를 여기서 — 위 require 줄은 진행 중인 #235와 겹치는 자리)
+  { const sf = inqT ? [] : require('../chat/site-checks.js').siteFacts(ctx.userTexts);
+    if (sf.length) { const line = `현장 조건(손님 말): ${sf.join(' / ')}`; warn.push(`⚠ ${line} — 담당자 현장 확인`); if (!String(p.note || '').includes(line)) p.note = [p.note, line].filter(Boolean).join(' / '); } }
   // 트럭 여러 대 요청(12-02 실무 확정): 챗봇은 1대 기준 견적만 — 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내
   { const tn = inqT ? null : trucksAsked(uAll); if (tn !== null) warn.push(`⚠ 트럭 ${tn ? tn + '대' : '여러 대'} 요청(손님 말) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내`); }
   // 우유 음료 변경(12-02 실무 확정): 실속·간편은 위 세트 가격으로 계산, 베이직·클래식은 가격을 운영 매니저가 정함

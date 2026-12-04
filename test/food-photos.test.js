@@ -20,8 +20,8 @@ async function polish(t, text, user, history = []) {
 }
 
 test('사진 파일이 모두 있고 숯불치킨은 쓰지 않음', () => {
-  assert.equal(FOOD_PHOTOS.length, 96);
-  assert.ok(!FOOD_PHOTOS.some(([id, name]) => id === 'charcoal_chicken' || /숯불치킨/.test(name)));
+  assert.equal(FOOD_PHOTOS.length, 111);   // 12-04 확정 사진(새 16종 더함). 고구마라떼는 12-04 실무 정정으로 신규 공개·추천 제외(이슈 #238)
+  assert.ok(!FOOD_PHOTOS.some(([id, name]) => id === 'charcoal_chicken' || /숯불치킨|고구마라떼/.test(name)));
   for (const [id] of FOOD_PHOTOS) assert.ok(fs.existsSync(path.join(__dirname, '..', 'images', 'foods', id + '.webp')), id);
   assert.equal(FOOD_PHOTOS.filter((r) => r[2]).length, 18);   // 예시 이미지 19종 중 숯불치킨 제외
 });

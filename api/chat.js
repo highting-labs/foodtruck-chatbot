@@ -137,7 +137,7 @@ module.exports = async function handler(req, res) {
     const unitReply = !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus);
     const mixedUnitReply = !unitReply && !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus, { includeOtherTopics: true });
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
-      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, menus: conv.menuData.menus, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if ((unitReply && !alertPending) || (info && !info.mixed && !mixedUnitReply && !(leadBefore && gasChanged(allUserTexts)))) {
       const reply = withGasNotice(unitReply || info.reply, allUserTexts, english);
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, ...(unitReply ? { portionUnitInfo: true } : { cateringInfo: true }) } }).catch(() => {});
@@ -313,7 +313,7 @@ module.exports = async function handler(req, res) {
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
       const { outState } = await buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState });   // 다음 요청용 상담 상태 — src/chat/next-state.js
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림

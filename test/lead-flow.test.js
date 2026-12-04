@@ -955,7 +955,7 @@ test('표준 세트(2·4·7·15종)만 말한 대화에는 음료 구성 확인 
   assert.ok(!r.leads[0].fields.needsCheck.includes('음료 구성'));
 });
 
-test('음료 고르기 버튼: 베이직(7종)에만 뜨고 26종에서 고름, 간편(4종)·실속(2종)에는 안 뜸', async () => {
+test('음료 고르기 버튼: 베이직(7종)에만 뜨고 25종에서 고름(12-04 꿀고구마라떼 제외), 간편(4종)·실속(2종)에는 안 뜸', async () => {
   const ask = (set, line) => run({
     messages: [{ role: 'user', content: set + ' 200잔 강남구 견적 주세요. 010-5555-0199' }],
     script: [tool('calculate_quote', { items: [{ name: set, servings: 200 }], region: '강남구' }),
@@ -963,8 +963,8 @@ test('음료 고르기 버튼: 베이직(7종)에만 뜨고 26종에서 고름, 
   });
   const basic = await ask('베이직세트(커피음료 7종)', '아메리카노·카페라떼·복숭아아이스티·핫초코·유자차·얼그레이밀크티·애플캐모마일');
   assert.equal(basic.body.picker.count, 7);
-  assert.equal(basic.body.picker.options.length, 26);
-  assert.ok(['카라멜마끼아또', '유자차', '핫초코', '말차라떼', '생강레몬티'].every((d) => basic.body.picker.options.includes(d)));
+  assert.equal(basic.body.picker.options.length, 25);
+  assert.ok(['카라멜마끼야또', '유자차', '핫초코', '말차라떼', '생강레몬티'].every((d) => basic.body.picker.options.includes(d)));
   assert.equal((await ask('간편세트(커피음료 4종)', '아메리카노·핫초코·유자차·애플캐모마일')).body.picker, undefined);
   assert.equal((await ask('실속세트(커피음료 2종)', '아메리카노·유자차')).body.picker, undefined);
 });
@@ -982,7 +982,7 @@ test('커피 세트 구성: 보드 DB 비고가 예전 것이어도 사무실 �
       const list = note(n).split(' / ').find((x) => x.startsWith(season)).replace(season + ': ', '').split('·');
       assert.equal(list.length, kinds, n + ' ' + season);
       assert.equal(new Set(list).size, kinds, n + ' ' + season + ' 중복');
-      // 모든 음료가 고를 수 있는 26종 안에 있음
+      // 모든 음료가 고를 수 있는 25종 안에 있음
       const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
       for (const x of list) assert.ok(CLASSIC_DRINKS.includes(x), n + ' ' + season + ': ' + x);
     }
