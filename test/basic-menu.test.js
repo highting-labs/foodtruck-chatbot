@@ -76,6 +76,9 @@ test('손님 말에서 추가 요청 메뉴 찾기: 다른 말의 일부·기본
   assert.deepEqual(extrasSaid(extras, ['1만원 뷔페 2번으로 300인분이요']), []);
   assert.deepEqual(extrasSaid(extras, ['2만원 뷔페도 되나요?']), ['출장뷔페(예전 2만 원 구성)']);
   assert.deepEqual(extrasSaid(extras, ['뷔페 스로 할게요']), ['출장뷔페(예전 2만 원 구성)']);
+  // 다른 금액 안의 "20000"·"2만원"은 2만 원 구성이 아님(리뷰 #240 1번)
+  for (const s of ['뷔페 예산 200000원 정도예요', '뷔페 12만원어치', '120,000원 뷔페 되나요?']) assert.deepEqual(extrasSaid(extras, [s]), [], s);
+  assert.deepEqual(extrasSaid(extras, ['뷔페 20,000원짜리요']), ['출장뷔페(예전 2만 원 구성)']);
 });
 
 test('접수 알림: 손님이 추가 요청 메뉴를 말했으면 맨 위 경고·상태 표시·시트 메모(모델이 메모를 빠뜨려도)', async () => {

@@ -82,7 +82,8 @@ function extrasSaid(extras, userTexts) {
     const re = new RegExp('(?<![가-힣])' + [...base].map(esc).join('\\s?'));
     const sharedBase = BASIC_MENU.some((b) => b.replace(/\s+/g, '').replace(/\(.*$/, '') === base);   // 기본 메뉴(아츄(스쿱))와 괄호 앞 이름이 겹침
     // 출장뷔페 메인 1개·2개 구성(뷔페 하·우)은 12-04부터 기본 메뉴 — 기본 밖 뷔페(예전 2만 원 "스" 구성)를 말할 때만 추가 요청으로 표시
-    const BUFFET_OUT = /(?:2\s?만\s?원|20,?000\s?원?)[^.?!\n]{0,12}뷔페|뷔페[^.?!\n]{0,12}(?:2\s?만\s?원|20,?000)|뷔페\s?스(?:\s?(?:로|구성|요|는|도|$)|[\s.?!,])|메인\s?3\s?개/;
+    // 금액 앞뒤에 숫자가 붙은 것("12만원", "200000원")은 다른 금액이라 제외(리뷰 #240 1번)
+    const BUFFET_OUT = /(?<![\d,])(?:2\s?만\s?원|20,?000(?![\d,])\s?원?)[^.?!\n]{0,12}뷔페|뷔페[^.?!\n]{0,12}(?<![\d,])(?:2\s?만\s?원|20,?000(?![\d,]))|뷔페\s?스(?:\s?(?:로|구성|요|는|도|$)|[\s.?!,])|메인\s?3\s?개/;
     const hit = texts.some((t) => (x.cat === '뷔페' ? BUFFET_OUT.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
     if (hit) out.push(x.cat === '뷔페' ? '출장뷔페(예전 2만 원 구성)' : x.name);
   }

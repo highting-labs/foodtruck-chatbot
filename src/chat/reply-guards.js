@@ -31,7 +31,8 @@ function buffetDisplayNames(text) {
 const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
 function bunsikComboAsk(reply, lastUserText, english) {
   const m = String(lastUserText || '').match(/분식\s?([23])\s?(?:종|가지)/);
-  if (english || !m || /떡[튀순어]/.test(lastUserText) || /떡[튀순어]{1,3}/.test(reply)) return reply;
+  // 손님이 조합을 풀어 말했거나("떡볶이랑 튀김") 이미 접수한 답이면 묻지 않음(리뷰 #240 3번)
+  if (english || !m || /떡[튀순어]|떡볶이|튀김|순대|어묵/.test(lastUserText) || /떡[튀순어]{1,3}/.test(reply) || /상담 접수 완료/.test(reply)) return reply;
   return `${reply}\n\n분식 ${m[1]}종은 ${BUNSIK_COMBOS[m[1]]} 중에서 골라 주세요.`;
 }
 

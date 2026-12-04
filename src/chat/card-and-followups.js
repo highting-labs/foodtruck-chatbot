@@ -11,6 +11,9 @@ const { milkAskPending } = require('./request-parsers.js');
 
 // 모델 답을 다듬은 뒤: 연락처 카드를 띄울지(card)·최소 미달 상태(minBlock)를 정하고 그에 맞게 답을 고치며,
 // 모델이 빠뜨린 접수·변경 전달을 서버가 대신 보낸다(handleLead). 답(reply)과 접수 종류(leadKind)는 고친 값을 돌려준다.
+// 담당자 카드 답에서 뺄 "연락처 문장의 꼬리": 이어 주는 말로 시작해 무엇을 알려 달라는 문장, 연락 수단 하나만 남겨도 된다는 문장
+const CONTACT_TAIL = /^(?:함께|같이|그리고|또는|아니면|혹은)\s[^.?!]*(?:알려|남겨|보내)\s?주|^(?:이메일|번호|휴대폰|전화번호|연락처)(?:만|으로만|로만)\s?(?:남기|알려|주셔|보내)/;
+
 async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
   // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
   // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
@@ -97,6 +100,8 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
       .filter((l) => l !== null)
       // 연락처 문장을 지운 뒤 남은 꼬리("남겨 주시면 지금까지 …")는 문장 중간이라 같이 뺌(테스터 #237 참고 ①)
       .filter((l) => !/^\s*(?:를|을)?\s*(?:남겨|알려)\s?주(?:시면|세요|실)/.test(l))
+      // 연락처 문장에 이어지던 말("함께 행사 날짜…도 알려 주시면 …", "이메일만 남기셔도 괜찮아요")은 앞말이 빠져 어색 — 문장 단위로 뺌(테스터 #237 재검)
+      .map((l) => l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT_TAIL.test(sn.trim())).join(' ').trim()).filter(Boolean)
       .join('\n').replace(/\n{3,}/g, '\n\n').trim();
     const site = require('./site-checks.js').siteFacts(allUserTexts).length > 0;
     reply = (cut ? cut + '\n\n' : '') + managerLine(english, undefined, site);
