@@ -7,7 +7,6 @@ const FOOD_PHOTOS = [
   ['ganjang_jeyuk', '간장제육 덮밥', 1],
   ['gambas', '감바스알하이오'],
   ['potato_hotdog', '감자핫도그'],
-  ['sweet_potato_latte', '고구마라떼(휘핑)'],
   ['gyudon', '규동'],
   ['grilled_sausage', '그릴소세지'],
   ['garaetteok_skewer', '꿀 가래떡 꼬치(2ea)'],

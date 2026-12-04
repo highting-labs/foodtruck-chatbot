@@ -67,6 +67,7 @@ for (const [k, names] of Object.entries(BUNSIK)) {
   for (const a of [k, k + '세트', k + '분식', ...plus]) ALIAS[a] = names;
 }
 ALIAS['분식4종'] = BUNSIK.떡튀순어; ALIAS['분식4종세트'] = BUNSIK.떡튀순어;
+const HIDDEN_EXTRAS = new Set(['고구마라떼']);   // 메뉴판 글에 이름도 싣지 않는 추가 요청 메뉴(norm 이름)
 // 조합을 안 정한 "분식 2종·3종"은 하나를 고르지 않음 — 후보를 보여 주고 손님에게 확인(unknown_menu)
 const BUNSIK_OPEN = { '분식2종': ['떡튀', '떡순', '떡어'], '분식3종': ['떡튀순', '떡튀어', '떡순어'] };
 const norm = s => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
@@ -177,8 +178,10 @@ function menuPromptText(data) {
     lines.push(`[${c.label}] (내부 확인용: 메뉴별 최소 ${c.min}인분 — 손님에게 먼저 말하지 않음. 손님이 이보다 적게 주문하려 할 때만 도구 결과대로 안내)`);
     lines.push(ms.map(m => `${m.name} ${won(m.price)}${m.note ? ` (구성: ${seasonNote(m.note)})` : ''}`).join(', '));   // 계절 고른 구성만 → 봇이 계절 헷갈리지 않게
   }
-  if ((data.extras || []).length) {
-    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${data.extras.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
+  // 고구마라떼 단품(보드 ID219): 12-04 실무 정정으로 신규 공개·추천 제외 — 메뉴판 글에서 빼고, 손님이 먼저 물으면 계속 추가 요청 메뉴(담당자 확인)로
+  const listed = (data.extras || []).filter((m) => !HIDDEN_EXTRAS.has(norm(m.name)));
+  if (listed.length) {
+    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
   }
   const tv = Object.entries(data.travel).map(([k, v]) => `${k} ${v == null ? '별도 안내' : won(v)}`).join(' / ');
   lines.push(`\n# 출장비 (차량 1대 기준)\n${tv}`);

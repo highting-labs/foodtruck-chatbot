@@ -36,7 +36,8 @@ const BASIC_MENU = [
 
 // 엑셀(=메뉴판 사진)과 보드 가격이 다른 메뉴는 챗봇에서만 엑셀 가격으로(사용자 결정 12-01 — 보드 DB는 그대로)
 // 보드 가격을 엑셀에 맞추면 여기서 지운다
-const PRICE_OVERRIDE = { '스팸마요 덮밥': 8000 };
+// 일반붕어빵(2ea): 12-04 최신 시즌 메뉴판 3,000원(실무 정정, 이슈 #238 — 1ea 비례 1,500원). 보드 DB(2,500원)는 공동 검수 전 변경 금지라 여기서만
+const PRICE_OVERRIDE = { '스팸마요 덮밥': 8000, '일반붕어빵 (2ea)': 3000 };
 
 const key = (s) => String(s || '').normalize('NFC').replace(/\s+/g, '');
 const BASIC_KEYS = new Set(BASIC_MENU.map(key));
