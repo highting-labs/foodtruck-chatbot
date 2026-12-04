@@ -44,10 +44,21 @@ function cleanState(state) {
   const out = {};
   if (QUOTE_STATES.includes(state.quote)) out.quote = state.quote;
   if (Array.isArray(state.asked)) out.asked = state.asked.filter((a) => CONDITIONS.includes(a));
+  if (Array.isArray(state.followupReceipts)) {
+    const receipts = state.followupReceipts.slice(-100).filter((r) => r && typeof r.key === 'string' && /^[a-f0-9]{32}$/.test(r.key));
+    if (receipts.length) out.followupReceipts = receipts.map(({ key, alert, sheet, board }) => ({
+      key, alert: alert === true, sheet: sheet === true, board: board === true,
+    }));
+  }
   // 마지막으로 '전달에 성공한' 정규화 상담 상태(PR #126 코드 검수) — 정해진 칸만, 글자 수 제한·줄바꿈 제거
   if (state.snap && typeof state.snap === 'object') {
     const s = {};
-    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'gas', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, 300);
+    for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'gas', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, k === 'menu' ? 1000 : 300);
+    if (['기본', '좌', '우', '우,좌', '좌,우'].includes(state.snap.sides)) s.sides = state.snap.sides;
+    if (typeof state.snap.quoteKey === 'string' && /^[a-f0-9]{32}$/.test(state.snap.quoteKey)) s.quoteKey = state.snap.quoteKey;
+    if (typeof state.snap.requestKey === 'string' && /^[a-f0-9]{32}$/.test(state.snap.requestKey)) s.requestKey = state.snap.requestKey;
+    if (state.snap.cancelRequested === 'yes') s.cancelRequested = 'yes';
+    if (state.snap.proceed === 'yes') s.proceed = 'yes';
     if (Object.keys(s).length) out.snap = s;
   }
   // 조건별로 서버가 물으라고 한 횟수(사용자 결정 12-01: 2번 물어도 답이 없으면 미정으로 넘김)
@@ -63,6 +74,7 @@ function cleanState(state) {
     if (['yes', 'no', 'unknown'].includes(c.power)) cond.power = c.power;
     if (Array.isArray(c.sides) && c.sides.length <= 2 && c.sides.every((s) => s === '좌' || s === '우')) cond.sides = [...new Set(c.sides)];
     if (typeof c.start === 'string' && /^([01]\d|2[0-4]):[0-5]\d$/.test(c.start)) cond.start = c.start;
+    if (typeof c.range === 'string' && /^(?:[01]\d|2[0-4]):[0-5]\d~(?:[01]\d|2[0-4]):[0-5]\d$/.test(c.range) && c.range.startsWith(cond.start + '~')) cond.range = c.range;
     if (c.noRegion === true) cond.noRegion = true;
     // 직전 유효 견적의 옵션 — 정해진 이름(X배너·스티커·섹터이동·모니터·실내부스)과 1~999 수량만
     if (Array.isArray(c.extras)) { const ex = c.extras.filter((e) => e && /^(X배너|x배너|엑스배너|스티커|컵홀더\s?스티커|섹터이동|섹터 이동|모니터|실내부스|실내 부스)$/i.test(String(e.name || '').trim()) && Number.isInteger(Number(e.qty)) && Number(e.qty) > 0 && Number(e.qty) < 1000).slice(0, 6).map((e) => ({ name: String(e.name).trim(), qty: Number(e.qty) })); if (ex.length) cond.extras = ex; }
@@ -82,6 +94,7 @@ function cleanState(state) {
         cond.costs = costs; cond.sub = Number(c.sub);
         if (c.bannerFree === true && cond.sides?.length && !costs.좌우현수막) cond.bannerFree = true;
         if (typeof c.rg === 'string' && c.rg.length <= 20 && !/[\r\n<>]/.test(c.rg)) cond.rg = c.rg;
+        if (typeof c.region === 'string' && c.region.length <= 80 && !/[\r\n<>]/.test(c.region)) cond.region = c.region;
         if (int(c.trucks, 20) && Number(c.trucks) >= 1) cond.trucks = Number(c.trucks);
       }
     }

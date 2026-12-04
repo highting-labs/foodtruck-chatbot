@@ -2,10 +2,11 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE, managerCheckAsked, managerLine } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
-const { endsWithLeadMark, looksLikeChange, optionDecided } = require('./lead-marks.js');
+const { endsWithLeadMark, looksLikeChange, optionDecided, quoteInquiry, proceedIntent, cancellationRequested } = require('./lead-marks.js');
 const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
 const { cleanLeadValue } = require('./text-fixes.js');
 const { handleLead } = require('../notification/lead.js');
+const { bannerSelection, quoteKey, snapshotQuoteChanged } = require('../notification/quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { milkAskPending } = require('./request-parsers.js');
 
@@ -14,7 +15,7 @@ const { milkAskPending } = require('./request-parsers.js');
 // 담당자 카드 답에서 뺄 "연락처 문장의 꼬리": 이어 주는 말로 시작해 무엇을 알려 달라는 문장, 연락 수단 하나만 남겨도 된다는 문장
 const CONTACT_TAIL = /^(?:함께|같이|그리고|또는|아니면|혹은)\s[^.?!]*(?:알려|남겨|보내)\s?주|^(?:이메일|번호|휴대폰|전화번호|연락처)(?:만|으로만|로만)\s?(?:남기|알려|주셔|보내)/;
 
-async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
+async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, followup, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
   // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
   // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
   let card = null, minBlock = false;
@@ -109,7 +110,7 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   }
   // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄
   // (실제 상담 시험: 120개로 접수 → "140개로 견적 부탁"에 다시 계산만 하고 접수 갱신 없음)
-  const lastCalc = calcs.filter((c) => c && c.status === 'ok').pop();
+  const lastCalc = calcs.at(-1)?.status === 'ok' ? calcs.at(-1) : null;
   // 부가세만 묻는 등 같은 금액으로 다시 계산한 경우는 보내지 않음(앞서 안내한 합계 줄 중 숫자가 같은 게 있으면)
   const digits = (s) => String(s || '').replace(/[^\d~]/g, '');
   // 비교 대상은 '담당자에게 마지막으로 전달된 견적' — 합계가 있는 접수 표시 답 중 마지막 것. 첫 접수 답에 합계가 없으면 그 전에 보여 준 합계
@@ -124,17 +125,23 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   }
   const sameQuote = lastCalc && prevSums.some((l) => digits(l) === digits(lastCalc.summaryLine));
   // 같은 답에서 서로 다른 견적을 여럿 계산했으면 손님이 고르기 전의 비교(예: 발전기·현수막을 넣으면 얼마) → 자동 전달 안 함(HKM-FS-14)
-  const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => c.summaryLine)).size;
+  const shownOptions = new Set(calcs.filter((c) => c && c.status === 'ok').map((c) => quoteKey(c) + ':' + bannerSelection(c._input?.sideBanners))).size;
   // 메뉴·인분이 앞서 보여 준 그대로면(현수막·발전기 같은 옵션만 넣어 본 계산) 손님이 바꾼 게 아님 → 자동 전달 안 함
   const prevBotText = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n');
   const sameItems = lastCalc && (lastCalc.items || []).length > 0 && (lastCalc.items || []).every((i) => new RegExp(`${i.servings}\\s?(인분|잔|개|명|servings?|cups?|portions?)`, 'i').test(prevBotText));
   const portionChanged = leadBefore && !isPortionPriceQuestion(lastUserText) && portionRequest(lastUserText) !== undefined
     && lastCalc?.items.some(({ name }) => eaCount(name) && inState.cond?.items?.some((prev) =>
       baseName(prev.name) === baseName(name) && eaCount(prev.name) && eaCount(prev.name) !== eaCount(name)));
-  const changeSaid = leadBefore && (looksLikeChange(lastUserText) || gasChanged(allUserTexts) || portionChanged);   // 손님의 이번 말이 이미 접수된 내용을 바꿔 달라는 말
+  const comparing = quoteInquiry(lastUserText) && !portionChanged;
+  const sent = inState.snap?.type === 'catering' ? inState.snap : null;
+  const pickedSides = bannerSelection(sidesSaid);
+  const sidesChanged = sent && pickedSides && pickedSides !== sent.sides;
+  const changeSaid = leadBefore && (cancellationRequested(lastUserText) || (!comparing && (looksLikeChange(lastUserText) || portionChanged || sidesChanged)) || gasChanged(allUserTexts));
+  const progressSaid = leadBefore && !minBlock && (lastCalc || (!calcs.length && inState.quote === 'ok')) && proceedIntent(lastUserText);
   const regionAdded = inState.cond?.noRegion && !inState.cond.rg && lastCalc?.regionGroup && !lastCalc.travelPending && !/얼마|비교|라면|이면/.test(lastUserText);
   // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
-  if (leadBefore && !meta.lead && !resent && lastCalc && (!sameQuote || portionChanged) && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText))) {   // 수량을 예전 값으로 되돌리는 말("다시 200잔으로 바꿔 주세요")도 전달
+  const changedQuote = sent ? snapshotQuoteChanged(sent, lastCalc) : !sameQuote || portionChanged;
+  if (leadBefore && !followup && !meta.lead && !resent && lastCalc && !comparing && changedQuote && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText) || progressSaid)) {
     const phones = own.phones;   // 남의 번호로 말한 것은 빼고
     const input = {
       contactName: '(앞 접수와 같은 손님)',
@@ -149,26 +156,29 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
     const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
     leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-    meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+    meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields, ...(out.sameAsSent ? { duplicate: true } : {}) });
     meta.lead = true;
-    leadKind = leadKind || (changeSaid ? 'change' : 'update');
+    if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (changeSaid ? 'change' : 'update');
   }
   // 접수 뒤 손님이 시간·날짜·장소 등을 바꿔 달라고 했는데(금액은 그대로) 모델이 다시 전달하지 않았으면 서버가 손님 말 그대로 전달 — 담당자가 변경을 모르는 일 막기(12-01)
-  if (changeSaid && !meta.lead && !resent) {
+  const sendFollowup = followup && (own.phones.length || own.emails.length);
+  if (!meta.lead && (sendFollowup || (!resent && (changeSaid || progressSaid)))) {
     const input = {
-      contactName: '(앞 접수와 같은 손님)',
+      contactName: followup && (!leadBefore || retryAsNew) ? '미기재' : '(앞 접수와 같은 손님)',
       phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
       email: own.emails[0] || '',
-      note: '손님이 접수 뒤 내용을 바꿔 달라고 함(챗봇이 손님 말 그대로 자동 전달) — 바뀐 값은 상담 기록에서 확인',
-      changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200),
-      isUpdate: true,
+      ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
+      isUpdate: followup ? leadBefore && !retryAsNew : true,
     };
     const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: [], history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content });
-    leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-    meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
+    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: comparing ? [] : calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inState.snap, lastUserText, alertPending, followup, previousQuoteStatus: inState.quote });
+    if (out.delivery) leadDeliveries.push(out.delivery);
+    if (out.snap) meta.leadSnap = out.snap;
+    if (out.followupReceipt) meta.followupReceipt = out.followupReceipt;
+    const boardHasFollowup = followup?.receipt?.board;
+    meta.tools.push({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: out.status, auto: true, delivery: out.delivery, fields: boardHasFollowup ? null : out.fields, ...(out.sameAsSent || boardHasFollowup ? { duplicate: true } : {}) });
     meta.lead = true;
-    leadKind = leadKind || 'change';
+    if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (changeSaid ? 'change' : 'update');
   }
   // 접수 뒤 손님이 우유 음료를 묻기만 하고(앞 말) 이번 말에서 바꾸겠다·말겠다가 없으면 문의로 한 번 전달(12-02 사용자 결정 — 별말 없으면 담당자에게)
   { const ma = leadBefore && !meta.lead && !resent ? milkAskPending(allUserTexts) : null;
@@ -223,11 +233,11 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     };
     if (alertPending) meta.alertRetry = true;
     const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
+    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: comparing ? [] : calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText, alertPending, card: { shown: cardShown || cardSkipped, skipped: cardSkipped } });
     leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
     meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
     meta.lead = true;
-    leadKind = leadKind || (input.isUpdate ? 'update' : 'new');
+    if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (input.isUpdate ? 'update' : 'new');
   }
   return { card, reply, leadKind };
 }

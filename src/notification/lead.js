@@ -1,27 +1,86 @@
 // src/notification/lead.js — 상담 접수 처리(submit_lead) — 접수 값 검사·알림 문구 조립·Slack/시트 발송
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { getMenuData } = require('../menu/menu-source.js');
-const { serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
+const { createHash } = require('node:crypto');
+const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
-const { endsWithLeadMark } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
-const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending } = require('../chat/request-parsers.js');
+const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
-const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit } = require('./quote-spec.js');
+const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit, quoteKey, bannerSelection, snapshotQuoteDiff } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 
 const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
+
+const POWER_LABEL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
 
 async function handleLead(input, ctx = {}) {
   const p = input || {};
   const multi = ctx.multiSite || null;
   // 모델이 쓴 날짜 옆 요일을 달력대로(5차 검수 #87: 접수 메모 "12/24 수요일")
   for (const k of ['note', 'datetime', 'changes', 'drinkChoice']) if (typeof p[k] === 'string') p[k] = fixWeekdays(p[k]);
-  const calcs = ctx.calcs || [], history = ctx.history || [];
+  const history = ctx.history || [];
   // 케이터링이 아닌 문의(일반판매·렌탈·밥차): 견적·메뉴 칸 대신 유형과 모은 정보를 알림·기록에 남김(이슈 #80~82)
   const inqT = p.inquiryType && p.inquiryType !== 'catering' ? p.inquiryType : null;
+  const catering = !inqT && !multi;
+  const prevSnap = ctx.prevSnap || null;
+  const structured = catering && p.isUpdate && prevSnap?.type === 'catering';
+  const actual = catering ? staffFollowup(ctx.lastUserText) : { eventText: ctx.lastUserText || '' };
+  const followup = catering ? ctx.followup : null;
+  const receipt = followup?.receipt;
+  const pc = ctx.prevCond || {}, lastText = actual.eventText;
+  const requestOnly = !!(followup && ((!followup.retry && !lastText) || (followup.retry && !ctx.calcs?.length)));
+  const calcs = followup?.retry && quoteInquiry(lastText) ? [] : ctx.calcs || [];
+  if (receipt?.alert && receipt.sheet && receipt.board) {
+    return { status: 'submitted', fields: null, sameAsSent: true };
+  }
+  if (requestOnly) {
+    p.serveTime = ctx.timeState === 'unknown' ? '' : pc.range || (prevSnap?.time === '미정' ? '' : prevSnap?.time) || '';
+    p.eventDate = pc.date || prevSnap?.date || '';
+    delete p.serveTimeBasis;
+    delete p.datetime;
+    delete p.changes;
+    delete p.note;
+  } else if (actual.call && !/날짜|일정|내일|모레|오늘|\d\s*(?:월|일)|\d{4}-\d{2}-\d{2}/.test(lastText)) {
+    p.eventDate = pc.date || prevSnap?.date || calcs.at(-1)?._input?.eventDate || '';
+    delete p.datetime;
+  }
+  if (followup?.call) p.callTime = cleanLeadValue(followup.call, 2000);
+  const cancel = structured && cancellationRequested(lastText);
+  const ending = structured && ctx.timeState !== 'unknown' && endTimeChange(lastText, pc.start || (pc.range || prevSnap.time || '').split('~')[0]);
+  const pcq = catering ? condQuote(pc) : null;
+  const gasNow = catering && gasCondition(ctx.userTexts);
+  const gasChanged = gasNow && gasNow !== prevSnap?.gas;
+  const falseCancellation = isQuestion(lastText) && /취소/.test(p.changes || '') && !looksLikeChange(lastText);
+  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation) && !cancel && !gasChanged
+      && !(ctx.powerState && ctx.powerState !== pc.power && /전기|콘센트|220\s*V/i.test(lastText))) {
+    if (!ctx.alertPending) return { status: 'not_sent', fields: null, skippedQuestion: true };
+    // 이전 접수만 재전송: 이번 턴의 비교 계산은 대기 중인 접수 조건에 쓰지 않는다.
+    return handleLead({ contactName: p.contactName, phone: p.phone, email: p.email, isUpdate: p.isUpdate },
+      { ...ctx, calcs: [], lastUserText: '' });
+  }
+  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time) {
+    // 시간에 따라 바뀌는 비용만 재계산하고 직전 견적의 메뉴·출장비·옵션 단가를 유지한다.
+    const fixed = pcq.subtotal - (pcq.costs.추가시간 || 0) - (pcq.costs.좌우현수막 || 0);
+    const sides = Object.fromEntries((pc.sides || []).map((side) => [side, true]));
+    const pricing = calc({ hours: ending.hours, region: '기존 견적', travel: { '기존 견적': fixed / pcq.trucks }, trucks: pcq.trucks, sides }, (await getMenuData()).fees);
+    calcs.push({ ...pcq, status: 'ok', mode: 'fixed', subtotal: pricing.subtotal,
+      costs: { ...pcq.costs, 추가시간: pricing.overFee, 좌우현수막: pricing.bannerCost },
+      bannerFree: pricing.sideFree, discountable: pricing.discountable, large: pricing.large,
+      foodValue: pcq.items.reduce((sum, item) => sum + item.amount, 0),
+      serveTime: ending.range, serveHours: ending.hours, serveHoursDefault: false,
+      ownGenerator: ctx.ownGenSaid,
+      _input: { ...pcq._input, startTime: ending.start, endTime: ending.end },
+    });
+  }
+  const lastCalc = calcs.at(-1);
+  // 비교·오류 뒤의 옛 정상 계산을 현재 견적으로 내보내지 않는다.
+  const lc0 = lastCalc?.status === 'ok' ? lastCalc : null;
+  const progress = catering && (lc0 || (!calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || ''))) && proceedIntent(lastText);
+  const explicitTime = TIME_MENTION.test(lastText);
   const won = (n) => Math.round(n).toLocaleString('ko-KR');
   // 손님에게 마지막으로 보여 준 합계(이번 요청 전) — 추가 접수의 견적 줄·변경 줄에 씀
   // 합계가 나온 가장 최근 답의 합계 줄 전부(손님이 두 안을 비교한 답이면 둘 다) — 마지막 줄 하나만 보면 고르지 않은 안을 이전 견적으로 잡던 일
@@ -36,15 +95,28 @@ async function handleLead(input, ctx = {}) {
     lastSums = String(history[i] || '').split('\n').filter((x) => /^\s*(?:[-·•]\s*)?\*\*(합계|Total)/i.test(x))
       .map((l) => amounts(l.replace(/\(.*$/, '')).slice(0, 2)).filter((n) => n.length);
   }
-  const lastSum = lastSums.length ? lastSums[lastSums.length - 1] : null;
+  const sentTotal = structured && /^\d+$/.test(prevSnap.total || '') ? [Number(prevSnap.total)] : null;
+  const lastSum = sentTotal || (lastSums.length ? lastSums[lastSums.length - 1] : null);
   // 다시 계산하지 않은 추가 접수(이메일만 보탬·삭제 요청 등): 챗봇이 적은 금액과 맞는 합계가 있으면 그대로, 없을 때만 마지막 합계 — "견적 확인 필요"가 잘못 붙던 일
   const baseQuote = quoteLine(p.quote, ctx.botTexts || [], calcs);
   let quote = inqT ? '' : p.isUpdate && !calcs.length && lastSum && /견적 확인 필요/.test(baseQuote) ? amountText(lastSum) : baseQuote;
   if (multi) quote = multi.quote;
   // 배식 시간은 이번 견적의 범위와 맞춤(이슈 #86): 모델이 시작 시각만 넣었거나 견적과 다른 범위를 넣었으면 계산 결과의 범위로
-  { const q = [...calcs].reverse().find((c) => c && c.status === 'ok' && c.serveTime); if (q && p.serveTime !== q.serveTime) p.serveTime = q.serveTime; }
+  if (lc0?.serveTime) p.serveTime = lc0.serveTime;
+  if (structured) {
+    const requested = explicitTime && !lc0?.serveTime ? timeFromRequest(lastText) : {};
+    if (ctx.timeState === 'unknown') p.serveTime = '';
+    else if (ending) {
+      p.serveTime = ending.range;
+      delete p.serveTimeBasis;
+    }
+    else if (requested.value) {
+      p.serveTime = requested.value;
+      if (requested.defaulted) p.serveTimeBasis = 'default3h';
+    } else if (!lc0?.serveTime && !explicitTime) p.serveTime = pc.range || (prevSnap.time === '미정' ? '' : prevSnap.time) || p.serveTime;
+  }
   // 접수 뒤 손님이 배식 시작 시각만 바꿨으면(끝 시각·길이를 말하지 않음) 기본 3시간으로 범위를 다시 잡음: 14시 → 17시면 17:00~20:00(이슈 #86 실무 검수)
-  if (p.isUpdate && p.changes && !calcs.some((c) => c && c.status === 'ok' && c.serveTime)) {
+  if (!structured && p.isUpdate && p.changes && !lc0?.serveTime) {
     const src = String(p.changes).replace(/손님 말 그대로:/, '');
     const explicitEnd = /~|까지|\d\s*시간/.test(src);
     const times = [...src.matchAll(/(\d{1,2})\s*(?::\s*(\d{2})|시(?:\s*(\d{1,2})\s*분)?)/g)].map((m) => String(Number(m[1])).padStart(2, '0') + ':' + String(Number(m[2] || m[3] || 0)).padStart(2, '0')).filter((t) => Number(t.slice(0, 2)) <= 24);
@@ -59,7 +131,6 @@ async function handleLead(input, ctx = {}) {
     }
   }
   // 변경 요청 글 다듬기(이슈 #113) — 모델이 쓴 '바뀐 내용'·'문의'는 서버가 아는 사실과 맞춤
-  const pc = ctx.prevCond || {};
   const TOPIC = { banner: /현수막|배너/, drink: /라떼|에이드|아메리카노|초코|유자|음료|\d+\s?종/, time: /\d\s?시(?!간)|시작\s?시|배식\s?시|\d:\d{2}/, power: /전기|발전기|220\s?V/, qty: /\d+\s?(잔|인분|개)|수량/, date: /\d+\s?월|\d+\s?일\b|날짜/, place: /주소|장소|지역/ };
   const topics = (s) => Object.keys(TOPIC).filter((k) => TOPIC[k].test(s));
   // 변경 접수의 '바뀐 내용'에서 모델이 쓴 "합계 A원 → B원"은 뺌 — 직전 금액을 틀리게 쓰는 일이 있고(3차 검수 TC-07: 1,440,000 대신 1,420,000), 금액 변화는 서버 '변경:' 줄이 계산 결과로 적음
@@ -67,7 +138,7 @@ async function handleLead(input, ctx = {}) {
     const noAmt = String(p.changes).replace(/\s*\(?\s*(?:합계|견적|금액|총액)?\s*:?\s*[\d,]{5,}\s*원\s*(?:→|->|에서)\s*[\d,]{5,}\s*원(?:으로)?\s*\)?/g, '').replace(/\s*[,/]\s*(?=[,/]|$)/g, '').replace(/\(\s*\)/g, '').trim();
     if (noAmt) p.changes = noAmt;
   }
-  if (p.isUpdate && ctx.lastUserText && !/^손님 말 그대로:/.test(p.changes || '')) {
+  if (!structured && p.isUpdate && ctx.lastUserText && !/^손님 말 그대로:/.test(p.changes || '')) {
     // 문의(note)도 이번 손님 말과 관계없는 앞선 변경 이야기는 뺌(3차 검수 TC-07: 전기 변경 알림에 예전 12→15시 변경이 다시 나옴)
     const saidN = topics(ctx.lastUserText);
     if (p.note) {
@@ -105,7 +176,7 @@ async function handleLead(input, ctx = {}) {
     for (const t of ctx.userTexts || []) { const rs = String(t).match(DRINK_RESET); if (rs && !/빼|제외|대신|말고|바꿔|바꾸|변경|교체|추가|기준/.test(t)) set = rs[1] || Object.keys(STD_SET_COUNT).find((k) => STD_SET_COUNT[k] === Number(rs[2])) || set; }
     if (set) p.drinkChoice = `기본 구성(확정) — ${set}세트 ${STD_SET_COUNT[set]}종`;
   }
-  if (p.isUpdate && p.changes && !/^손님 말 그대로:/.test(p.changes) && ctx.lastUserText) {
+  if (!structured && p.isUpdate && p.changes && !/^손님 말 그대로:/.test(p.changes) && ctx.lastUserText) {
     // ① 이번 손님 말과 관계없는 항목(앞서 이미 처리한 현수막 제거 등)은 뺌. 다 빠지면 원문 그대로
     const said = topics(ctx.lastUserText);
     const segs = String(p.changes).split(/\s*(?:\/|;|\n)\s*|,\s+/).filter(Boolean);   // 주제가 없는 조각(음료 이름 나열 등)은 아래에서 그대로 남음
@@ -114,10 +185,10 @@ async function handleLead(input, ctx = {}) {
       : segs.filter((s) => !(topics(s).length === 1 && topics(s)[0] === 'time'));
     if (keep.length && keep.length < segs.length) p.changes = keep.join(' / ');
   }
-  if (p.isUpdate && pc.start) {
+  if (!structured && p.isUpdate && pc.start) {
     // ② "14시 → 15시"처럼 바뀌기 전 시각을 틀리게 쓴 경우 서버가 아는 직전 시작 시각으로(6차 변경에 12시 대신 14시가 기록된 일)
     const prevH = Number(pc.start.slice(0, 2)), prevM = pc.start.slice(3);
-    const fixFrom = (s) => String(s || '').replace(/(\d{1,2})(?::(\d{2})|\s?시)(\s*(?:→|->|에서)\s*(?:오후\s*|오전\s*)?)(\d{1,2})(?=\s?시|:)/g, (all, h, m, mid, to) => {
+    const fixFrom = (s) => String(s || '').replace(/(?<![~\d]\s*)(\d{1,2})(?::(\d{2})|\s?시)(\s*(?:→|->|에서)\s*(?:오후\s*|오전\s*)?)(\d{1,2})(?=\s?시|:)/g, (all, h, m, mid, to) => {
       const from = Number(h), toH = Number(to) + (/오후/.test(mid) && Number(to) < 12 ? 12 : 0);
       if (from === prevH || toH === prevH) return all;
       return (all.includes(':') && m ? `${prevH}:${prevM}` : `${prevH}시`) + mid + to;
@@ -139,14 +210,53 @@ async function handleLead(input, ctx = {}) {
   // 담당자가 문자 첫머리만 보고 무슨 건인지·무엇을 조심할지 알게(페르소나 시험: 삭제 요청·남의 번호가 문의 줄에 묻힘)
   const nth = history.filter((h) => endsWithLeadMark(h)).length;   // 이 대화에서 앞서 접수된 횟수
   // 직전 유효 견적(상태) — 이번 턴에 계산이 없으면 명세·전기·현수막에, 계산이 있으면 실제 바뀐 항목 비교에 씀(5차 검수 #113)
-  const lc0 = [...calcs].reverse().find((c) => c && c.status === 'ok');
-  const pcq = inqT || multi ? null : condQuote(pc);
   // 계산에 반영한 확실한 행사 지역이 접수 도구에서 빠져도 담당자에게 전달한다.
   if (!inqT && lc0 && lc0.regionGroup && lc0.region && (!p.region || /^(미정|확인\s*중|모름|unknown)$/i.test(String(p.region).trim()))) p.region = lc0.region;
+  if (structured && !p.region && pc.region) p.region = pc.region;
+  const selectedSides = lc0?._input?.sideBanners ?? ctx.sidesSaid ?? pc.sides;
+  const sentSides = bannerSelection(selectedSides);
+  const currentTime = ctx.timeState === 'unknown' ? '미정' : p.serveTime;
+  const currentQuote = lc0 || (!calcs.length ? pcq : null);
+  const currentKey = quoteKey(currentQuote);
+  let requestKey;
+  if (structured && !requestOnly) {
+    const changes = [];
+    if (prevSnap.time && currentTime && prevSnap.time !== currentTime) changes.push('배식 시간: ' + prevSnap.time + ' → ' + currentTime);
+    if (prevSnap.date && p.eventDate && prevSnap.date !== p.eventDate) changes.push('행사 날짜: ' + prevSnap.date + ' → ' + p.eventDate);
+    const place = String(p.address || p.region || '').replace(/\s+/g, '');
+    // 지역만 남은 후속 도구 입력으로 상세 주소가 바뀐 것으로 보지 않는다.
+    if (prevSnap.place && place && place !== prevSnap.place && (p.address || /장소|주소|지역|옮겨/.test(lastText))) {
+      changes.push('행사 장소: ' + prevSnap.place + ' → ' + (p.address || p.region));
+    }
+    if (ctx.powerState && /전기|발전기|220\s*V|콘센트/.test(lastText)) {
+      const beforePower = prevSnap.power === '있음' ? 'yes' : /^없음/.test(prevSnap.power) ? 'no' : /^확인필요.*미정/.test(prevSnap.power) ? 'unknown' : null;
+      if (beforePower && beforePower !== ctx.powerState) changes.push('전기: ' + POWER_LABEL[beforePower] + ' → ' + POWER_LABEL[ctx.powerState]);
+    }
+    const diff = snapshotQuoteDiff(prevSnap, currentQuote, selectedSides);
+    if (diff) changes.push(diff);
+    const stale = (s) => topics(s).some((k) => ['time', 'date', 'place', 'qty', 'banner', 'power'].includes(k)) && /→|->|에서.+(?:으?로|바꿔)|변경|제외|추가/.test(s);
+    if (p.note) p.note = String(p.note).split(/\s*(?:\/|;|\n)\s*|(?<=[.!?])\s+/).filter((s) => !stale(s)).join(' / ');
+    const raw = String(p.changes || '');
+    // 아직 구조로 표현할 수 없는 실제 요청(음료·장비·가스 등)만 상담 메모로 살린다.
+    const extra = !progress && !changes.length && !/취소/.test(raw) && (gasChanged || (!stale(raw) && topics(lastText).some((k) => topics(raw).includes(k)))) ? raw : '';
+    const unstructured = raw && lastText.split(/(?<=[.!?])\s*|\n/).filter((part) => !topics(part).length && !/취소/.test(part) && staffRequest(part)).join(' ');
+    if (cancel || (!progress && unstructured)) {
+      if (!cancel) requestKey = createHash('sha256').update(sameText(unstructured)).digest('hex').slice(0, 32);
+      const sent = cancel ? prevSnap.cancelRequested === 'yes' : requestKey === prevSnap.requestKey;
+      if (!sent) changes.push(cleanLeadValue('손님 말 그대로: ' + (cancel ? lastText : unstructured), 200));
+    }
+    p.changes = changes.join(' / ') || extra;
+  }
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
-  if (p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
+  if (!structured && p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
+  const bannerRequest = followup?.banner && cleanLeadValue('손님 말 그대로: ' + followup.banner, 2000);
+  if (bannerRequest) {
+    if (followup.bannerChange) p.changes = [p.changes, bannerRequest].filter(Boolean).join(' / ');
+    else p.note = [p.note, bannerRequest].filter(Boolean).join(' / ');
+  }
   const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
   const tags = [auto && /^손님이 우유 음료/.test(p.note || '') ? '음료 문의(자동 전달)' : auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
+  if (progress) tags.push('진행 의사');
   if (p.contactName === '미기재' && !org) tags.push('이름 미확인');
   // 간편세트 음료 변경 요청, 5종·6종 같은 문의 — 챗봇은 "담당자가 확인해서 알려 드린다"고만 답했으므로 담당자가 답해야 함(사용자 결정 11-27)
   if (/변경 문의/.test(p.drinkChoice || '')) tags.push('음료 구성 문의 — 담당자 확인');
@@ -198,8 +308,8 @@ async function handleLead(input, ctx = {}) {
   if (/계산기 결과 없음/.test(quote)) warn.push('⚠ 계산기로 계산하지 않은 금액 — 견적 다시 계산');
   else if (/견적 확인 필요/.test(quote)) warn.push('⚠ 챗봇이 적은 금액과 계산 결과가 다름 — 견적 확인');
   // 추가 접수에서 견적이 바뀌었으면 이전 → 지금
-  const lc = [...calcs].reverse().find((c) => c && c.status === 'ok');
-  const detailQuote = !inqT && (lc || pcq);
+  const lc = lc0;
+  const detailQuote = !inqT && (lc || (!calcs.length ? pcq : null));
   const detailLines = detailQuote ? quoteSpec(detailQuote) : [];
   const menuSummary = detailQuote ? detailQuote.items.map((i) => `${i.name} ${i.servings}${itemUnit(i.name, i.unit)}`).join(', ') : p.menu;
   // 미확정 출장비는 0원으로 보이지 않게 합계 미포함 사유를 표시한다.
@@ -228,7 +338,7 @@ async function handleLead(input, ctx = {}) {
   const nowNums = lc ? [lc.subtotal] : null;
   const fmt = (ns) => (ns.length > 1 ? '약 ' : '') + ns.map(won).join('~') + '원';
   // 이번 견적이 앞서 보여 준 안 중 하나와 같으면 변경 아님(날짜만 고친 추가 접수 등)
-  const sameAsShown = nowNums && lastSums.some((n) => fmt(n) === fmt(nowNums));
+  const sameAsShown = nowNums && (sentTotal ? fmt(sentTotal) === fmt(nowNums) : lastSums.some((n) => fmt(n) === fmt(nowNums)));
   const change = p.isUpdate && lastSum && nowNums && !sameAsShown ? `변경: 견적 ${lastSums.length > 1 ? '(앞서 비교한 안 중) ' : ''}${fmt(lastSum)} → ${fmt(nowNums)}` : '';
   if (change && !auto) tags[0] = isChange ? '변경 요청 · 견적 변경' : '견적 변경';
   // 견적서 칸 중 전기·출력물은 계산에 넣은 조건으로 고정 칸(손님이 말 안 했으면 확인 필요)
@@ -239,7 +349,7 @@ async function handleLead(input, ctx = {}) {
   const OWN_GEN = '없음(손님이 발전기 직접 준비 — 대여료 없음)';
   const power = multi ? (multi.context.powerDetail || (multi.context.power === 'yes' ? '전체 장소 사용 가능' : multi.context.power === 'no' ? (multi.context.ownGenerator === true ? '전체 장소 사용 불가 · 고객 자체 발전기 준비' : '전체 장소 사용 불가 · 발전기 대여 기준') : '확인 필요(장소별 조건 미정)')) : !lc ? (pw === 'yes' ? '있음' : pw === 'no' ? (ctx.ownGenSaid ? OWN_GEN : '없음(자가발전기 포함)') : pw === 'unknown' ? '확인 필요(손님 미정)' : pw === 'calc' ? '확인 필요(있다고 보고 계산)' : '')
     : lc.ownGenerator ? OWN_GEN : ci.powerAvailable === false || (lc.costs && lc.costs.자가발전기 > 0) ? '없음(자가발전기 포함)' : ci.powerAvailable === true ? '있음' : '확인 필요(있다고 보고 계산)';
-  const sideCost = lc ? Number((lc.costs || {}).좌우현수막) || 0 : 0;
+  const sideCost = Number(detailQuote?.costs?.좌우현수막) || 0;
   // 현수막 표시(12-02 정책): 상단·중앙 무료, 좌우 기본 무료, 맞춤은 계산 결과에 따라 무료 또는 유료 — '상단·중앙만'은 좌·우가 없는 것처럼 읽혀 바꿈(3차 검수 #113)
   const sideLabel = (arr) => (arr.length === 1 ? `${arr[0]}측 따로 제작 · ${arr[0] === '좌' ? '우' : '좌'}측 기본 디자인` : '좌·우 따로 제작');
   const BASIC_SIDES = '상단·중앙 서비스 · 좌·우 기본 디자인';
@@ -294,7 +404,7 @@ async function handleLead(input, ctx = {}) {
   if (inqT) { missing.length = 0; missing.push(...inquiry.missingSlots(inqT, p.inquirySlots)); }
 
   const lines = [
-    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
+    p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : progress ? '진행 의사' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
     // 기업 렌탈은 챗봇이 기본 렌탈·랩핑 단가를 안내함(12-02 실무 확정, #149) — 알림도 실제 안내와 같게(6차 검수 P2). 일반판매·밥차는 정해진 비용이 없어 가격 안내 안 함
     ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 기본 렌탈 1일 ${inquiry.WRAP_RENTAL.day}·랩핑 ${inquiry.WRAP_RENTAL.wrap} 단가만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
@@ -344,20 +454,27 @@ async function handleLead(input, ctx = {}) {
 
   // 정규화된 상담 상태(서버가 정리한 값 — 모델 글 그대로가 아님): 마지막으로 '전달에 성공한' 상태와 칸별로 같으면 추가 정보·변경 알림을 다시 보내지 않음(PR #126 코드 검수)
   // 이번 접수에 없는 칸(계산 없는 턴의 메뉴·금액 등)은 직전 전달 상태의 값으로 봄. 문의·바뀐 내용은 글 대신 주제 낱말로(할인 문의처럼 새 주제가 생기면 보냄)
-  const snap = leadSnapshot({ p, lc, inqT, when, power, banner, xSaid });
+  const snap = leadSnapshot({ p, lc: currentQuote || lc, inqT, power, banner, xSaid, structured: catering });
   if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote).digest('hex').slice(0,16); }
   if (gas) snap.gas = gas;
-  const prevSnap = ctx.prevSnap || null;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
-  if (p.isUpdate && prevSnap && Object.keys(snap).every((k) => (snap[k] || '') === (prevSnap[k] || ''))) {
+  if (catering) {
+    if (cancel || prevSnap?.cancelRequested) snap.cancelRequested = 'yes';
+    if (requestKey || prevSnap?.requestKey) snap.requestKey = requestKey || prevSnap.requestKey;
+    if (sentSides || prevSnap?.sides) snap.sides = sentSides || prevSnap.sides;
+    if (currentKey || prevSnap?.quoteKey) snap.quoteKey = currentKey || prevSnap.quoteKey;
+    if (currentTime) snap.time = currentTime;
+    if (progress || (structured && prevSnap.proceed === 'yes' && !isChange && !change && (!currentKey || currentKey === prevSnap.quoteKey))) snap.proceed = 'yes';
+  }
+  if (p.isUpdate && !followup && prevSnap && Object.keys(snap).every((k) => (snap[k] || '') === (prevSnap[k] || ''))) {
     // 앞서 '실제로 전달된' 상태와 같음(전달 실패한 상태는 남기지 않으므로 실패 뒤 재전송은 막히지 않음)
     return { status: 'submitted', message: '담당자에게 이미 같은 내용이 전달돼 있어요.', delivery: { alert: 'ok', sheet: 'skip', channel: 'already' }, fields: null, snap: prevSnap, sameAsSent: true };
   }
 
-  const res = await sendLeadAlert(lines.join('\n'));
+  const res = receipt?.alert ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'));
 
   // 구글시트에도 영구 기록(문자를 놓쳐도 리드를 잃지 않기 위함). 시트 칸은 Apps Script에 고정돼 있어 음료 구성은 note에 붙임
-  const sheet = await logLead({
+  const sheet = receipt?.sheet ? { ok: true } : await logLead({
     source: '대화형챗봇',
     contactName: sheetSafe(p.contactName),
     phone: sheetSafe(p.phone || (p.email ? `이메일 ${p.email}` : '')),
@@ -365,7 +482,7 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(menuSummary),
     quote: sheetSafe(detailQuote ? [lc ? '견적 명세' : '견적 명세(직전 견적 기준)', ...detailLines].join('\n') : quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, progress && '[진행 의사]', followup?.call && `손님이 말한 통화 시간: ${p.callTime}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
@@ -386,14 +503,21 @@ async function handleLead(input, ctx = {}) {
   const computed = detailQuote ? { subtotal: detailQuote.subtotal, foodValue: detailQuote.items.reduce((sum, i) => sum + i.amount, 0), travel: detailQuote.costs?.출장비 ?? 0,
     topUp: detailQuote.costs?.최소주문맞춤 ?? 0, trucks: detailQuote.trucks || 1, regionGroup: detailQuote.regionGroup,
     travelPending: !!detailQuote.travelPending, travelEstimated: !!detailQuote.travelEstimated || detailQuote.regionGroup === '경기권(임시)',
-    bannerFree: !!detailQuote.bannerFree, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
+    bannerFree: !!detailQuote.bannerFree, sides: detailQuote._input?.sideBanners, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
   const fields = { said, computed, assumed, needsCheck: gas === 'no' || gas === 'unknown' ? [...missing, '가스 사용 조건에 맞는 메뉴·장비 확인'] : missing, ...(multi ? { multiSite: {priority:'important',context:multi.context,estimate:multi.estimate} } : {}) };
+  if (catering && (isChange || progress || followup)) fields.consultation = {
+    changes: p.changes || bannerRequest || '', time: currentTime || '', sides: selectedSides, proceed: !!progress,
+    ...(followup?.call ? { callTime: p.callTime } : {}),
+  };
+  const kind = p.isUpdate ? (isChange || change ? 'change' : 'update') : 'new';
+  const followupReceipt = followup && { key: followup.key, alert: res.ok, sheet: sheet.ok || !!sheet.skipped, board: receipt?.board || false };
+  const tracked = followupReceipt ? { followupReceipt } : {};
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
   return res.ok
-    ? { status: 'submitted', message: '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap }
-    : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields };   // 전달 실패: 상태를 남기지 않음 — 다음에 같은 내용이 와도 다시 보냄(PR #126 코드 검수)
+    ? { status: 'submitted', message: '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
+    : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields, kind, ...tracked };   // 전달 실패: 성공한 견적 상태는 갱신하지 않음
 }
 
 
