@@ -1,6 +1,7 @@
 // src/menu/food-photos.js — 메뉴 음식 사진(12-03 AI 재생성·사용자 승인본, 챗봇용 480px)
 // 손님이 특정 메뉴를 묻거나 고르면 그 메뉴 사진 1~3장을 붙임(12-03 사용자 결정: persona-test A안).
 // 사진에 메뉴 이름이 박혀 있고, 실제 사진이 없는 메뉴(세 번째 값 1)는 "예시 이미지 · 실제와 다를 수 있어요" 표시가 박혀 있음.
+// 12-04: 바탕화면 "메뉴사진_확정_2026-12-04"(800px 원본, 글자 없음)로 전부 교체 — 480px로 줄이고 이름 띠·예시 표시는 같은 모양으로 다시 입힘
 // 숯불치킨은 검수 폐기라 넣지 않음. 가격은 사진에 없음(메뉴판·calculate_quote만).
 const FOOD_PHOTOS = [
   ['ganjang_dakgalbi', '간장닭갈비덮밥'],
@@ -98,6 +99,23 @@ const FOOD_PHOTOS = [
   ['fried_chicken_skewer', '후라이드닭꼬치'],
   ['financier', '휘낭시에'],
   ['heukdwaeji', '흑돼지덮밥'],
+  // 12-04 확정 메뉴 사진에 새로 들어온 16종(모두 실제 사진 — 사용자 확인)
+  ['gunbam', '군밤(10ea)'],
+  ['vin_chaud', '뱅쇼'],
+  ['taiyaki', '일반붕어빵(2ea)'],
+  ['bburinkle_hotteok', '뿌링클호떡'],
+  ['injeolmi_tteokgui', '인절미떡구이'],
+  ['cup_fishcake_udon', '컵어묵우동'],
+  ['baby_potato', '통알감자(5ea)'],
+  ['vanilla_latte', '바닐라라떼(아이스)'],
+  ['ashotchu', '아샷추(아이스)'],
+  ['caramel_macchiato', '카라멜마끼야또(아이스)'],
+  ['cafe_mocha', '카페모카(아이스)'],
+  ['hazelnut_latte', '헤이즐넛라떼(아이스)'],
+  ['hazelnut_americano', '헤이즐넛아메리카노(아이스)'],
+  ['choco_latte', '초코라떼(아이스)'],
+  ['apple_mango_ade', '애플망고에이드'],
+  ['grapefruit_honey_black_tea', '자몽허니블랙티(아이스)'],
 ];
 
 // 이름에서 괄호·띄어쓰기를 뺀 것을 찾는 말로. "○○덮밥"은 "○○"만 말해도 찾음.
