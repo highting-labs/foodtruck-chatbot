@@ -964,7 +964,7 @@ test('음료 고르기 버튼: 베이직(7종)에만 뜨고 25종에서 고름(1
   const basic = await ask('베이직세트(커피음료 7종)', '아메리카노·카페라떼·복숭아아이스티·핫초코·유자차·얼그레이밀크티·애플캐모마일');
   assert.equal(basic.body.picker.count, 7);
   assert.equal(basic.body.picker.options.length, 25);
-  assert.ok(['카라멜마끼아또', '유자차', '핫초코', '말차라떼', '생강레몬티'].every((d) => basic.body.picker.options.includes(d)));
+  assert.ok(['카라멜마끼야또', '유자차', '핫초코', '말차라떼', '생강레몬티'].every((d) => basic.body.picker.options.includes(d)));
   assert.equal((await ask('간편세트(커피음료 4종)', '아메리카노·핫초코·유자차·애플캐모마일')).body.picker, undefined);
   assert.equal((await ask('실속세트(커피음료 2종)', '아메리카노·유자차')).body.picker, undefined);
 });
