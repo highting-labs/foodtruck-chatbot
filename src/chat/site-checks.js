@@ -32,4 +32,27 @@ function siteSaid(re, text) {
   return String(text || '').split(/[.?!\n]+|(?<=고|며|는데|지만|,)\s+/).some((c) => re.test(c) && (!SITE_NEG.test(c) || SITE_UNSURE.test(c)));
 }
 
-module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid };
+// 손님이 말한 현장 조건 원문(이슈 #233): 실내·지하·주차·진입 높이(2.3m 같은 숫자)·실내부스·경사·엘리베이터를 말한 마디를 그대로 모음.
+// 담당자가 "진입 높이·지하 언급"이라는 종류만 보고 2.3m·외부 주차 미정 같은 실제 값을 다시 묻지 않게 — 챗봇이 만들거나 고쳐 쓰지 않고 손님 말만 옮김
+// 가스·화기는 늘 옮기고(조리 메뉴 가능 여부), 전기는 "전기 돼요" 같은 흔한 말은 빼고 제한·불가만(테스터 #237 TC-07: "가스 불가"가 빠짐)
+const SITE_FACT = /실내|지하|주차(?!장로)|높이|층고|천장|진입|경사|엘리베이터|부스|가스|LPG|화기|불\s?(?:사용|못|안)|(?:전기|전원|콘센트)[^,.?!\n]{0,12}(?:안\s?(?:돼|되|나)|불가|없|부족|약|제한|용량|kw|킬로)|\d(?:\.\d+)?\s?(?:m|미터)(?![a-z])/i;
+// 현장 조건이 아닌 말: 주문 수량("김밥 부스 2개 주세요"), 주소("강남구 주차장로 12") — 실내·지하·높이를 함께 말한 마디는 남김
+const NOT_FACT = /\d+\s?(?:개|인분|잔|세트|명)\s?(?:주세요|부탁|이요|요)|주소|[가-힣]+(?:로|길)\s?\d+(?:-\d+)?(?!\s?(?:m|미터|층))/;
+const CORE_FACT = /실내|지하|높이|층고|천장|진입|경사|엘리베이터|\d(?:\.\d+)?\s?(?:m|미터)(?![a-z])/i;
+function siteFacts(texts) {
+  const { PHONE_SRC, EMAIL_SRC } = require('../inquiry/contact.js');
+  const out = [];
+  for (const t of texts || []) {
+    if (/^\s*(견적서 받을 곳|연락받을 곳):/.test(String(t))) continue;   // 연락처 카드 제출 말
+    const masked = String(t).replace(new RegExp(PHONE_SRC, 'g'), '(번호 생략)').replace(new RegExp(EMAIL_SRC, 'g'), '(이메일 생략)');   // 관리실·다른 사람 연락처가 알림·시트에 섞이지 않게(자르기 전에 — 이메일의 점)
+    for (let c of masked.split(/(?<=[?!\n])|(?<=\.)(?!\d)|,\s+/)) {   // "2.3m"의 점, "1,000"의 쉼표에서는 자르지 않음
+      c = c.replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
+      if (!c || !SITE_FACT.test(c) || (NOT_FACT.test(c) && !CORE_FACT.test(c))) continue;
+      if (c.length > 60) c = c.slice(0, 60) + '…';
+      if (!out.includes(c)) out.push(c);
+    }
+  }
+  return out.slice(-8);
+}
+
+module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid, siteFacts };

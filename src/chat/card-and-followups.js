@@ -1,6 +1,6 @@
 // src/chat/card-and-followups.js — 답 뒤 처리 — 연락처 카드·최소 주문 미달 안내, 접수된 대화의 견적·내용·전기 변경 자동 전달, 연락처를 받았는데 빠진 접수 대신하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
-const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE } = require('./contact-card.js');
+const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE, managerCheckAsked, managerLine } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
 const { endsWithLeadMark, looksLikeChange, optionDecided } = require('./lead-marks.js');
 const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
@@ -85,6 +85,22 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
         reply = (reply ? reply + '\n\n' : '') + (english ? RANGE_LINE.en : RANGE_LINE.ko);
       }
     }
+  }
+  // 담당자 확인 요청(이슈 #233 — v9 TC-07 실내·지하주차장·높이 2.3m·가스 불가 뒤 "담당자에게 확인 부탁드릴게요"에 연락처 카드가 안 뜸):
+  // 견적·행사 조건이 덜 모였어도 손님이 담당자 확인을 분명히 청하면 담당자 연락용 카드(연락받을 곳 — 대략 금액 건너뛰기 없음)와 대표번호 길을 함께.
+  // 연락처를 이미 받았으면(gate 없음) 카드 없이 기존 접수 흐름(중복 접수 막기 그대로), 최소 주문 미달 안내 중이면 그 정책(#85) 그대로,
+  // 이번 답에서 막 금액을 막고 견적 카드가 뜬 경우는 그 카드 그대로. 미확정 견적·배차는 만들지 않음(모델 답 그대로, 안내 한 줄만 더함)
+  if (!minBlock && !meta.lead && (gate === 'ask' || gate === 'range') && managerCheckAsked(lastUserText)
+    && !(card === 'ask' && calcs.some((c) => c._gate === 'ask' && !c._wait))) {
+    const cut = reply.split('\n').filter((l) => ![CARD_LINE.ko, CARD_LINE.en, RANGE_LINE.ko, RANGE_LINE.en].includes(l.trim()))
+      .map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null))
+      .filter((l) => l !== null)
+      // 연락처 문장을 지운 뒤 남은 꼬리("남겨 주시면 지금까지 …")는 문장 중간이라 같이 뺌(테스터 #237 참고 ①)
+      .filter((l) => !/^\s*(?:를|을)?\s*(?:남겨|알려)\s?주(?:시면|세요|실)/.test(l))
+      .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const site = require('./site-checks.js').siteFacts(allUserTexts).length > 0;
+    reply = (cut ? cut + '\n\n' : '') + managerLine(english, undefined, site);
+    card = 'ask'; meta.managerCard = true;   // 화면에는 cardKind 'inquiry'(연락받을 곳)로 — api/chat.js 응답
   }
   // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄
   // (실제 상담 시험: 120개로 접수 → "140개로 견적 부탁"에 다시 계산만 하고 접수 갱신 없음)
