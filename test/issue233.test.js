@@ -187,3 +187,16 @@ test('카드를 건너뛴 손님(대략 금액만)이 담당자 확인을 청하
   assert.doesNotMatch(r.reply, /\[견적서 받기\]/);
   assert.match(r.reply, /담당자가 현장 조건을 확인해 연락드릴 수 있게/);
 });
+
+
+test('명시적인 담당자 상담 거절은 카드 요청이 아니다', async () => {
+  for (const said of ['담당자와 상담하고 싶지 않아요','담당자에게 연락 요청은 안 할게요','담당자 확인은 필요하지 않아요','연락처를 남기고 싶지 않아요']) {
+    assert.equal(managerCheckAsked(said),false,said);
+    const r=await run({messages:[...TC07,U(said)],script:[text('네, 알겠습니다.')]});
+    assert.equal(r.body.card,undefined,said);
+    assert.equal(r.calls.sms.length,0,said);
+  }
+  const r=await run({messages:[...TC07,U('담당자와 상담하고 싶지 않아요'),A('네, 알겠습니다.'),U('담당자에게 확인 부탁드릴게요')],script:[text('네, 확인해 드릴게요.')]});
+  assert.equal(r.body.card,'ask');
+  assert.equal(r.body.cardKind,'inquiry');
+});
