@@ -64,3 +64,39 @@ test('다회 행사 전체/부분 숫자를 후보 비교와 구분한다',()=>{
   assert.equal(readMultiSite(['서울 부산 2곳 중 1곳을 선택할 예정입니다'],data),null);
   assert.equal(readMultiSite([first,'1곳만 진행할게요'],data),null);
 });
+
+test('v9: 발전기 준비 주체는 전기 제한 장소에만 적용하고 범위 변경 시 초기화',()=>{
+  const first='경기권 35곳에 커피차 행사 견적 요청합니다';
+  const restriction='35곳 중 1곳은 전기 사용이 불가능해요.';
+  const own='그곳은 저희가 발전기를 준비할게요.';
+  const history=[first,restriction];
+  const c=readMultiSite([...history,own],data);
+  assert.equal(c.siteCount,35);
+  assert.equal(c.power,'unknown');
+  assert.equal(c.ownGenerator,undefined);
+  assert.deepEqual(c.partialGenerator,{scope:'1곳',own:true});
+  assert.equal(buildMultiSite(c,data).subtotal,24500000);
+  assert.equal(buildMultiSite(c,data).generator,0);
+  assert.deepEqual(readMultiSite([...history,own,own],data).partialGenerator,c.partialGenerator);
+  assert.equal(readMultiSite([...history,'그곳은 저희가 발전기를 준비하면 될까요?'],data).partialGenerator,null);
+  assert.equal(readMultiSite([...history,own,'그곳은 저희가 발전기를 준비할 수 없어요.'],data).partialGenerator.own,false);
+  const release='확인해 보니까 모든 장소에서 전기 사용 가능하대요.';
+  assert.equal(readMultiSite([...history,own,release],data).partialGenerator,null);
+  assert.equal(readMultiSite([...history,own,release,restriction],data).partialGenerator,null);
+  const all=readMultiSite([...history,own,'모든 장소에서 전기 사용이 불가능해요.'],data);
+  assert.equal(all.partialGenerator,null);
+  assert.equal(buildMultiSite(all,data).generator,1750000);
+});
+test('v9: 가스도 모든 장소에서 사용할 수 있다는 표현은 제한 해제, 가정 질문은 유지',()=>{
+  const h=['경기권 35곳 커피차 행사','35곳 중 10곳은 가스 사용이 안 돼요.','전기는 모든 장소에서 사용 가능해요.'];
+  for(const phrase of ['가스도 모든 장소에서 사용할 수 있다고 하네요.','가스는 모든 지점에서 사용 가능해요.']){
+    const c=readMultiSite([...h,phrase],data);
+    assert.equal(c.gas,'yes',phrase);
+    assert.equal(c.gasDetail,null);
+    assert.equal(c.power,'yes');
+    assert.equal(c.siteCount,35);
+    assert.equal(buildMultiSite(c,data).subtotal,24500000);
+  }
+  assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용 가능한가요?'],data).gas,'no');
+  assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용할 수 있다고 하네요.',h[1]],data).gas,'no');
+});
