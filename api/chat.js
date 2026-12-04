@@ -137,7 +137,7 @@ module.exports = async function handler(req, res) {
     const unitReply = !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus);
     const mixedUnitReply = !unitReply && !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus, { includeOtherTopics: true });
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
-      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, menus: conv.menuData.menus, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if ((unitReply && !alertPending) || (info && !info.mixed && !mixedUnitReply && !(leadBefore && gasChanged(allUserTexts)))) {
       const reply = withGasNotice(unitReply || info.reply, allUserTexts, english);
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, ...(unitReply ? { portionUnitInfo: true } : { cateringInfo: true }) } }).catch(() => {});

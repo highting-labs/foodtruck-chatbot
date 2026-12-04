@@ -5,6 +5,8 @@ const OTHER_SIZES = /\d+(?:\.\d+)?\s*(?:cc|cm|oz|종)/gi;
 const key = s => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
 const baseName = s => key(String(s || '').split('(')[0]);
 function eaCount(name) {
+  // 구성품이 여럿인 세트("떡튀 세트(떡볶이, 튀김4ea)")의 ea는 구성품 하나의 개수라 세트값 비례 기준이 아님
+  if (/\([^)]*,[^)]*\)/.test(String(name || ''))) return null;
   const matches = [...String(name || '').matchAll(EA)];
   if (matches.length !== 1) return null;
   const n = Number(matches[0][1]);

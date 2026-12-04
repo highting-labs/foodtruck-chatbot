@@ -38,19 +38,38 @@ const ALIAS = {
   '4종간편세트': '간편세트(커피음료 4종)', '간편세트': '간편세트(커피음료 4종)',
   '7종베이직세트': '베이직세트(커피음료 7종)', '베이직세트': '베이직세트(커피음료 7종)',
   '15종클래식세트': '클래식세트(커피음료 15종+)', '클래식세트': '클래식세트(커피음료 15종+)',
-  '떡+튀': '분식 2종(떡튀/떡순/떡어)', '떡+순': '분식 2종(떡튀/떡순/떡어)', '떡+어': '분식 2종(떡튀/떡순/떡어)',
-  '떡튀': '분식 2종(떡튀/떡순/떡어)', '떡순': '분식 2종(떡튀/떡순/떡어)', '떡어': '분식 2종(떡튀/떡순/떡어)',
-  '떡+튀+순': '분식 3종(떡튀순/떡튀어/떡순어)', '떡+튀+어': '분식 3종(떡튀순/떡튀어/떡순어)', '떡+순+어': '분식 3종(떡튀순/떡튀어/떡순어)',
-  '떡튀순': '분식 3종(떡튀순/떡튀어/떡순어)', '떡튀어': '분식 3종(떡튀순/떡튀어/떡순어)', '떡순어': '분식 3종(떡튀순/떡튀어/떡순어)',
-  '떡+튀+순+어': '떡튀순어',
-  '어묵1+물떡1': '어떡(어묵1+물떡1)', '어묵(어묵1+물떡1)': '어떡(어묵1+물떡1)', '어묵(2ea)': '어묵(2ea+국물)', '어묵': '어묵(2ea+국물)',
+  // 분식 조합 별칭은 아래 BUNSIK에서 만듦(운영 이름 → 사본 옛 이름 순서)
+  '어묵(2ea)': '어묵(2ea+국물)', '어묵': '어묵(2ea+국물)',
   '컵솜사탕': '컵 솜사탕', '솜사탕': '컵 솜사탕', '타코야끼': '타코야끼(10ea)', '뉴욕핫도그': '뉴욕식 핫도그',
   '닭강정(중간컵)': '컵 닭강정', '컵닭강정': '컵 닭강정', '중간컵닭강정': '컵 닭강정',
   '닭강정(큰컵)': '닭강정', '큰컵닭강정': '닭강정',   // 용기: 중간컵 520cc = 컵 닭강정, 큰컵 750cc = 식사용 닭강정(이슈 #185 — 7월 메뉴표의 중간컵 6000·큰컵 12000과 같은 항목)
   '고추장닭갈비덮밥': '닭갈비 덮밥', '고추장닭갈비': '닭갈비 덮밥', '소불고기': '소불고기덮밥',
   '스쿱아이스크림': '스쿱 아이스크림', '젤라또아이스크림': '젤라또 아이스크림', '아이스크림': '스쿱 아이스크림',
   '하': '뷔페 하', '우': '뷔페 우', '스': '뷔페 스',
+  // 출장뷔페 신규 메뉴판(12-04): 메인 1개 구성 = 뷔페 하, 메인 2개 구성 = 뷔페 우(손님은 추천 구성표의 "1만원·1.5만원"으로 부름)
+  '1만원뷔페': '뷔페 하', '뷔페1만원': '뷔페 하', '만원뷔페': '뷔페 하', '메인1개뷔페': '뷔페 하', '뷔페메인1개': '뷔페 하', '메인1찬뷔페': '뷔페 하',
+  '1.5만원뷔페': '뷔페 우', '뷔페1.5만원': '뷔페 우', '만오천원뷔페': '뷔페 우', '메인2개뷔페': '뷔페 우', '뷔페메인2개': '뷔페 우', '메인2찬뷔페': '뷔페 우',
 };
+// 분식 세트(이슈 #238 긴급): 운영 보드 DB는 12-04부터 조합별 줄("떡튀 세트(떡볶이, 튀김4ea)"), 사본은 예전 묶음 줄("분식 2종(떡튀/떡순/떡어)").
+// 별칭 하나에 후보를 순서대로 두고 메뉴판에 있는 첫 이름을 씀 → 운영·사본 어느 쪽이든 같은 가격(2종 6,000·3종 8,000·4종 10,000·어떡 3,000)
+const BUNSIK = {
+  떡튀: ['떡튀 세트(떡볶이, 튀김4ea)', '분식 2종(떡튀/떡순/떡어)'],
+  떡순: ['떡순 세트(떡볶이, 순대)', '분식 2종(떡튀/떡순/떡어)'],
+  떡어: ['떡어 세트(떡볶이, 어묵2ea)', '분식 2종(떡튀/떡순/떡어)'],
+  떡튀순: ['떡튀순 세트(떡볶이, 튀김4ea, 순대)', '분식 3종(떡튀순/떡튀어/떡순어)'],
+  떡튀어: ['떡튀어 세트(떡볶이, 튀김4ea, 어묵2ea)', '분식 3종(떡튀순/떡튀어/떡순어)'],
+  떡순어: ['떡순어 세트(떡볶이, 순대, 어묵2ea)', '분식 3종(떡튀순/떡튀어/떡순어)'],
+  떡튀순어: ['떡튀순어 세트(떡볶이, 튀김4ea, 순대, 어묵2ea)', '떡튀순어'],
+  어떡: ['어떡 세트(어묵1ea, 물떡1ea)', '어떡(어묵1+물떡1)'],
+};
+for (const [k, names] of Object.entries(BUNSIK)) {
+  const plus = k === '어떡' ? ['어묵1+물떡1', '어묵(어묵1+물떡1)', '어묵1물떡1'] : [[...k].join('+')];
+  for (const a of [k, k + '세트', k + '분식', ...plus]) ALIAS[a] = names;
+}
+ALIAS['분식4종'] = BUNSIK.떡튀순어; ALIAS['분식4종세트'] = BUNSIK.떡튀순어;
+const HIDDEN_EXTRAS = new Set(['고구마라떼']);   // 메뉴판 글에 이름도 싣지 않는 추가 요청 메뉴(norm 이름)
+// 조합을 안 정한 "분식 2종·3종"은 하나를 고르지 않음 — 후보를 보여 주고 손님에게 확인(unknown_menu)
+const BUNSIK_OPEN = { '분식2종': ['떡튀', '떡순', '떡어'], '분식3종': ['떡튀순', '떡튀어', '떡순어'] };
 const norm = s => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
 const { isBasic, overridePrice } = require('./basic-menu.js');
 
@@ -123,14 +142,21 @@ function findMenu(data, name) {
   const by = m => norm(m.name);
   let hit = data.menus.find(m => m.name === name) || data.menus.find(m => by(m) === n);
   if (hit) return hit;
+  // 분식: "분식 2종(떡튀)"처럼 조합이 붙어 오면 그 조합으로, 조합 없이 "분식 2종·3종"만이면 고르지 않음
+  const open = n.replace(/세트$/, '');
+  if (BUNSIK_OPEN[open]) return null;
+  const combo = /^분식[234]종/.test(n) && (n.match(/떡[튀순어]{1,3}/) || [])[0];
+  if (combo) return findMenu(data, combo);
   const ak = Object.keys(ALIAS).find(k => norm(k) === n);
-  if (ak) { hit = data.menus.find(m => m.name === ALIAS[ak]); if (hit) return hit; }
+  if (ak) { for (const t of [].concat(ALIAS[ak])) { hit = data.menus.find(m => m.name === t); if (hit) return hit; } }
   const pre = data.menus.filter(m => by(m).startsWith(n) || n.startsWith(by(m).replace(/\(.*$/, '')) && by(m).replace(/\(.*$/, '').length >= 2);
   const uniq = [...new Map(pre.map(m => [m.name, m])).values()];
   return uniq.length === 1 ? uniq[0] : null;
 }
 function suggest(data, name, k = 5) {
   const n = norm(name);
+  const open = BUNSIK_OPEN[n.replace(/세트$/, '')];   // "분식 2종" → 떡튀·떡순·떡어 중 메뉴판에 있는 이름
+  if (open) return [...new Set(open.map((c) => (findMenu(data, c) || {}).name).filter(Boolean))];
   return data.menus.filter(m => { const b = norm(m.name); return b.includes(n) || n.includes(b.replace(/\(.*$/, '')) || [...n].filter(ch => b.includes(ch)).length >= Math.min(2, n.length); })
     .slice(0, k).map(m => m.name);
 }
@@ -152,8 +178,10 @@ function menuPromptText(data) {
     lines.push(`[${c.label}] (내부 확인용: 메뉴별 최소 ${c.min}인분 — 손님에게 먼저 말하지 않음. 손님이 이보다 적게 주문하려 할 때만 도구 결과대로 안내)`);
     lines.push(ms.map(m => `${m.name} ${won(m.price)}${m.note ? ` (구성: ${seasonNote(m.note)})` : ''}`).join(', '));   // 계절 고른 구성만 → 봇이 계절 헷갈리지 않게
   }
-  if ((data.extras || []).length) {
-    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${data.extras.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
+  // 고구마라떼 단품(보드 ID219): 12-04 실무 정정으로 신규 공개·추천 제외 — 메뉴판 글에서 빼고, 손님이 먼저 물으면 계속 추가 요청 메뉴(담당자 확인)로
+  const listed = (data.extras || []).filter((m) => !HIDDEN_EXTRAS.has(norm(m.name)));
+  if (listed.length) {
+    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
   }
   const tv = Object.entries(data.travel).map(([k, v]) => `${k} ${v == null ? '별도 안내' : won(v)}`).join(' / ');
   lines.push(`\n# 출장비 (차량 1대 기준)\n${tv}`);

@@ -4,7 +4,7 @@ const { BASIC_MENU } = require('../menu/basic-menu.js');
 const { CLASSIC_DRINKS } = require('../knowledge/knowledge.js');
 
 // 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
-// 반환: { count, names(음료 26종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
+// 반환: { count, names(음료 25종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
 const STD_DRINK_COUNTS = [2, 4, 7, 15];
 // 손님 희망 음료 목록(이슈 #87): 메뉴판 음료 목록과 따로, 손님 말을 차례대로 다시 읽어 최신 구성을 만듦
 // - 메뉴판에 없는 음료(초코라떼·딸기라떼 등)도 손님 표현 그대로 보존(제공 가능 여부는 담당자 확인)
@@ -81,8 +81,10 @@ function extrasSaid(extras, userTexts) {
     // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
     const re = new RegExp('(?<![가-힣])' + [...base].map(esc).join('\\s?'));
     const sharedBase = BASIC_MENU.some((b) => b.replace(/\s+/g, '').replace(/\(.*$/, '') === base);   // 기본 메뉴(아츄(스쿱))와 괄호 앞 이름이 겹침
-    const hit = texts.some((t) => (x.cat === '뷔페' ? /뷔페/.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
-    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페' : x.name);
+    // 출장뷔페 메인 1개·2개 구성(뷔페 하·우)은 12-04부터 기본 메뉴 — 기본 밖 뷔페(예전 2만 원 "스" 구성)를 말할 때만 추가 요청으로 표시
+    const BUFFET_OUT = /(?:2\s?만\s?원|20,?000\s?원?)[^.?!\n]{0,12}뷔페|뷔페[^.?!\n]{0,12}(?:2\s?만\s?원|20,?000)|뷔페\s?스(?:\s?(?:로|구성|요|는|도|$)|[\s.?!,])|메인\s?3\s?개/;
+    const hit = texts.some((t) => (x.cat === '뷔페' ? BUFFET_OUT.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
+    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페(예전 2만 원 구성)' : x.name);
   }
   return [...new Set(out)];
 }
