@@ -81,8 +81,10 @@ function extrasSaid(extras, userTexts) {
     // 메뉴 이름 글자 사이 띄어쓰기는 있어도 되고("떡어 세트"), 바로 앞은 한글이 아니어야 함(손님 글의 띄어쓰기 그대로 봄)
     const re = new RegExp('(?<![가-힣])' + [...base].map(esc).join('\\s?'));
     const sharedBase = BASIC_MENU.some((b) => b.replace(/\s+/g, '').replace(/\(.*$/, '') === base);   // 기본 메뉴(아츄(스쿱))와 괄호 앞 이름이 겹침
-    const hit = texts.some((t) => (x.cat === '뷔페' ? /뷔페/.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
-    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페' : x.name);
+    // 출장뷔페 메인 1개·2개 구성(뷔페 하·우)은 12-04부터 기본 메뉴 — 기본 밖 뷔페(예전 2만 원 "스" 구성)를 말할 때만 추가 요청으로 표시
+    const BUFFET_OUT = /(?:2\s?만\s?원|20,?000\s?원?)[^.?!\n]{0,12}뷔페|뷔페[^.?!\n]{0,12}(?:2\s?만\s?원|20,?000)|뷔페\s?스(?:\s?(?:로|구성|요|는|도|$)|[\s.?!,])|메인\s?3\s?개/;
+    const hit = texts.some((t) => (x.cat === '뷔페' ? BUFFET_OUT.test(t) : re.test(t) && (!sharedBase || (inner && t.includes(inner)))));
+    if (hit) out.push(x.cat === '뷔페' ? '출장뷔페(예전 2만 원 구성)' : x.name);
   }
   return [...new Set(out)];
 }
