@@ -100,3 +100,14 @@ test('v9: 가스도 모든 장소에서 사용할 수 있다는 표현은 제한
   assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용 가능한가요?'],data).gas,'no');
   assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용할 수 있다고 하네요.',h[1]],data).gas,'no');
 });
+
+
+test('all sites own generators and declining rental does not add rental charge',()=>{
+  const h=['경기권 35곳 커피차 행사','모든 장소에서 전기 사용이 불가능해요.'];
+  const c=readMultiSite([...h,'모든 장소 발전기는 저희가 직접 준비하니 대여는 필요 없어요.'],data);
+  assert.equal(c.ownGenerator,true);
+  assert.equal(buildMultiSite(c,data).generator,0);
+  const rental=readMultiSite([...h,'모든 장소 발전기는 저희가 준비할 수 없어요. 발전기 대여 부탁드려요.'],data);
+  assert.equal(rental.ownGenerator,false);
+  assert.equal(buildMultiSite(rental,data).generator,1750000);
+});
