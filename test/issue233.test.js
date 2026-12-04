@@ -187,3 +187,25 @@ test('카드를 건너뛴 손님(대략 금액만)이 담당자 확인을 청하
   assert.doesNotMatch(r.reply, /\[견적서 받기\]/);
   assert.match(r.reply, /담당자가 현장 조건을 확인해 연락드릴 수 있게/);
 });
+
+test('상담 거절 표현(Codex 리뷰·GPT 재현 #237): 거절이면 담당자 카드 없음, 거절 뒤 분명히 다시 청하면 카드, 일반 견적 질문은 카드 없음', async () => {
+  for (const s of ['담당자와 상담하고 싶지 않아요', '담당자에게 연락 요청은 안 할게요', '담당자 상담은 받지 않을게요', '담당자 연락은 원하지 않아요', "I don't want to talk to a manager", 'I do not need a manager to call'])
+    assert.equal(managerCheckAsked(s), false, s);
+  // 2문장: 거절 뒤 분명한 재요청은 요청, 다른 말 뒤 거절은 거절
+  assert.equal(managerCheckAsked('담당자와 상담하고 싶지 않았어요. 그래도 담당자 연락 부탁드려요.'), true);
+  assert.equal(managerCheckAsked('견적은 좋네요. 담당자에게 연락 요청은 안 할게요.'), false);
+  // 대화: 거절 두 문장 → 카드 없음
+  for (const q of ['담당자와 상담하고 싶지 않아요', '담당자에게 연락 요청은 안 할게요']) {
+    const r = await run({ messages: [...TC07, U(q)], script: [text('알겠어요. 견적 조건부터 정리해 볼게요.')] });
+    assert.equal(r.body.card, undefined, q);
+    assert.equal(r.body.cardKind, undefined, q);
+    assert.doesNotMatch(r.reply, /연락드릴 수 있게 아래에 연락처/, q);
+  }
+  // 대화: 거절했다가 다음 턴에 분명히 다시 청하면 담당자 카드
+  const again = await run({ messages: [...TC07, U('담당자와 상담하고 싶지 않아요'), A('알겠어요. 견적 조건부터 정리해 볼게요.'), U('아니에요, 담당자에게 확인 부탁드릴게요')],
+    script: [text('네, 담당자가 확인해 드릴게요.')] });
+  assert.equal(again.body.cardKind, 'inquiry');
+  // 일반 견적 질문은 카드 없음
+  const plain = await run({ messages: [...TC07, U('견적은 얼마 정도 나와요?')], script: [text('조건을 조금 더 알려 주세요.')] });
+  assert.equal(plain.body.cardKind, undefined);
+});

@@ -27,10 +27,12 @@ const MANAGER_CHECK = new RegExp([
   '(?:현장|직접)\\s?(?:확인|답사|상담)\\s?(?:을|를)?\\s?(?:좀\\s?)?(?:부탁|요청|해\\s?주|와\\s?주|받고\\s?싶|원해)',
   '\\b(?:manager|staff|real person|human)\\b[^.?!\\n]{0,30}\\b(?:check|call|contact|connect|review)|\\b(?:talk|speak)\\s(?:to|with)\\s(?:a|your|the)\\s(?:manager|person|human|staff)',
 ].join('|'), 'i');
-const MANAGER_NOT = /(?:필요\s?없|안\s?해도|괜찮아요|됐어요|하지\s?마|싫어|취소|말고)|(?:주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인))|don'?t|no need/i;
+// 거절: "상담하고 싶지 않아요", "연락 요청은 안 할게요", "원하지 않아요"(Codex 리뷰·GPT 재현 #237)
+const MANAGER_NOT = /(?:필요\s?없|안\s?해도|괜찮아요|됐어요|하지\s?마|싫어|취소|말고|싶지\s?않|원하지\s?않|하지\s?않|안\s?(?:할|하겠|하려|받을|받겠)|않을게|않겠)|(?:주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인))|don'?t|no need/i;
 const EN_ASK = /^\s*(?:does|do|will|is|are|who|when)\b/i;   // 영어 절차 질문("Does a manager check this?")
-// 거절·질문 말은 요청 말 뒤쪽에서만 봄 — "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님
-const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => { const m = MANAGER_CHECK.exec(s); return !!m && !MANAGER_NOT.test(s.slice(m.index)) && !EN_ASK.test(s); });
+const EN_NOT = /\b(?:don'?t|do not|won'?t|will not|never|no need)\b/i;   // 영어 거절은 요청 말 앞에 옴("I don't want to talk to a manager")
+// 거절·질문 말은 요청 말 뒤쪽에서만 봄 — "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님(영어 거절만 앞쪽)
+const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => { const m = MANAGER_CHECK.exec(s); return !!m && !MANAGER_NOT.test(s.slice(m.index)) && !EN_NOT.test(s.slice(0, m.index)) && !EN_ASK.test(s); });
 // 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
 // site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
 const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT, site = true) => (english
