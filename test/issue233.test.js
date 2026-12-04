@@ -131,3 +131,28 @@ test('조건이 덜 모인 견적 단계: 그냥 견적이면 조건부터 묻�
 test('현장 조건 원문 모으기: 2.3m 소수점·1,000 쉼표는 자르지 않고, 연락처 카드 제출 말·관계없는 말은 뺌', () => {
   assert.deepEqual(siteFacts(['지하주차장 높이 2.3m예요, 1,000명 와요', '가스는 안 돼요', '견적서 받을 곳: 010-5555-0199', '츄러스(30cm) 100인분']), ['지하주차장 높이 2.3m예요']);
 });
+
+test('판정 보강(검증 리뷰): 흔한 요청 말·영어 요청은 잡고, "말고"·영어 절차 질문은 아님', () => {
+  for (const s of ['담당자 확인 후 연락 주세요', '담당자 전화 주세요', '담당자 바꿔주세요', '담당자분께 여쭤봐 주세요', '견적은 담당자한테 받을게요', '직접 답사 와 주세요',
+    '사장님께 확인 부탁드려요', '사람이랑 얘기하고 싶어요', '괜찮아요, 담당자께 확인 부탁드려요', 'I want to talk to a manager', 'please have a manager check'])
+    assert.equal(managerCheckAsked(s), true, s);
+  for (const s of ['담당자 말고 확인 부탁해요', '담당자 확인은 괜찮아요 견적만 주세요', '매니저 검토 필요 없어요', '직원이 직접 오나요?', '통화 말고 문자로 해주세요',
+    '담당자 연락 안 해 주셔도 괜찮아요', 'Does a manager check this?', '사람이 몇 명 와요'])
+    assert.equal(managerCheckAsked(s), false, s);
+});
+
+test('현장 조건 원문: 다른 사람 번호·이메일은 가리고, 주문 수량·주소만 있는 말은 뺌', () => {
+  const f = siteFacts(['지하주차장 관리실 02-555-1234, kim.a@ex.co.kr 문의', '김밥 부스 2개 주세요', '주소는 서울시 강남구 주차장로 12']);
+  assert.deepEqual(f, ['지하주차장 관리실 (번호 생략)']);
+  assert.deepEqual(siteFacts(['지하주차장 관리실 kim.a@ex.co.kr 문의']), ['지하주차장 관리실 (이메일 생략) 문의']);
+});
+
+test('카드를 건너뛴 손님(대략 금액만)이 담당자 확인을 청하면 담당자 카드(연락받을 곳)로 다시 — 금액 안내 문장은 빼지 않고 RANGE 줄만 대신', async () => {
+  const card = '견적서를 받으실 연락처(휴대폰·회사번호 또는 이메일)를 아래에 남겨 주시면 항목별 금액을 바로 보여 드릴게요. 번호 없이 대략 금액만 보셔도 괜찮아요.';
+  const msgs = [...TC07, U('베이직세트 200잔이요'), A('조건으로 계산했어요.\n\n' + card), U('번호 없이 대략 금액만 보기'), A('대략 90만 원(확정 전)이에요.'), U('담당자에게 확인 부탁드릴게요')];
+  const r = await run({ messages: msgs, script: [text('네, 담당자가 지하주차장 진입을 확인해 드릴게요.')] });
+  assert.equal(r.body.card, 'ask');
+  assert.equal(r.body.cardKind, 'inquiry');
+  assert.doesNotMatch(r.reply, /\[견적서 받기\]/);
+  assert.match(r.reply, /담당자가 현장 조건을 확인해 연락드릴 수 있게/);
+});

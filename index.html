@@ -1245,6 +1245,7 @@ document.getElementById('calc').onclick=()=>{
     if (/0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}|[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/.test(users)) return null;
     const lastBot = (history.filter(function(m){ return m.role === 'assistant'; }).pop() || {}).content || '';
     if (lastBot.indexOf('견적서를 받으실 연락처') >= 0) return 'ask';
+    if (lastBot.indexOf('담당자가 현장 조건을 확인해 연락드릴 수 있게') >= 0) return 'manager';   // 담당자 확인 요청 카드(#233) — 연락받을 곳
     if (history.some(function(m){ return m.role === 'user' && m.content.trim() === CARD_SKIP; })) return 'reopen';
     if (history.some(function(m){ return m.role === 'assistant' && m.content.indexOf('견적서를 받으실 연락처') >= 0; })) return 'mini';
     return null;
@@ -1328,7 +1329,7 @@ document.getElementById('calc').onclick=()=>{
   if (saved.msgs.length) {
     saved.msgs.forEach(function(m){ if (m && typeof m.content === 'string') { history.push(m); addBubble(m.role, m.content); } });
     const cs = cardStateFromHistory();
-    if (cs) renderContactCard(cs); else renderChips([{ label: '↺ 새로 시작', action: restart }]);
+    if (cs === 'manager') renderContactCard('ask', 'inquiry'); else if (cs) renderContactCard(cs); else renderChips([{ label: '↺ 새로 시작', action: restart }]);
     if (typeof switchTab === 'function') switchTab('chat');   // 대화하다 새로고침했으면 대화 화면으로
   } else {
     renderChips(QUICK);
