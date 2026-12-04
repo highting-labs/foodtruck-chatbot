@@ -132,7 +132,7 @@ function readMultiSite(texts,data) {
     // 전기 제약의 범위가 바뀌면 이전 범위의 발전기 준비를 새 범위에 자동 적용하지 않는다.
     if(previousPower!==ctx.power || previousPowerDetail!==ctx.powerDetail){
       ctx.partialGenerator=null;
-      ctx.ownGenerator=undefined;
+      if(ctx.power==='yes' || previousPower==='no' || ctx.powerDetail) ctx.ownGenerator=undefined;
     }
     if(/발전기/.test(t)&&!GENERATOR_QUESTION.test(t)){
       const own=GENERATOR_NOT_OWN.test(t)?false:GENERATOR_OWN.test(t)?true:undefined;
@@ -212,7 +212,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   const summary=staffSummary(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
-  const prevSummary=prev?staffSummary(prev,buildMultiSite(prev,conv.menuData)):'';
+  const prevEstimate=prev?buildMultiSite(prev,conv.menuData):null;
+  const prevSummary=prev?staffSummary(prev,prevEstimate):'';
+  const sameEstimate=prevEstimate?.status===q.status && prevEstimate?.subtotal===q.subtotal;
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
   const gasChange=!!ctx.gas && (ctx.gas!==prev?.gas || ctx.gasDetail!==prev?.gasDetail);
@@ -224,9 +226,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   if(callbackAsk||callbackInfo){
     reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
     if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
-  }else if(prev&&leadBefore&&ctx.partialGenerator&&JSON.stringify(ctx.partialGenerator)!==JSON.stringify(prev.partialGenerator)){
+  }else if(prev&&leadBefore&&sameEstimate&&ctx.partialGenerator&&JSON.stringify(ctx.partialGenerator)!==JSON.stringify(prev.partialGenerator)){
     reply=english?'We have noted the generator arrangement for the restricted site(s). The preliminary estimate is unchanged. Our team will confirm site-specific requirements.':ctx.partialGenerator.scope+(ctx.partialGenerator.own?'은 고객님이 발전기를 준비하시는 것으로 확인했어요.':'은 발전기 지원이 필요한 것으로 확인했어요.')+' 예상 견적은 이전과 같고, 장소별 세부 조건은 담당자가 확인해 드려요.';
-  }else if(prev&&leadBefore&&ctx.gas==='yes'&&prev.gas!=='yes'){
+  }else if(prev&&leadBefore&&sameEstimate&&ctx.gas==='yes'&&prev.gas!=='yes'&&GAS_UNIFORM.test(latest)){
     reply=english?'Gas is available at all sites. The preliminary estimate is unchanged.':'모든 장소에서 가스 사용이 가능한 것으로 확인했어요. 예상 견적은 이전과 같아요.';
   }else if(prev&&!conditionChanged&&leadBefore&&/같은\s*날|동시|일정|배정/.test(latest)&&/[?？]|가능한가요|가능할까요/.test(latest)){
     reply=english?'Our team must confirm vehicle availability for your event dates.':'직영 차량 13대로 운영하고 있어요. 같은 날 모든 장소의 실제 배차 가능 여부는 담당자가 확인해 드려요.';
