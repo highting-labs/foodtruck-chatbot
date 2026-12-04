@@ -70,6 +70,10 @@ const priceComparison = (s = '') => (isQuestion(s) || /얼마|알려\s*주/.test
 const quoteInquiry = (s = '') => !DECISION.test(s) && (priceComparison(s)
   || /비교\s*(?:해|하면|할|견적)|차이[^.!?\n]*(?:얼마|무엇|뭐|알려|있나)/.test(s)
   || (isQuestion(s) && /현수막|배너/.test(s) && !/해\s*주실|변경\s*가능/.test(s)));
+const cancellationRequested = (s = '') => /취소\s*(?:해\s*(?:주세|줘|주실|주시기)|부탁|요청\s*(?:드|합)|할게)|\b(?:please cancel|cancel (?:my|our|the) (?:booking|event))\b/i.test(s)
+  && !/취소[^.!?\n]*(?:하지\s*말|안\s*해|하면|한다면|할\s*경우|수수료만|방법만)|(?:don't|do not) cancel/i.test(s);
+const staffRequest = (s = '') => !isQuestion(s) && !/(?:여부|가능한지|알려\s*주|설명해|안내해)/.test(s)
+  && /주세(?:요)?|부탁(?:해|드|합)|주시면\s*감사|\bplease\b/i.test(s);
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
@@ -86,3 +90,5 @@ function alreadyDelivered(messages) {
 }
 
 module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };
+module.exports.cancellationRequested = cancellationRequested;
+module.exports.staffRequest = staffRequest;

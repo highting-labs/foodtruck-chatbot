@@ -2,7 +2,7 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
-const { endsWithLeadMark, looksLikeChange, optionDecided, quoteInquiry, proceedIntent } = require('./lead-marks.js');
+const { endsWithLeadMark, looksLikeChange, optionDecided, quoteInquiry, proceedIntent, cancellationRequested } = require('./lead-marks.js');
 const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
 const { cleanLeadValue } = require('./text-fixes.js');
 const { handleLead } = require('../notification/lead.js');
@@ -115,7 +115,7 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   const sent = inState.snap?.type === 'catering' ? inState.snap : null;
   const pickedSides = bannerSelection(sidesSaid);
   const sidesChanged = sent && pickedSides && pickedSides !== sent.sides;
-  const changeSaid = leadBefore && ((!comparing && (looksLikeChange(lastUserText) || portionChanged || sidesChanged)) || gasChanged(allUserTexts));
+  const changeSaid = leadBefore && (cancellationRequested(lastUserText) || (!comparing && (looksLikeChange(lastUserText) || portionChanged || sidesChanged)) || gasChanged(allUserTexts));
   const progressSaid = leadBefore && !minBlock && (lastCalc || (!calcs.length && inState.quote === 'ok')) && proceedIntent(lastUserText);
   const regionAdded = inState.cond?.noRegion && !inState.cond.rg && lastCalc?.regionGroup && !lastCalc.travelPending && !/얼마|비교|라면|이면/.test(lastUserText);
   // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)

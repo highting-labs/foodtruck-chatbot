@@ -255,6 +255,59 @@ const V9_MENU = '간편세트(커피음료 4종)';
 const v9Coffee = (servings, sides = []) => calculate({ items: [MENU(V9_MENU, servings)], region: '용인', startTime: '12:00', sideBanners: sides });
 const v9Start = user('용인에서 간편세트 커피 400잔, 12월 24일 12시 시작, 전기 있어요. 좌우 현수막은 기본 디자인으로 해 주세요. ' + PHONE);
 
+test('접수 뒤 취소 문의는 전달하지 않고 명시적 취소 요청은 한 번만 전달', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const history = [v9Start, bot(first.reply)];
+  for (const question of ['주차는 가능한가요?', '행사를 취소할 수 있나요?']) {
+    const inquiry = await run([...history, user(question)], [lead({ isUpdate: true, changes: '행사 취소 요청' }), text('확인해 드릴게요.')], first.state);
+    assert.equal(inquiry.calls.slack.length, 0);
+    assert.equal(inquiry.calls.sheet.length, 0);
+  }
+  const request = user('행사를 취소해 주세요.');
+  const cancel = await run([...history, request], [lead({ isUpdate: true, changes: '행사 취소 요청' }), text('취소 요청을 담당자에게 전달했어요.')], first.state);
+  assert.match(cancel.calls.slack[0], /취소해 주세요/);
+  assert.match(cancel.calls.sheet[0].note, /취소해 주세요/);
+  const automatic = await run([...history, request], [text('확인했어요.')], first.state);
+  assert.equal(automatic.calls.slack.length, 1);
+  assert.match(automatic.calls.sheet[0].note, /취소해 주세요/);
+  const repeat = await run([...history, request, bot(cancel.reply), user('행사 취소 부탁드립니다.')], [text('확인했어요.')], cancel.state);
+  assert.equal(repeat.calls.slack.length, 0);
+  assert.equal(repeat.calls.sheet.length, 0);
+});
+
+test('구조화할 수 없는 요청을 모델이 접수하면 손님 말을 Slack과 시트에 남김', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const next = await run([v9Start, bot(first.reply), user('차량 진입 전에 경비실에 들러 주세요.')], [
+    lead({ isUpdate: true, changes: '경비실 방문 요청' }), text('확인했어요.'),
+  ], first.state);
+  assert.match(next.calls.slack[0], /경비실에 들러 주세요/);
+  assert.match(next.calls.sheet[0].note, /경비실에 들러 주세요/);
+});
+
+test('종료 시각만 늦추면 기존 시작 시각과 견적 정책을 적용', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const history = [v9Start, bot(first.reply), user('배식 종료 시간을 16시까지로 변경해 주세요.')];
+  const expected = await run([user(v9Start.content.replace('12시 시작', '12시부터 16시까지'))], [
+    calculate({ items: [MENU(V9_MENU, 400)], region: '용인', startTime: '12:00', endTime: '16:00', sideBanners: [] }), lead(), text('견적이에요.'),
+  ]);
+  assert.ok(expected.state.cond.costs.추가시간 > 0);
+  for (const tools of [[], [calculate({ items: [MENU(V9_MENU, 400)], region: '용인', startTime: '16:00', sideBanners: [] })]]) {
+    const next = await run(history, [...tools, lead({ isUpdate: true, serveTime: '12:00~16:00' }), text('변경 요청을 확인했어요.')], first.state);
+    assert.equal(next.state.cond.range, '12:00~16:00');
+    assert.equal(next.state.cond.costs.추가시간, expected.state.cond.costs.추가시간);
+    assert.equal(next.state.cond.sub, expected.state.cond.sub);
+    assert.match(next.calls.slack[0], /배식 시간: 12:00~15:00 → 12:00~16:00/);
+    assert.match(next.calls.sheet[0].note, /배식 시간: 12:00~15:00 → 12:00~16:00/);
+    assert.match(next.reply, /추가 시간/);
+    const shorten = await run([...history, bot(next.reply), user('종료 시각을 15시로 앞당겨 주세요.')], [
+      lead({ isUpdate: true }), text('변경 요청을 확인했어요.'),
+    ], next.state);
+    assert.equal(shorten.state.cond.range, '12:00~15:00');
+    assert.equal(shorten.state.cond.costs.추가시간, undefined);
+    assert.equal(shorten.state.cond.sub, first.state.cond.sub);
+  }
+});
+
 test('v9: 제공 개수 변경을 거친 뒤 배식 전·후 범위를 서버가 명세에 기록', async () => {
   const first = user('용인 미니붕어빵 300인분, 12월 24일 12시 시작, 전기 있어요. ' + PHONE);
   const quote = (startTime) => calculate({ region: '용인', startTime, items: [MENU('미니붕어빵(5ea)', 300)] });

@@ -1,7 +1,7 @@
 // src/chat/quote-tool.js — calculate_quote 도구 실행 — 모델 입력 보정(현수막·허가·음료 기준 세트·시간·옵션·실내부스·전기·발전기) 뒤 계산, 연락처 카드 단계별로 모델에게 넘길 결과 정하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
-const { drinkRequest, STD_DRINK_COUNTS, milkWish } = require('./request-parsers.js');
+const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange } = require('./request-parsers.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
 const { serveRange, RULES } = require('../quote/quote-calc.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
@@ -75,7 +75,12 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
     if (cin.startTime && timeState === 'unknown') { delete cin.startTime; delete cin.endTime; meta.startUnknownGuard = true; }
     const keepRange = inState.cond?.range;
     const keepEnd = keepRange && keepRange !== serveRange(keepStart, RULES.BASE_HOURS) ? keepRange.split('~')[1] : undefined;
-    if (keepStart && timeState !== 'unknown' && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)
+    const ending = timeState !== 'unknown' && endTimeChange(ut, keepStart || inState.snap?.time?.split('~')[0]);
+    if (ending) {
+      cin.startTime = ending.start;
+      cin.endTime = ending.end;
+      delete cin.serviceHours;
+    } else if (keepStart && timeState !== 'unknown' && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)
         && (cin.startTime !== keepStart || (keepRange && (cin.endTime !== keepEnd || cin.serviceHours)))) {
       cin.startTime = keepStart;
       if (keepEnd) cin.endTime = keepEnd; else delete cin.endTime;

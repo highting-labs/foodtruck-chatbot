@@ -50,6 +50,8 @@ function cleanState(state) {
     for (const k of ['type', 'menu', 'date', 'time', 'place', 'power', 'gas', 'banner', 'drink', 'total', 'slots', 'contact', 'topics']) if (typeof state.snap[k] === 'string') s[k] = state.snap[k].replace(/[\r\n<>]+/g, '').slice(0, k === 'menu' ? 1000 : 300);
     if (['기본', '좌', '우', '우,좌', '좌,우'].includes(state.snap.sides)) s.sides = state.snap.sides;
     if (typeof state.snap.quoteKey === 'string' && /^[a-f0-9]{32}$/.test(state.snap.quoteKey)) s.quoteKey = state.snap.quoteKey;
+    if (typeof state.snap.requestKey === 'string' && /^[a-f0-9]{32}$/.test(state.snap.requestKey)) s.requestKey = state.snap.requestKey;
+    if (state.snap.cancelRequested === 'yes') s.cancelRequested = 'yes';
     if (state.snap.proceed === 'yes') s.proceed = 'yes';
     if (Object.keys(s).length) out.snap = s;
   }

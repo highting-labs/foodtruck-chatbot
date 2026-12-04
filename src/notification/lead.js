@@ -1,13 +1,14 @@
 // src/notification/lead.js — 상담 접수 처리(submit_lead) — 접수 값 검사·알림 문구 조립·Slack/시트 발송
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { getMenuData } = require('../menu/menu-source.js');
-const { serveRange, hoursBetween, RULES: QRULES } = require('../quote/quote-calc.js');
+const { createHash } = require('node:crypto');
+const { calc, serveRange, hoursBetween, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
-const { endsWithLeadMark, quoteInquiry, proceedIntent } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
-const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending } = require('../chat/request-parsers.js');
+const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit, quoteKey, bannerSelection, snapshotQuoteDiff } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
@@ -41,21 +42,37 @@ async function handleLead(input, ctx = {}) {
   const prevSnap = ctx.prevSnap || null;
   const structured = catering && p.isUpdate && prevSnap?.type === 'catering';
   const pc = ctx.prevCond || {}, lastText = ctx.lastUserText || '';
-  const lastCalc = calcs.at(-1);
-  // 비교·오류 뒤의 옛 정상 계산을 현재 견적으로 내보내지 않는다.
-  const lc0 = lastCalc?.status === 'ok' ? lastCalc : null;
+  const cancel = structured && cancellationRequested(lastText);
+  const ending = structured && ctx.timeState !== 'unknown' && endTimeChange(lastText, pc.start || (pc.range || prevSnap.time || '').split('~')[0]);
   const pcq = catering ? condQuote(pc) : null;
-  const progress = catering && (lc0 || (!calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || ''))) && proceedIntent(lastText);
-  const explicitTime = TIME_MENTION.test(lastText);
   const gasNow = catering && gasCondition(ctx.userTexts);
   const gasChanged = gasNow && gasNow !== prevSnap?.gas;
-  if (structured && quoteInquiry(lastText) && !gasChanged
+  if (structured && quoteInquiry(lastText) && !cancel && !gasChanged
       && !(ctx.powerState && ctx.powerState !== pc.power && /전기|콘센트|220\s*V/i.test(lastText))) {
     if (!ctx.alertPending) return { status: 'not_sent', fields: null, skippedQuestion: true };
     // 이전 접수만 재전송: 이번 턴의 비교 계산은 대기 중인 접수 조건에 쓰지 않는다.
     return handleLead({ contactName: p.contactName, phone: p.phone, email: p.email, isUpdate: p.isUpdate },
       { ...ctx, calcs: [], lastUserText: '' });
   }
+  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time) {
+    // 시간에 따라 바뀌는 비용만 재계산하고 직전 견적의 메뉴·출장비·옵션 단가를 유지한다.
+    const fixed = pcq.subtotal - (pcq.costs.추가시간 || 0) - (pcq.costs.좌우현수막 || 0);
+    const sides = Object.fromEntries((pc.sides || []).map((side) => [side, true]));
+    const pricing = calc({ hours: ending.hours, region: '기존 견적', travel: { '기존 견적': fixed / pcq.trucks }, trucks: pcq.trucks, sides }, (await getMenuData()).fees);
+    calcs.push({ ...pcq, status: 'ok', mode: 'fixed', subtotal: pricing.subtotal,
+      costs: { ...pcq.costs, 추가시간: pricing.overFee, 좌우현수막: pricing.bannerCost },
+      bannerFree: pricing.sideFree, discountable: pricing.discountable, large: pricing.large,
+      foodValue: pcq.items.reduce((sum, item) => sum + item.amount, 0),
+      serveTime: ending.range, serveHours: ending.hours, serveHoursDefault: false,
+      ownGenerator: ctx.ownGenSaid,
+      _input: { ...pcq._input, startTime: ending.start, endTime: ending.end },
+    });
+  }
+  const lastCalc = calcs.at(-1);
+  // 비교·오류 뒤의 옛 정상 계산을 현재 견적으로 내보내지 않는다.
+  const lc0 = lastCalc?.status === 'ok' ? lastCalc : null;
+  const progress = catering && (lc0 || (!calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || ''))) && proceedIntent(lastText);
+  const explicitTime = TIME_MENTION.test(lastText);
   const won = (n) => Math.round(n).toLocaleString('ko-KR');
   // 손님에게 마지막으로 보여 준 합계(이번 요청 전) — 추가 접수의 견적 줄·변경 줄에 씀
   // 합계가 나온 가장 최근 답의 합계 줄 전부(손님이 두 안을 비교한 답이면 둘 다) — 마지막 줄 하나만 보면 고르지 않은 안을 이전 견적으로 잡던 일
@@ -81,6 +98,10 @@ async function handleLead(input, ctx = {}) {
   if (structured) {
     const requested = explicitTime && !lc0?.serveTime ? timeFromRequest(lastText) : {};
     if (ctx.timeState === 'unknown') p.serveTime = '';
+    else if (ending) {
+      p.serveTime = ending.range;
+      delete p.serveTimeBasis;
+    }
     else if (requested.value) {
       p.serveTime = requested.value;
       if (requested.defaulted) p.serveTimeBasis = 'default3h';
@@ -189,6 +210,7 @@ async function handleLead(input, ctx = {}) {
   const currentTime = ctx.timeState === 'unknown' ? '미정' : p.serveTime;
   const currentQuote = lc0 || (!calcs.length ? pcq : null);
   const currentKey = quoteKey(currentQuote);
+  let requestKey;
   if (structured) {
     const changes = [];
     if (prevSnap.time && currentTime && prevSnap.time !== currentTime) changes.push('배식 시간: ' + prevSnap.time + ' → ' + currentTime);
@@ -208,7 +230,13 @@ async function handleLead(input, ctx = {}) {
     if (p.note) p.note = String(p.note).split(/\s*(?:\/|;|\n)\s*|(?<=[.!?])\s+/).filter((s) => !stale(s)).join(' / ');
     const raw = String(p.changes || '');
     // 아직 구조로 표현할 수 없는 실제 요청(음료·장비·가스 등)만 상담 메모로 살린다.
-    const extra = !progress && !changes.length && (gasChanged || (!stale(raw) && topics(lastText).some((k) => topics(raw).includes(k)))) ? raw : '';
+    const extra = !progress && !changes.length && !/취소/.test(raw) && (gasChanged || (!stale(raw) && topics(lastText).some((k) => topics(raw).includes(k)))) ? raw : '';
+    const unstructured = raw && lastText.split(/(?<=[.!?])\s*|\n/).filter((part) => !topics(part).length && !/취소/.test(part) && staffRequest(part)).join(' ');
+    if (cancel || (!progress && unstructured)) {
+      if (!cancel) requestKey = createHash('sha256').update(sameText(unstructured)).digest('hex').slice(0, 32);
+      const sent = cancel ? prevSnap.cancelRequested === 'yes' : requestKey === prevSnap.requestKey;
+      if (!sent) changes.push(cleanLeadValue('손님 말 그대로: ' + (cancel ? lastText : unstructured), 200));
+    }
     p.changes = changes.join(' / ') || extra;
   }
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
@@ -414,6 +442,8 @@ async function handleLead(input, ctx = {}) {
   if (gas) snap.gas = gas;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
   if (catering) {
+    if (cancel || prevSnap?.cancelRequested) snap.cancelRequested = 'yes';
+    if (requestKey || prevSnap?.requestKey) snap.requestKey = requestKey || prevSnap.requestKey;
     if (sentSides || prevSnap?.sides) snap.sides = sentSides || prevSnap.sides;
     if (currentKey || prevSnap?.quoteKey) snap.quoteKey = currentKey || prevSnap.quoteKey;
     if (currentTime) snap.time = currentTime;
