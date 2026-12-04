@@ -29,7 +29,9 @@ function multiGasTurn(t) {
 }
 const GENERATOR_QUESTION = /[?？]|가능한가요|가능할까요|되나요|될까요|해야\s*하나요|준비하면|준비한다면|경우|필요한가요/;
 const GENERATOR_OWN = /직접\s*준비|자체\s*발전기\s*(?:있|사용)|(?:저희|우리|고객사)[^.!?\n]{0,30}준비/;
-const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기[^.!?\n]{0,15}(?:없|대여|필요)/;
+const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기(?:가|는|도)?\s*(?:없|미보유)/;
+const GENERATOR_RENTAL = /(?:발전기[^.!?\n]{0,20})?(?:대여|지원)[^.!?\n]{0,12}(?:필요|부탁|요청|해\s*주)|발전기(?:가|는)?\s*필요/;
+const GENERATOR_NO_RENTAL = /(?:대여|지원)[^.!?\n]{0,12}(?:필요\s*없|안\s*해도|하지\s*않|원하지\s*않)/;
 const GENERATOR_REFERENCE = /그\s*(?:곳|장소|지점|현장)|해당\s*(?:곳|장소|지점|현장)|전기[^.!?\n]{0,15}(?:불가|안\s*되|안\s*돼|못\s*쓰)/;
 const CALLBACK = /(?:담당자|매니저|실장|직원)(?:님)?[^.!?\n]{0,25}(?:통화|전화|연락|콜백)|(?:전화|통화|연락)\s*(?:부탁|요청|주세|해\s*주|하고\s*싶|받고\s*싶)|\b(?:call me|speak (?:to|with) (?:a |the )?(?:manager|staff)|callback)\b/i;
 const NO_CALLBACK = /(?:전화|통화|연락|콜백)[^.!?\n]{0,12}(?:필요\s*없|하지\s*마|안\s*해도|원하지|싫|말아|취소)|(?:don't|do not|no need to)\s*call/i;
@@ -135,7 +137,7 @@ function readMultiSite(texts,data) {
       if(ctx.power==='yes' || previousPower==='no' || ctx.powerDetail) ctx.ownGenerator=undefined;
     }
     if(/발전기/.test(t)&&!GENERATOR_QUESTION.test(t)){
-      const own=GENERATOR_NOT_OWN.test(t)?false:GENERATOR_OWN.test(t)?true:undefined;
+      const own=GENERATOR_NOT_OWN.test(t)?false:GENERATOR_OWN.test(t)?true:GENERATOR_RENTAL.test(t)&&!GENERATOR_NO_RENTAL.test(t)?false:undefined;
       if(own!==undefined){
         const restricted=ctx.power==='unknown' && ctx.powerDetail?.includes('사용 불가');
         const scope=restricted?ctx.powerDetail.split(' 전기 ')[0]:null;
@@ -207,9 +209,6 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   }
   if(!english && !ctx.region && !ctx.mixed && !ctx.servingsPerSite && !UNKNOWN.test(String(lastUser?.content||'')) && !/지역별로|장소별로|지점별로/.test(String(lastUser?.content||''))) reply+='\n\n가능한 범위에서 행사 지역과 인원을 알려 주세요. 미정이면 운영 매니저와 조율하실 수 있어요.';
   if(urgentDays!==null)reply=withUrgentEventGuidance(reply,english);
-  if(multiGasTurn(String(lastUser?.content||''))!=='yes') reply=withGasNotice(reply,allUserTexts,english);
-  if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
-  if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   const summary=staffSummary(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
   const prevEstimate=prev?buildMultiSite(prev,conv.menuData):null;
@@ -235,6 +234,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   }else if(prev&&!conditionChanged&&leadBefore&&UNKNOWN.test(latest)){
     reply=english?'We can leave that detail unconfirmed for our team to check.':'아직 미정인 조건은 그대로 두고 담당자가 확인할 수 있어요. 예상 견적은 이전과 같아요.';
   }
+  if(multiGasTurn(String(lastUser?.content||''))!=='yes') reply=withGasNotice(reply,allUserTexts,english);
+  if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
+  if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
   // 이전에 전달한 문장이라도 중간에 조건이 바뀌었다면 실제 복귀 요청이다.
