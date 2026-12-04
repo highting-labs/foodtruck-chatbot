@@ -29,18 +29,19 @@ const MANAGER_CHECK = new RegExp([
 ].join('|'), 'i');
 // 상담 거절(#237 Codex 리뷰·GPT 재현): 부정은 요청 말에 붙은 같은 절에서만 봄 — 쉼표·접속어 뒤의 다른 행사 조건 부정
 // ("담당자 확인 부탁드려요, 아직 날짜는 확정하지 않았어요", "I don't know the date yet, please have a manager check")은 거절이 아님
-const MANAGER_NOT = /필요\s?없|필요하지\s?않|싶지\s?않|원하지\s?않|하지\s?않|안\s?(?:해도|할|하겠|하려|해요|받)|않을게|않겠|하지\s?마|싫어|취소|말고|괜찮아요|됐어요|\b(?:don'?t|not|no need|no thanks)\b/i;
+const MANAGER_NOT = /필요\s?없|필요하지(?:는|도)?\s?않|싶지(?:는|도)?\s?않|원하지(?:는|도)?\s?않|하지(?:는|도)?\s?않|안\s?(?:해도|할|하겠|하려|해요|받|하고\s?싶)|않을게|않겠|하지\s?마|싫어|취소|말고|괜찮아요|됐어요|\b(?:don'?t|not|no need|no thanks)\b/i;
 const MANAGER_ASKQ = /주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인)/;   // 절차 질문("담당자가 확인해 주나요?")
-const CLAUSE_END = /[,，;]|\s(?:아직|근데|그런데|다만|하지만|그리고|그래도|but|and|though|since|because)\s/i;
+// 쉼표 없이 연결어미로 이어진 다른 절("상담 받고 싶은데 예산은 …", "받고 싶고 날짜는 …")도 끊음 — "-고 싶지는 않아요"는 끊지 않음
+const CLAUSE_END = /[,，;]|\s(?:아직|근데|그런데|다만|하지만|그리고|그래도|but|and|though|since|because)\s|(?:은데|는데|인데|지만)\s|[가-힣]고\s(?=(?!싶)[가-힣]+[은는이가]\s)/i;
 const EN_ASK = /^\s*(?:does|do|will|is|are|who|when)\b/i;   // 영어 절차 질문("Does a manager check this?")
 // 영어 거절은 요청 말 바로 앞에 옴("I don't want to talk to a manager", "I do not need a manager to call")
-const EN_NOT = /\b(?:don'?t|do not|won'?t|will not|never|no need to)\s+(?:(?:really|want|need|wish|like|to|a|the|your|any)\s+){0,4}$/i;
+const EN_NOT = /\b(?:don'?t|do not|won'?t|will not|never|no need to|rather not|prefer not)\s+(?:(?:really|want|need|wish|like|to|have|let|a|the|your|any)\s+){0,4}$/i;
 // "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님 — 한국어 부정은 요청 말 뒤 같은 절만
 const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => {
   const m = MANAGER_CHECK.exec(s);
   if (!m) return false;
   const after = s.slice(m.index);
-  const clause = m[0] + s.slice(m.index + m[0].length).split(CLAUSE_END)[0];
+  const clause = s.slice(m.index).split(CLAUSE_END)[0];
   return !MANAGER_NOT.test(clause) && !MANAGER_ASKQ.test(after) && !EN_NOT.test(s.slice(0, m.index)) && !EN_ASK.test(s);
 });
 // 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께

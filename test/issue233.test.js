@@ -190,8 +190,11 @@ test('카드를 건너뛴 손님(대략 금액만)이 담당자 확인을 청하
 
 test('상담 거절 표현(Codex 리뷰·GPT 재현 #237): 거절이면 담당자 카드 없음, 거절 뒤 분명히 다시 청하면 카드, 일반 견적 질문은 카드 없음', async () => {
   for (const s of ['담당자와 상담하고 싶지 않아요', '담당자에게 연락 요청은 안 할게요', '담당자 상담은 받지 않을게요', '담당자 연락은 원하지 않아요', "I don't want to talk to a manager", 'I do not need a manager to call',
-    '담당자 확인은 필요하지 않아요', '연락처를 남기고 싶지 않아요'])   // 뒤 2개: #243에서 흡수
+    '담당자 확인은 필요하지 않아요', '연락처를 남기고 싶지 않아요',   // #243에서 흡수
+    '담당자 확인 부탁드리고 싶지는 않아요', '담당자에게 연락 요청은 안 하고 싶어요', "Please don't have a manager call me", "I'd rather not talk to a manager", "I'd prefer not to speak to a manager"])   // 독립 리뷰
     assert.equal(managerCheckAsked(s), false, s);
+  // 쉼표 없이 연결어미로 이어진 다른 조건 부정은 거절 아님(독립 리뷰)
+  for (const s of ['담당자 상담 받고 싶은데 예산은 정하지 않았어요', '담당자 상담 받고 싶고 날짜는 확정하지 않았어요']) assert.equal(managerCheckAsked(s), true, s);
   // 다른 행사 조건(날짜·장소)의 부정은 상담 거절이 아님(최신 Codex 리뷰 #242)
   for (const s of ['담당자 확인 부탁드려요, 아직 날짜는 확정하지 않았어요', "I don't know the date yet, please have a manager check", '담당자 확인 부탁드려요 아직 장소는 안 정했어요',
     '날짜는 아직 안 정했어요. 담당자 확인 부탁드려요', "The venue isn't decided yet, but please have a manager check"])
