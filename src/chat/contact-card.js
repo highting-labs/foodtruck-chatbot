@@ -32,9 +32,10 @@ const EN_ASK = /^\s*(?:does|do|will|is|are|who|when)\b/i;   // 영어 절차 질
 // 거절·질문 말은 요청 말 뒤쪽에서만 봄 — "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님
 const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => { const m = MANAGER_CHECK.exec(s); return !!m && !MANAGER_NOT.test(s.slice(m.index)) && !EN_ASK.test(s); });
 // 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
-const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT) => (english
-  ? `Leave a phone number or email below and our manager will check the site conditions and contact you.${phone ? ` For urgent matters, call ${phone}.` : ''}`
-  : `담당자가 현장 조건을 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ` 급하시면 대표번호 ${phone}로 전화 주셔도 돼요.` : ''}`);
+// site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
+const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT, site = true) => (english
+  ? `Leave a phone number or email below and our manager will check ${site ? 'the site conditions' : 'the details'} and contact you.${phone ? ` For urgent matters, call ${phone}.` : ''}`
+  : `담당자가 ${site ? '현장 조건을' : '내용을'} 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ` 급하시면 대표번호 ${phone}로 전화 주셔도 돼요.` : ''}`);
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];

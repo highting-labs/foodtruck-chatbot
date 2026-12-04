@@ -94,8 +94,12 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     && !(card === 'ask' && calcs.some((c) => c._gate === 'ask' && !c._wait))) {
     const cut = reply.split('\n').filter((l) => ![CARD_LINE.ko, CARD_LINE.en, RANGE_LINE.ko, RANGE_LINE.en].includes(l.trim()))
       .map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn)).join(' ').trim() || null))
-      .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    reply = (cut ? cut + '\n\n' : '') + managerLine(english);
+      .filter((l) => l !== null)
+      // 연락처 문장을 지운 뒤 남은 꼬리("남겨 주시면 지금까지 …")는 문장 중간이라 같이 뺌(테스터 #237 참고 ①)
+      .filter((l) => !/^\s*(?:를|을)?\s*(?:남겨|알려)\s?주(?:시면|세요|실)/.test(l))
+      .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const site = require('./site-checks.js').siteFacts(allUserTexts).length > 0;
+    reply = (cut ? cut + '\n\n' : '') + managerLine(english, undefined, site);
     card = 'ask'; meta.managerCard = true;   // 화면에는 cardKind 'inquiry'(연락받을 곳)로 — api/chat.js 응답
   }
   // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄
