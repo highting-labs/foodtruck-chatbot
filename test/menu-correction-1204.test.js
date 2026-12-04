@@ -62,3 +62,12 @@ test('챗봇이 보여 주는 메뉴판 사진: 커피 15종·겨울간식 이�
   for (const f of ['menu-coffee-classic-chat.jpg', 'menu-coffee-classic-zoom.jpg', 'menu-winter-chat.jpg', 'menu-winter-zoom.jpg'])
     assert.ok(fs.statSync(path.join(__dirname, '..', 'images', 'menus', f)).size > 30000, f);
 });
+
+test('R2·최신 메뉴판 철자 "카라멜마끼야또": 클래식 목록·사진 이름과 같고, 손님이 예전 철자로 써도 우유 음료로 봄', () => {
+  const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
+  const { milkWish } = require('../src/chat/request-parsers.js');
+  const { FOOD_PHOTOS } = require('../src/menu/food-photos.js');
+  assert.ok(CLASSIC_DRINKS.includes('카라멜마끼야또') && !CLASSIC_DRINKS.includes('카라멜마끼아또'));
+  assert.ok(FOOD_PHOTOS.some((p) => /^카라멜마끼야또/.test(p[1])));
+  for (const s of ['카라멜마끼야또로 바꿔 주세요', '카라멜마끼아또로 바꿔 주세요']) assert.equal(milkWish([s]).length, 1, s);
+});
