@@ -217,3 +217,17 @@ test('v9 TC05: 실제 가스 해제 문장으로 제한 해제 및 동일 제한
   assert.match(restored.calls.leads.find(c=>c.note).quote,/10곳은 가스 사용이 안/);
   assert.equal((await turn(restriction)).calls.leads.length,0);
 });
+
+
+test('combined generator arrangement and gas restriction preserves customer warning',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  let current=await run(t,history);
+  history.push({role:'assistant',content:current.reply},user('35곳 중 1곳은 전기 사용이 불가능해요.'));
+  current=await run(t,history,{state:current.state});
+  history.push({role:'assistant',content:current.reply},user('그곳은 저희가 발전기를 준비할게요. 가스 사용 불가예요.'));
+  current=await run(t,history,{state:current.state});
+  assert.match(current.reply,/고객님이 발전기를 준비/);
+  assert.match(current.reply,/메뉴에 제한/);
+  assert.equal(current.state.snap.gas,'no');
+  assert.match(current.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
+});
