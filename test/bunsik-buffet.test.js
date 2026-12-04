@@ -165,3 +165,30 @@ test('뷔페 견적 → 담당자 전달: 견적 계산 뒤 접수하면 문자�
   assert.equal(calls.sheet.length, 1);
   assert.match(JSON.stringify(calls.sheet[0]), /메인 1개 1번/);
 });
+
+// ───────── 테스터 #240 검수 반영 ─────────
+test('답 다듬기: 뷔페 내부 이름(뷔페 하·우)은 "메인 1개·2개 구성"으로, "뷔페 하나·하고" 같은 말은 그대로', () => {
+  const { buffetDisplayNames: f } = require('../src/chat/reply-guards.js');
+  assert.equal(f('메인 1개 구성(뷔페 하)으로 계산했어요'), '메인 1개 구성으로 계산했어요');
+  assert.equal(f('1만원 2번(메인 1개 구성, 뷔페 하) 300인분'), '1만원 2번(메인 1개 구성) 300인분');
+  assert.equal(f('- 뷔페 우 200인분 × 15,000원'), '- 출장뷔페(메인 2개 구성) 200인분 × 15,000원');
+  assert.equal(f('출장뷔페 하 구성으로'), '출장뷔페(메인 1개 구성)으로');
+  for (const s of ['뷔페 하나만 할게요', '뷔페 하고 커피도요']) assert.equal(f(s), s);
+});
+
+test('답 다듬기: 조합 없이 "분식 2종·3종"만 말했고 답이 조합을 묻지 않으면 정해진 조합 질문 한 줄', () => {
+  const { bunsikComboAsk: f } = require('../src/chat/reply-guards.js');
+  assert.match(f('분식 중 어떤 메뉴 2가지로 하실까요?', '분식 2종 200인분이요'), /분식 2종은 떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\)·떡어\(떡볶이\+어묵\) 중에서 골라 주세요\.$/);
+  assert.match(f('어떤 걸로 하실까요?', '분식 3종으로요'), /떡튀순·떡튀어·떡순어 중에서/);
+  assert.equal(f('떡튀·떡순·떡어 중 어떤 걸로 하실까요?', '분식 2종 200인분'), '떡튀·떡순·떡어 중 어떤 걸로 하실까요?');   // 모델이 이미 물음
+  assert.equal(f('계산했어요.', '분식 2종 떡순으로 200인분'), '계산했어요.');   // 조합을 정함
+  assert.equal(f('Which ones?', '분식 2종', true), 'Which ones?');
+});
+
+test('대화 끝까지: "분식 2종 200인분"에 모델이 낱개 메뉴를 물어도 답에 조합 질문이 붙음', async () => {
+  const { chat } = load(LIVE);
+  queue = [{ content: [{ type: 'text', text: '분식 중 어떤 메뉴 2가지로 하실지 알려 주세요.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }];
+  const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
+  await chat({ method: 'POST', headers: {}, body: { messages: [{ role: 'user', content: '분식 2종 200인분이요' }], sessionId: 'bunsik-buffet-0002', page: 'test' } }, res);
+  assert.match(res.body.reply, /떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\)·떡어\(떡볶이\+어묵\) 중에서 골라 주세요/);
+});

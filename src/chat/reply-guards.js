@@ -16,6 +16,24 @@ const shownBeforeText = (messages, s) => messages.some((m) => m.role === 'assist
 
 // 모델의 마지막 답(data)과 도구 전에 쓴 글(preTexts)을 합쳐 손님에게 보낼 답 글(reply)을 만들고, 서버 보정을 차례로 건다.
 // 걸린 보정은 meta에 표시(상담 기록에서 찾을 수 있게). 바깥으로 보내는 것은 없음(메뉴판 읽기만).
+// 출장뷔페 메뉴판 이름("뷔페 하·우")은 내부 이름 — 손님 답에는 "메인 1개·2개 구성"으로(테스터 #240 ②: "메인 1개 구성(뷔페 하)"가 2/4 노출)
+const BUFFET_LABEL = { 하: '메인 1개 구성', 우: '메인 2개 구성' };
+function buffetDisplayNames(text) {
+  return String(text || '')
+    .replace(/\s?\(\s?뷔페\s?[하우]\s?\)/g, '')                        // "메인 1개 구성(뷔페 하)"
+    .replace(/,\s?뷔페\s?[하우](?=\s?\))/g, '')                         // "(메인 1개 구성, 뷔페 하)"
+    .replace(/\(\s?뷔페\s?[하우]\s?,\s?/g, '(')                         // "(뷔페 하, 메인 1개 구성)"
+    .replace(/(?:출장)?뷔페\s?([하우])(?![가-힣])(?:\s?구성)?/g, (_, k) => `출장뷔페(${BUFFET_LABEL[k]})`);   // 홀로 쓴 "뷔페 하"
+}
+
+// 조합 없이 "분식 2종·3종"만 말한 손님: 모델이 조합을 묻지 않았으면 정해진 조합 질문 한 줄(테스터 #240 ①: 낱개 메뉴 2가지를 묻고 도구를 안 부름)
+const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
+function bunsikComboAsk(reply, lastUserText, english) {
+  const m = String(lastUserText || '').match(/분식\s?([23])\s?(?:종|가지)/);
+  if (english || !m || /떡[튀순어]/.test(lastUserText) || /떡[튀순어]{1,3}/.test(reply)) return reply;
+  return `${reply}\n\n분식 ${m[1]}종은 ${BUNSIK_COMBOS[m[1]]} 중에서 골라 주세요.`;
+}
+
 async function polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts }) {
   // 도구 없이 바로 답한 경우 → 최종 답변 반환
   // 도구 전에 쓴 글 중 마지막 답에 이미 같은 말이 있는 문장은 뺌(같은 합계·"접수됐어요"가 두 번 보이던 문제)
@@ -396,7 +414,9 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
     const cut = reply.split('\n').map((l) => l.split(/(?<=[.?!])\s+/).filter((s) => !THIRD_PERSON.test(s.trim())).join(' ')).join('\n').replace(/^\s+/, '').replace(/\n{3,}/g, '\n\n');
     if (cut.trim()) reply = cut;
   }
+  reply = buffetDisplayNames(reply);
+  reply = bunsikComboAsk(reply, lastUserText, english);
   return { reply, hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk };
 }
 
-module.exports = { polishReply };
+module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk };
