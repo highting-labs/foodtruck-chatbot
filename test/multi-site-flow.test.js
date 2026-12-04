@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {readMultiSite,buildMultiSite,staffQuote,customerReply}=require('../src/chat/multi-site-flow.js');
+const {readMultiSite,buildMultiSite,staffQuote,customerReply,powerLabel}=require('../src/chat/multi-site-flow.js');
 const data={travel:{'서울·경기남부':100000,'경상남도권':300000,'전라남도권':300000},fees:{gen:50000},menus:[{name:'간편세트(커피음료 4종)',cat:'커피음료',price:3300,min:50},{name:'베이직세트(커피음료 7종)',cat:'커피음료',price:3500,min:50}]};
 test('35곳 견적: 장소 수와 인분 구분, 경기권 임시 출장비, 발전기 미확정',()=>{
   const c=readMultiSite(['경기권 35곳에 커피차 보내고 싶어요. 대략 견적 얼마인가요?'],data);
@@ -63,4 +63,73 @@ test('다회 행사 전체/부분 숫자를 후보 비교와 구분한다',()=>{
   assert.equal(buildMultiSite(combined,data).subtotal,24500000);
   assert.equal(readMultiSite(['서울 부산 2곳 중 1곳을 선택할 예정입니다'],data),null);
   assert.equal(readMultiSite([first,'1곳만 진행할게요'],data),null);
+});
+
+test('v9: 발전기 준비 주체는 전기 제한 장소에만 적용하고 범위 변경 시 초기화',()=>{
+  const first='경기권 35곳에 커피차 행사 견적 요청합니다';
+  const restriction='35곳 중 1곳은 전기 사용이 불가능해요.';
+  const own='그곳은 저희가 발전기를 준비할게요.';
+  const history=[first,restriction];
+  const c=readMultiSite([...history,own],data);
+  assert.equal(c.siteCount,35);
+  assert.equal(c.power,'unknown');
+  assert.equal(c.ownGenerator,undefined);
+  assert.deepEqual(c.partialGenerator,{scope:'1곳',own:true});
+  assert.equal(buildMultiSite(c,data).subtotal,24500000);
+  assert.equal(buildMultiSite(c,data).generator,0);
+  assert.deepEqual(readMultiSite([...history,own,own],data).partialGenerator,c.partialGenerator);
+  assert.equal(readMultiSite([...history,'그곳은 저희가 발전기를 준비하면 될까요?'],data).partialGenerator,null);
+  assert.equal(readMultiSite([...history,own,'그곳은 저희가 발전기를 준비할 수 없어요.'],data).partialGenerator.own,false);
+  const release='확인해 보니까 모든 장소에서 전기 사용 가능하대요.';
+  assert.equal(readMultiSite([...history,own,release],data).partialGenerator,null);
+  assert.equal(readMultiSite([...history,own,release,restriction],data).partialGenerator,null);
+  const all=readMultiSite([...history,own,'모든 장소에서 전기 사용이 불가능해요.'],data);
+  assert.equal(all.partialGenerator,null);
+  assert.equal(buildMultiSite(all,data).generator,1750000);
+});
+test('v9: 가스도 모든 장소에서 사용할 수 있다는 표현은 제한 해제, 가정 질문은 유지',()=>{
+  const h=['경기권 35곳 커피차 행사','35곳 중 10곳은 가스 사용이 안 돼요.','전기는 모든 장소에서 사용 가능해요.'];
+  for(const phrase of ['가스도 모든 장소에서 사용할 수 있다고 하네요.','가스는 모든 지점에서 사용 가능해요.']){
+    const c=readMultiSite([...h,phrase],data);
+    assert.equal(c.gas,'yes',phrase);
+    assert.equal(c.gasDetail,null);
+    assert.equal(c.power,'yes');
+    assert.equal(c.siteCount,35);
+    assert.equal(buildMultiSite(c,data).subtotal,24500000);
+  }
+  assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용 가능한가요?'],data).gas,'no');
+  assert.equal(readMultiSite([...h,'가스도 모든 장소에서 사용할 수 있다고 하네요.',h[1]],data).gas,'no');
+});
+
+
+test('all sites own generators and declining rental does not add rental charge',()=>{
+  const h=['경기권 35곳 커피차 행사','모든 장소에서 전기 사용이 불가능해요.'];
+  const c=readMultiSite([...h,'모든 장소 발전기는 저희가 직접 준비하니 대여는 필요 없어요.'],data);
+  assert.equal(c.ownGenerator,true);
+  assert.equal(buildMultiSite(c,data).generator,0);
+  const rental=readMultiSite([...h,'모든 장소 발전기는 저희가 준비할 수 없어요. 발전기 대여 부탁드려요.'],data);
+  assert.equal(rental.ownGenerator,false);
+  assert.equal(buildMultiSite(rental,data).generator,1750000);
+});
+
+test('v9 Codex P2(#236): "모든 장소에 발전기를 각각 직접 준비"는 전체 장소 고객 준비 — 대여비 0원, 일부·장소별 준비는 전체 무료 아님',()=>{
+  const first='경기권 35곳 간편세트 200잔씩 커피차 행사';
+  const each='모든 장소에 발전기를 각각 직접 준비할게요.';
+  const noPower='모든 장소에서 전기 사용 불가입니다.';
+  for(const turns of [[first,each,noPower],[first,noPower,each]]){
+    const c=readMultiSite(turns,data);
+    assert.equal(c.power,'no',turns.join(' / '));
+    assert.equal(c.ownGenerator,true,turns.join(' / '));
+    assert.equal(buildMultiSite(c,data).generator,0,turns.join(' / '));   // 잘못된 1,750,000원 금지
+  }
+  // 일부 장소만 고객 준비, 장소별로 다름 → 전체 무료 적용 금지(대여비 그대로)
+  for(const partial of ['일부 장소만 발전기를 직접 준비할게요.','장소마다 다르게 발전기를 직접 준비할게요.','10곳만 저희가 발전기를 준비할게요.','모든 장소 중 일부만 발전기를 각각 직접 준비할게요.']){
+    const c=readMultiSite([first,noPower,partial],data);
+    assert.notEqual(c.ownGenerator,true,partial);
+    assert.equal(c.siteCount,35,partial);   // "10곳만"이 총 장소 수를 바꾸지 않음
+    assert.equal(c.power,'no',partial);     // "발전기"의 전기가 전체 전기 불가를 지우지 않음
+    assert.equal(buildMultiSite(c,data).generator,1750000,partial);
+    assert.equal(c.partialGenerator?.own,true,partial);
+    assert.match(powerLabel(c),/고객 자체 발전기 준비\(대여비 조정 담당자 확인\)/,partial);
+  }
 });
