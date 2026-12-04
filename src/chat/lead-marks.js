@@ -1,6 +1,7 @@
 // src/chat/lead-marks.js — 접수 표시 문구·전달 상태·변경 요청 판정
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
+const { createHash } = require('node:crypto');
 
 // 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
 // (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
@@ -74,6 +75,47 @@ const cancellationRequested = (s = '') => /취소\s*(?:해\s*(?:주세|줘|주�
   && !/취소[^.!?\n]*(?:하지\s*말|안\s*해|하면|한다면|할\s*경우|수수료만|방법만)|(?:don't|do not) cancel/i.test(s);
 const staffRequest = (s = '') => !isQuestion(s) && !/(?:여부|가능한지|알려\s*주|설명해|안내해)/.test(s)
   && /주세(?:요)?|부탁(?:해|드|합)|주시면\s*감사|\bplease\b/i.test(s);
+// 통화 희망 시간과 현수막에 인쇄할 문구는 행사 일정이나 출력물 수량이 아니다.
+function staffFollowup(text = '') {
+  const parts = [];
+  let start = 0;
+  for (const m of text.matchAll(/“[^”]*”|‘[^’]*’|"[^"\n]*"|'[^'\n]*'|[,;](?!\d)|\n|[.!?](?=\s|$)|(?<=주시고|이고|이고요)\s+/g)) {
+    if (/^[“‘"']/.test(m[0])) continue;
+    parts.push(text.slice(start, m.index + (/[.!?]/.test(m[0]) ? 1 : 0)).trim());
+    start = m.index + m[0].length;
+  }
+  parts.push(text.slice(start).trim());
+  const calls = [], banners = [], event = [];
+  for (const part of parts.filter(Boolean)) {
+    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁)|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
+        && !/(?:전화|통화|연락)[^.!?]{0,12}(?:하지\s*말|주시지\s*말|주지\s*말)|\b(?:don't|do not) call\b/i.test(part)) calls.push(part);
+    else if (/현수막|배너|출력물|\bbanner\b/i.test(part)
+      && /문구|글자|글귀|텍스트|카피|\b(?:text|wording|copy)\b/i.test(part)
+      && (staffRequest(part) || /(?:수정|변경|교체|바꿔)\s*(?:부탁|해\s*주실|해?\s*줘)|(?:으?로)\s*부탁[.!]?$/.test(part))) banners.push(part);
+    else event.push(part);
+  }
+  if (!calls.length && !banners.length) return { eventText: text };
+  return { eventText: event.join(' '), call: calls.join(' / '), banner: banners.join(' / ') };
+}
+
+function resolveStaffFollowup(texts, receipts = [], newContact = false) {
+  const read = (text) => {
+    const { call, banner, eventText } = staffFollowup(text);
+    if (!call && !banner) return null;
+    const normalize = (s) => s.replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim();
+    const key = createHash('sha256').update(JSON.stringify([normalize(call), normalize(banner), normalize(eventText)])).digest('hex').slice(0, 32);
+    const bannerChange = /변경|수정|바꿔|바꾸|교체|change|replace|update/i.test(banner.replace(/“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'/g, ''));
+    return { key, call, banner, bannerChange, receipt: receipts.find((r) => r.key === key) };
+  };
+  const current = read(texts.at(-1));
+  if (current) return current;
+  const lastText = texts.at(-1) || '';
+  if (cancellationRequested(lastText) || looksLikeChange(lastText) || proceedIntent(lastText)
+    || (optionDecided(lastText) && /현수막|배너|전기|발전기|가스/.test(lastText))) return null;
+  const pending = texts.slice(0, -1).map(read).findLast((r) => r && (r.receipt
+    ? !(r.receipt.alert && r.receipt.sheet && r.receipt.board) : newContact));
+  return pending && { ...pending, retry: true };
+}
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
@@ -92,3 +134,5 @@ function alreadyDelivered(messages) {
 module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
+module.exports.staffFollowup = staffFollowup;
+module.exports.resolveStaffFollowup = resolveStaffFollowup;

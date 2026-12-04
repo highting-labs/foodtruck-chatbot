@@ -1,7 +1,8 @@
 // src/chat/quote-tool.js — calculate_quote 도구 실행 — 모델 입력 보정(현수막·허가·음료 기준 세트·시간·옵션·실내부스·전기·발전기) 뒤 계산, 연락처 카드 단계별로 모델에게 넘길 결과 정하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
-const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange } = require('./request-parsers.js');
+const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange, timeFromRequest } = require('./request-parsers.js');
+const { staffFollowup } = require('./lead-marks.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
 const { serveRange, RULES } = require('../quote/quote-calc.js');
 const { roughAmount, COND_ASKED } = require('./contact-card.js');
@@ -10,6 +11,10 @@ const { roughAmount, COND_ASKED } = require('./contact-card.js');
 // 계산 결과 전체는 calcs·meta.tools에 남기고(접수 문자·보드용), 모델에게는 연락처 카드 단계(gate)에 맞는 만큼만 돌려준다.
 // 돌려주는 값은 runTool과 같은 모양의 tool_result.
 async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boothRefused, calcs, cardShown, condUnknown, english, gate, inState, indoorSaid, lastUser, messages, meta, ownGenSaid, powerState, req, timeState, tu, userAll }) {
+  const request = staffFollowup(lastUser?.content);
+  if ((request.call || request.banner) && !request.eventText && inState.quote === 'ok') {
+    return { type: 'tool_result', tool_use_id: tu.id, content: '[봇에게] 통화 또는 출력 문구 요청입니다. 직전 배식 일정과 견적은 유지하고 통화나 문구 요청만 안내하세요.' };
+  }
   let out;
   const cin = Object.assign({}, tu.input, tu.input && tu.input.eventDate ? { eventDate: fixPastDate(tu.input.eventDate).date } : {});   // 지난 날짜면 다음 해로(날짜 여유 조회용)
   // 도 단위 지역을 확실히 말했지만 모델이 region을 비운 경우만 보완한다.
@@ -68,17 +73,29 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   // 계산 입력의 전기 값을 손님의 최근 말과 맞춤 — 미정이면 비움(알림 '확인 필요'), 불가면 false(자가발전기), 가능이면 true
   // 손님이 이번 말에서 시간을 말하지 않았으면 직전 유효 견적의 시작 시각 유지 — 시작 시각을 바꾼 뒤 수량만 바꿨는데 모델이 예전 시각으로 다시 계산하던 일(이슈 #113 재현)
   {
-    const keepStart = inState.cond && inState.cond.start, ut = String((lastUser && lastUser.content) || '');
+    const keepRange = inState.cond?.range || inState.snap?.time;
+    const keepStart = inState.cond?.start || /^\d{2}:\d{2}~/.test(keepRange || '') && keepRange.split('~')[0];
+    const ut = request.eventText;
+    const eventHistory = allUserTexts.map((t) => staffFollowup(t).eventText).join(' ');
     // 손님이 시간을 한 번도 말하지 않았는데 모델이 시작 시각을 지어 넣으면 뺌 — 배식 시간을 아직 물어야 할 조건으로 남김(3차 검수 재현: 14시를 지어 넣고 같은 답에서 '미정'으로 변경 접수)
-    if (cin.startTime && !keepStart && !/\d\s?시|:\d{2}|오전|오후|아침|점심|저녁|낮|정오|자정|noon|[ap]\.?m\b|o'?clock/i.test(userAll)) { delete cin.startTime; delete cin.endTime; meta.startInventGuard = true; }
+    if (cin.startTime && !keepStart && !/\d\s?시|:\d{2}|오전|오후|아침|점심|저녁|낮|정오|자정|noon|[ap]\.?m\b|o'?clock/i.test(eventHistory)) { delete cin.startTime; delete cin.endTime; meta.startInventGuard = true; }
     // 손님이 시간에 대해 마지막으로 '미정'이라고 했으면 예전 시각으로 계산하지 않음(PR #126 코드 검수)
     if (cin.startTime && timeState === 'unknown') { delete cin.startTime; delete cin.endTime; meta.startUnknownGuard = true; }
-    const keepRange = inState.cond?.range;
     const keepEnd = keepRange && keepRange !== serveRange(keepStart, RULES.BASE_HOURS) ? keepRange.split('~')[1] : undefined;
     const ending = timeState !== 'unknown' && endTimeChange(ut, keepStart || inState.snap?.time?.split('~')[0]);
+    const serving = request.call && timeState !== 'unknown' && timeFromRequest(ut);
+    if (request.call && !/날짜|일정|내일|모레|오늘|\d\s*(?:월|일)|\d{4}-\d{2}-\d{2}/.test(ut)) {
+      const previousDate = inState.cond?.date || inState.snap?.date;
+      if (previousDate) cin.eventDate = previousDate;
+      else if (!/내일|모레|오늘|\d\s*(?:월|일)|\d{4}-\d{2}-\d{2}/.test(eventHistory)) delete cin.eventDate;
+    }
     if (ending) {
       cin.startTime = ending.start;
       cin.endTime = ending.end;
+      delete cin.serviceHours;
+    } else if (serving?.value) {
+      [cin.startTime, cin.endTime] = serving.value.split('~');
+      if (serving.defaulted) delete cin.endTime;
       delete cin.serviceHours;
     } else if (keepStart && timeState !== 'unknown' && !/\d\s?시|시간|시각|:\d{2}|오전|오후|아침|점심|저녁|낮/.test(ut)
         && (cin.startTime !== keepStart || (keepRange && (cin.endTime !== keepEnd || cin.serviceHours)))) {

@@ -2,7 +2,7 @@
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { BASIC_MENU } = require('../menu/basic-menu.js');
 const { CLASSIC_DRINKS } = require('../knowledge/knowledge.js');
-const { hoursBetween } = require('../quote/quote-calc.js');
+const { hoursBetween, serveRange, RULES } = require('../quote/quote-calc.js');
 
 // 메뉴판에 없는 가짓수의 커피 구성 요청(5종·6종 등)을 손님 글에서 찾음 — 견적은 가까운 세트로 임시 계산하므로, 손님이 실제로 원한 구성을 담당자 알림·기록에 빠짐없이 남기려고(이슈 #87)
 // 반환: { count, names(음료 25종 중 손님 글에 나온 것), said(그 말이 나온 손님 글 그대로) } 또는 null
@@ -179,6 +179,20 @@ function milkAskPending(userTexts) {
   return { word, now: later.length === 0, next: later.length === 1 };
 }
 
+const TIME_MENTION = /배식|시간|시각|시작|종료|\d{1,2}\s*(?::\d{2}|시(?!간))/;
+function timeFromRequest(text) {
+  if (!TIME_MENTION.test(text)) return {};
+  const clocks = [...text.matchAll(/(오전|오후)?\s*(\d{1,2})(?:\s*:\s*(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분)?)/g)].map(([, period, h, m, minutes]) => {
+    const hour = Number(h), min = Number(m || minutes || 0);
+    return hour < 24 && min < 60 ? String(period ? hour % 12 + (period === '오후' ? 12 : 0) : hour).padStart(2, '0') + ':' + String(min).padStart(2, '0') : '';
+  }).filter(Boolean);
+  const hours = Number((text.match(/(\d+(?:\.\d+)?)\s*시간/) || [])[1]) || 0;
+  const explicit = clocks.length > 1 && /부터|까지|[~～–-]/.test(text);
+  if (explicit && hoursBetween(clocks.at(-2), clocks.at(-1))) return { value: clocks.at(-2) + '~' + clocks.at(-1) };
+  const value = serveRange(clocks.at(-1), hours || RULES.BASE_HOURS);
+  return value ? { value, defaulted: !hours } : {};
+}
+
 // 종료 시각만 바꾸는 말은 기존 시작 시각과 짝지어 견적과 접수에 같이 쓴다.
 function endTimeChange(text, previousStart) {
   const clocks = [...text.matchAll(/(오전|오후)?\s*(\d{1,2})(?:\s*:\s*(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분)?)/g)];
@@ -195,4 +209,4 @@ function endTimeChange(text, previousStart) {
   return hours ? { start: previousStart, end, hours, range: previousStart + '~' + end } : null;
 }
 
-module.exports = { stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange };
+module.exports = { stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange, TIME_MENTION, timeFromRequest };

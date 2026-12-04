@@ -5,13 +5,15 @@ const { fixPastDate } = require('./text-fixes.js');
 const inquiry = require('../inquiry/inquiry.js');
 
 // 화면은 이 상태를 다음 요청에 그대로 돌려준다(readConversation·runCalculate가 읽음). 허용된 값만 남기는 정리는 inquiry.cleanState.
-async function buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState }) {
+async function buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState, followupReceipt }) {
   // 상담 상태: 유형 + 최근 견적 상태 + 이미 물은 조건(화면이 다음 요청에 그대로 돌려줌)
   const lastQ = calcs.filter((c) => c && c.status).pop();
   // asked = 아직 답을 기다리는 조건(이슈 #121: 예전에 물었다가 답을 받은 조건이 남아 있으면 '모두 답함' 판정이 틀어짐) — 이번에 계산했으면 이번에 남은 것, 아니면 그대로
   const outState = { type: 'catering', quote: lastQ ? (lastQ.status === 'ok' && !lastQ._wait ? 'ok' : lastQ._wait ? 'wait' : lastQ.status) : inState.quote, asked: calcs.some((c) => c && c.status === 'ok') ? [...new Set(askedNow)] : [...new Set([...(inState.asked || []), ...askedNow])] };
   if (!outState.quote) delete outState.quote; if (!outState.asked.length) delete outState.asked;
   { const sn = meta.leadSnap || inState.snap; if (sn) outState.snap = sn; }   // 마지막으로 전달에 성공한 정규화 상담 상태(PR #126 코드 검수)
+  if (followupReceipt) outState.followupReceipts = [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt];
+  else if (inState.followupReceipts) outState.followupReceipts = inState.followupReceipts;
   // 조건별로 물은 횟수 — 이번에 물으라고 한 조건은 1 더함
   // 계산 없는 턴에 모델이 기다리던 조건을 다시 물었으면 그것도 셈(실제 모델: 계산 없이 질문에 답하며 조건을 다시 물어 횟수가 늘지 않던 일)
   {

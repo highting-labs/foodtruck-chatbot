@@ -3,9 +3,9 @@
 const { VENUE_NOTICE_EN_FULL, VENUE_NOTICE_EN_SHORT } = require('../knowledge/knowledge.js');
 const { VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT } = require('../quote/quote-calc.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
-const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM, endsWithLeadMark, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
+const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM, endsWithLeadMark, URGENT_CONTACT, fixNoLeadReply, staffFollowup } = require('./lead-marks.js');
 const { drinkRequest } = require('./request-parsers.js');
-const { fixWeekdays } = require('./text-fixes.js');
+const { cleanLeadValue, fixWeekdays } = require('./text-fixes.js');
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
@@ -16,14 +16,38 @@ const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
-async function finishReply({ allUserTexts, calcs, english, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays, previousQuote }) {
+async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays, previousQuote }) {
+  const currentFollowup = followup && !followup.retry && (leadKind || followup.receipt);
+  const call = currentFollowup && followup.call && cleanLeadValue(followup.call, 2000);
+  const requestOnly = currentFollowup && !staffFollowup(lastUserText).eventText;
+  if (requestOnly) {
+    const range = previousQuote?.range;
+    reply = english ? [
+      call && `I noted your callback request (“${call}”).`,
+      call && range && `Your serving time is still ${range}.`,
+      followup.banner && 'I noted your requested banner wording.',
+    ].filter(Boolean).join('\n') : [
+      call && `통화 요청을 확인했어요. “${call}”라고 남겨 주셨어요.`,
+      call && range && `기존 배식 시간은 ${range} 그대로예요.`,
+      followup.banner && (followup.bannerChange ? '현수막 문구 변경 요청을 확인했어요.'
+        : leadKind && leadState(leadDeliveries) === 'delivered' ? '현수막 문구를 담당자에게 전달했어요.' : '현수막 문구를 확인했어요.'),
+      followup.banner && previousQuote?.sub && '기존 견적 금액은 그대로예요.',
+    ].filter(Boolean).join('\n');
+  } else if (call) {
+    const serving = calcs.at(-1)?.serveTime || previousQuote?.range;
+    if (serving) reply = reply.replace(/((?:배식|serving)[^.!?\n]{0,24}?)(\d{1,2}:\d{2}\s*[~～–-]\s*\d{1,2}:\d{2})/gi, (_line, label) => label + serving);
+    if (!reply.includes(call)) reply += english ? `\n\nI noted your callback request (“${call}”).` : `\n\n통화 요청도 확인했어요. “${call}”라고 남겨 주셨어요.`;
+  }
   // 접수 뒤 시작 시각만 바꾼 변경: 손님 답에도 바뀐 배식 시간 범위(기본 3시간 기준)를 한 줄로 알림 — 끝 시각이 이미 보이면 덧붙이지 않음
   {
-    const lt = meta.tools.filter((t) => t.name === 'submit_lead' && !t.duplicate && t.input && t.input.serveTimeBasis === 'default3h' && /~/.test(t.input.serveTime || '')).pop();
+    const lt = meta.tools.findLast((t) => t.name === 'submit_lead' && !t.duplicate && /~/.test(t.input?.serveTime || '')
+      && (t.input.serveTimeBasis === 'default3h' || t.input.isUpdate && previousQuote?.range && t.input.serveTime !== previousQuote.range));
     if (lt) {
-      const end = lt.input.serveTime.split('~')[1], eh = Number(end.slice(0, 2));
-      if (!(reply.includes(end) || new RegExp('(^|\\D)' + eh + '\\s?시').test(reply))) {
-        reply += '\n\n' + (english ? `Requested serving time: ${lt.input.serveTime} (end time based on the standard 3 hours — tell us if it differs).` : `변경 요청하신 배식 시간: ${lt.input.serveTime} (끝 시각은 기본 제공 3시간 기준이에요. 다르면 말씀해 주세요.)`);
+      const range = lt.input.serveTime;
+      if (!reply.includes(range)) {
+        const defaults = lt.input.serveTimeBasis === 'default3h';
+        reply += '\n\n' + (english ? `Requested serving time: ${range}${defaults ? ' (end time based on the standard 3 hours — tell us if it differs)' : ''}.`
+          : defaults ? `변경 요청하신 배식 시간: ${range} (끝 시각은 기본 제공 3시간 기준이에요. 다르면 말씀해 주세요.)` : `변경 요청하신 배식 시간은 ${range}예요.`);
         meta.changeTimeGuard = true;
       }
     }

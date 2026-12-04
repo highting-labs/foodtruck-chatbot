@@ -15,7 +15,7 @@ const { milkAskPending } = require('./request-parsers.js');
 // 담당자 카드 답에서 뺄 "연락처 문장의 꼬리": 이어 주는 말로 시작해 무엇을 알려 달라는 문장, 연락 수단 하나만 남겨도 된다는 문장
 const CONTACT_TAIL = /^(?:함께|같이|그리고|또는|아니면|혹은)\s[^.?!]*(?:알려|남겨|보내)\s?주|^(?:이메일|번호|휴대폰|전화번호|연락처)(?:만|으로만|로만)\s?(?:남기|알려|주셔|보내)/;
 
-async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
+async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, followup, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
   // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
   // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
   let card = null, minBlock = false;
@@ -141,7 +141,7 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   const regionAdded = inState.cond?.noRegion && !inState.cond.rg && lastCalc?.regionGroup && !lastCalc.travelPending && !/얼마|비교|라면|이면/.test(lastUserText);
   // 단, 손님이 옵션을 넣거나 빼 달라고 정했으면("좌우 현수막도 추가해 주세요") 메뉴·인분이 같아도 전달 — 담당자 견적이 손님이 본 금액과 달라지던 일(12-01 테스터)
   const changedQuote = sent ? snapshotQuoteChanged(sent, lastCalc) : !sameQuote || portionChanged;
-  if (leadBefore && !meta.lead && !resent && lastCalc && !comparing && changedQuote && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText) || progressSaid)) {
+  if (leadBefore && !followup && !meta.lead && !resent && lastCalc && !comparing && changedQuote && shownOptions <= 1 && (!sameItems || changeSaid || regionAdded || optionDecided(lastUserText) || progressSaid)) {
     const phones = own.phones;   // 남의 번호로 말한 것은 빼고
     const input = {
       contactName: '(앞 접수와 같은 손님)',
@@ -161,18 +161,22 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (changeSaid ? 'change' : 'update');
   }
   // 접수 뒤 손님이 시간·날짜·장소 등을 바꿔 달라고 했는데(금액은 그대로) 모델이 다시 전달하지 않았으면 서버가 손님 말 그대로 전달 — 담당자가 변경을 모르는 일 막기(12-01)
-  if ((changeSaid || progressSaid) && !meta.lead && !resent) {
+  const sendFollowup = followup && (own.phones.length || own.emails.length);
+  if (!meta.lead && (sendFollowup || (!resent && (changeSaid || progressSaid)))) {
     const input = {
-      contactName: '(앞 접수와 같은 손님)',
+      contactName: followup && (!leadBefore || retryAsNew) ? '미기재' : '(앞 접수와 같은 손님)',
       phone: own.phones.length ? own.phones[own.phones.length - 1] : '',
       email: own.emails[0] || '',
       ...(changeSaid ? { changes: cleanLeadValue(`손님 말 그대로: ${lastUserText}`, 200) } : {}),
-      isUpdate: true,
+      isUpdate: followup ? leadBefore && !retryAsNew : true,
     };
     const history = messages.filter((m) => m.role === 'assistant').map((m) => m.content);
-    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: comparing ? [] : calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText, alertPending });
-    leadDeliveries.push(out.delivery); if (out.snap) meta.leadSnap = out.snap;
-    meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields, ...(out.sameAsSent ? { duplicate: true } : {}) });
+    const out = await handleLead(input, { botTexts: [...history, ...preTexts], calcs: comparing ? [] : calcs, history, sessionId, userTexts: allUserTexts, prevCond: inState.cond, powerState, ownGenSaid, sidesSaid, timeState, prevSnap: inState.snap, lastUserText, alertPending, followup, previousQuoteStatus: inState.quote });
+    if (out.delivery) leadDeliveries.push(out.delivery);
+    if (out.snap) meta.leadSnap = out.snap;
+    if (out.followupReceipt) meta.followupReceipt = out.followupReceipt;
+    const boardHasFollowup = followup?.receipt?.board;
+    meta.tools.push({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: out.status, auto: true, delivery: out.delivery, fields: boardHasFollowup ? null : out.fields, ...(out.sameAsSent || boardHasFollowup ? { duplicate: true } : {}) });
     meta.lead = true;
     if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (changeSaid ? 'change' : 'update');
   }

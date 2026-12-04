@@ -44,6 +44,12 @@ function cleanState(state) {
   const out = {};
   if (QUOTE_STATES.includes(state.quote)) out.quote = state.quote;
   if (Array.isArray(state.asked)) out.asked = state.asked.filter((a) => CONDITIONS.includes(a));
+  if (Array.isArray(state.followupReceipts)) {
+    const receipts = state.followupReceipts.slice(-100).filter((r) => r && typeof r.key === 'string' && /^[a-f0-9]{32}$/.test(r.key));
+    if (receipts.length) out.followupReceipts = receipts.map(({ key, alert, sheet, board }) => ({
+      key, alert: alert === true, sheet: sheet === true, board: board === true,
+    }));
+  }
   // 마지막으로 '전달에 성공한' 정규화 상담 상태(PR #126 코드 검수) — 정해진 칸만, 글자 수 제한·줄바꿈 제거
   if (state.snap && typeof state.snap === 'object') {
     const s = {};

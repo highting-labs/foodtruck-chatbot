@@ -2,52 +2,60 @@
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { getMenuData } = require('../menu/menu-source.js');
 const { createHash } = require('node:crypto');
-const { calc, serveRange, hoursBetween, RULES: QRULES } = require('../quote/quote-calc.js');
+const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
-const { endsWithLeadMark, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
-const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange } = require('../chat/request-parsers.js');
+const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
 const { amounts, amountText, quoteLine, leadSnapshot, quoteSpec, condQuote, quoteDiff, itemUnit, quoteKey, bannerSelection, snapshotQuoteDiff } = require('./quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 
 const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
 
-const TIME_MENTION = /배식|시간|시각|시작|종료|\d{1,2}\s*(?::\d{2}|시(?!간))/;
 const POWER_LABEL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
-function timeFromRequest(text) {
-  if (!TIME_MENTION.test(text)) return {};
-  const clocks = [...text.matchAll(/(오전|오후)?\s*(\d{1,2})(?:\s*:\s*(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분)?)/g)].map(([, period, h, m, minutes]) => {
-    const hour = Number(h), min = Number(m || minutes || 0);
-    return hour < 24 && min < 60 ? String(period ? hour % 12 + (period === '오후' ? 12 : 0) : hour).padStart(2, '0') + ':' + String(min).padStart(2, '0') : '';
-  }).filter(Boolean);
-  const hours = Number((text.match(/(\d+(?:\.\d+)?)\s*시간/) || [])[1]) || 0;
-  const explicit = clocks.length > 1 && /부터|까지|[~～–-]/.test(text);
-  if (explicit && hoursBetween(clocks.at(-2), clocks.at(-1))) return { value: clocks.at(-2) + '~' + clocks.at(-1) };
-  const value = serveRange(clocks.at(-1), hours || QRULES.BASE_HOURS);
-  return value ? { value, defaulted: !hours } : {};
-}
 
 async function handleLead(input, ctx = {}) {
   const p = input || {};
   const multi = ctx.multiSite || null;
   // 모델이 쓴 날짜 옆 요일을 달력대로(5차 검수 #87: 접수 메모 "12/24 수요일")
   for (const k of ['note', 'datetime', 'changes', 'drinkChoice']) if (typeof p[k] === 'string') p[k] = fixWeekdays(p[k]);
-  const calcs = ctx.calcs || [], history = ctx.history || [];
+  const history = ctx.history || [];
   // 케이터링이 아닌 문의(일반판매·렌탈·밥차): 견적·메뉴 칸 대신 유형과 모은 정보를 알림·기록에 남김(이슈 #80~82)
   const inqT = p.inquiryType && p.inquiryType !== 'catering' ? p.inquiryType : null;
   const catering = !inqT && !multi;
   const prevSnap = ctx.prevSnap || null;
   const structured = catering && p.isUpdate && prevSnap?.type === 'catering';
-  const pc = ctx.prevCond || {}, lastText = ctx.lastUserText || '';
+  const actual = catering ? staffFollowup(ctx.lastUserText) : { eventText: ctx.lastUserText || '' };
+  const followup = catering ? ctx.followup : null;
+  const receipt = followup?.receipt;
+  const pc = ctx.prevCond || {}, lastText = actual.eventText;
+  const requestOnly = !!(followup && ((!followup.retry && !lastText) || (followup.retry && !ctx.calcs?.length)));
+  const calcs = followup?.retry && quoteInquiry(lastText) ? [] : ctx.calcs || [];
+  if (receipt?.alert && receipt.sheet && receipt.board) {
+    return { status: 'submitted', fields: null, sameAsSent: true };
+  }
+  if (requestOnly) {
+    p.serveTime = ctx.timeState === 'unknown' ? '' : pc.range || (prevSnap?.time === '미정' ? '' : prevSnap?.time) || '';
+    p.eventDate = pc.date || prevSnap?.date || '';
+    delete p.serveTimeBasis;
+    delete p.datetime;
+    delete p.changes;
+    delete p.note;
+  } else if (actual.call && !/날짜|일정|내일|모레|오늘|\d\s*(?:월|일)|\d{4}-\d{2}-\d{2}/.test(lastText)) {
+    p.eventDate = pc.date || prevSnap?.date || calcs.at(-1)?._input?.eventDate || '';
+    delete p.datetime;
+  }
+  if (followup?.call) p.callTime = cleanLeadValue(followup.call, 2000);
   const cancel = structured && cancellationRequested(lastText);
   const ending = structured && ctx.timeState !== 'unknown' && endTimeChange(lastText, pc.start || (pc.range || prevSnap.time || '').split('~')[0]);
   const pcq = catering ? condQuote(pc) : null;
   const gasNow = catering && gasCondition(ctx.userTexts);
   const gasChanged = gasNow && gasNow !== prevSnap?.gas;
-  if (structured && quoteInquiry(lastText) && !cancel && !gasChanged
+  const falseCancellation = isQuestion(lastText) && /취소/.test(p.changes || '') && !looksLikeChange(lastText);
+  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation) && !cancel && !gasChanged
       && !(ctx.powerState && ctx.powerState !== pc.power && /전기|콘센트|220\s*V/i.test(lastText))) {
     if (!ctx.alertPending) return { status: 'not_sent', fields: null, skippedQuestion: true };
     // 이전 접수만 재전송: 이번 턴의 비교 계산은 대기 중인 접수 조건에 쓰지 않는다.
@@ -211,7 +219,7 @@ async function handleLead(input, ctx = {}) {
   const currentQuote = lc0 || (!calcs.length ? pcq : null);
   const currentKey = quoteKey(currentQuote);
   let requestKey;
-  if (structured) {
+  if (structured && !requestOnly) {
     const changes = [];
     if (prevSnap.time && currentTime && prevSnap.time !== currentTime) changes.push('배식 시간: ' + prevSnap.time + ' → ' + currentTime);
     if (prevSnap.date && p.eventDate && prevSnap.date !== p.eventDate) changes.push('행사 날짜: ' + prevSnap.date + ' → ' + p.eventDate);
@@ -241,6 +249,11 @@ async function handleLead(input, ctx = {}) {
   }
   // 메뉴·수량·옵션이 실제로 바뀐 추가 접수인데 바뀐 내용이 없거나 손님 말 그대로뿐이면 서버가 비교한 내용(단위 포함)으로 — '추가 정보'로 분류되던 일
   if (!structured && p.isUpdate && lc0 && pcq) { const d = quoteDiff(pcq, lc0); if (d && (!p.changes || /^손님 말 그대로:/.test(p.changes))) p.changes = d + (p.changes ? ` (${p.changes})` : ''); }
+  const bannerRequest = followup?.banner && cleanLeadValue('손님 말 그대로: ' + followup.banner, 2000);
+  if (bannerRequest) {
+    if (followup.bannerChange) p.changes = [p.changes, bannerRequest].filter(Boolean).join(' / ');
+    else p.note = [p.note, bannerRequest].filter(Boolean).join(' / ');
+  }
   const isChange = !!(p.isUpdate && p.changes);   // 접수 뒤 손님이 이미 접수된 내용을 바꿈 — '추가 정보'와 구분(12-01)
   const tags = [auto && /^손님이 우유 음료/.test(p.note || '') ? '음료 문의(자동 전달)' : auto ? (isChange && !calcs.some((c) => c && c.status === 'ok') ? '변경 요청(자동 전달)' : '견적 변경(자동 전달)') : isChange ? '변경 요청' : p.isUpdate ? '정보 추가' : '신규'];
   if (progress) tags.push('진행 의사');
@@ -453,15 +466,15 @@ async function handleLead(input, ctx = {}) {
     if (currentTime) snap.time = currentTime;
     if (progress || (structured && prevSnap.proceed === 'yes' && !isChange && !change && (!currentKey || currentKey === prevSnap.quoteKey))) snap.proceed = 'yes';
   }
-  if (p.isUpdate && prevSnap && Object.keys(snap).every((k) => (snap[k] || '') === (prevSnap[k] || ''))) {
+  if (p.isUpdate && !followup && prevSnap && Object.keys(snap).every((k) => (snap[k] || '') === (prevSnap[k] || ''))) {
     // 앞서 '실제로 전달된' 상태와 같음(전달 실패한 상태는 남기지 않으므로 실패 뒤 재전송은 막히지 않음)
     return { status: 'submitted', message: '담당자에게 이미 같은 내용이 전달돼 있어요.', delivery: { alert: 'ok', sheet: 'skip', channel: 'already' }, fields: null, snap: prevSnap, sameAsSent: true };
   }
 
-  const res = await sendLeadAlert(lines.join('\n'));
+  const res = receipt?.alert ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'));
 
   // 구글시트에도 영구 기록(문자를 놓쳐도 리드를 잃지 않기 위함). 시트 칸은 Apps Script에 고정돼 있어 음료 구성은 note에 붙임
-  const sheet = await logLead({
+  const sheet = receipt?.sheet ? { ok: true } : await logLead({
     source: '대화형챗봇',
     contactName: sheetSafe(p.contactName),
     phone: sheetSafe(p.phone || (p.email ? `이메일 ${p.email}` : '')),
@@ -469,7 +482,7 @@ async function handleLead(input, ctx = {}) {
     menu: sheetSafe(menuSummary),
     quote: sheetSafe(detailQuote ? [lc ? '견적 명세' : '견적 명세(직전 견적 기준)', ...detailLines].join('\n') : quote),
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
-    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, progress && '[진행 의사]', p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
+    note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, progress && '[진행 의사]', followup?.call && `손님이 말한 통화 시간: ${p.callTime}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
   const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
@@ -493,13 +506,18 @@ async function handleLead(input, ctx = {}) {
     bannerFree: !!detailQuote.bannerFree, sides: detailQuote._input?.sideBanners, items: detailQuote.items, costs: detailQuote.costs, fromPreviousQuote: !lc }
     : lastAnyCalc && lastAnyCalc.status === 'below_minimum' ? { status: 'below_minimum', minimum: lastAnyCalc.minimum, short: lastAnyCalc.short } : null;
   const fields = { said, computed, assumed, needsCheck: gas === 'no' || gas === 'unknown' ? [...missing, '가스 사용 조건에 맞는 메뉴·장비 확인'] : missing, ...(multi ? { multiSite: {priority:'important',context:multi.context,estimate:multi.estimate} } : {}) };
-  if (catering && (isChange || progress)) fields.consultation = { changes: p.changes || '', time: currentTime || '', sides: selectedSides, proceed: !!progress };
+  if (catering && (isChange || progress || followup)) fields.consultation = {
+    changes: p.changes || bannerRequest || '', time: currentTime || '', sides: selectedSides, proceed: !!progress,
+    ...(followup?.call ? { callTime: p.callTime } : {}),
+  };
   const kind = p.isUpdate ? (isChange || change ? 'change' : 'update') : 'new';
+  const followupReceipt = followup && { key: followup.key, alert: res.ok, sheet: sheet.ok || !!sheet.skipped, board: receipt?.board || false };
+  const tracked = followupReceipt ? { followupReceipt } : {};
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
   return res.ok
-    ? { status: 'submitted', message: '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap, kind }
-    : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields, kind };   // 전달 실패: 상태를 남기지 않음 — 다음에 같은 내용이 와도 다시 보냄(PR #126 코드 검수)
+    ? { status: 'submitted', message: '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
+    : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields, kind, ...tracked };   // 전달 실패: 성공한 견적 상태는 갱신하지 않음
 }
 
 
