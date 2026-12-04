@@ -27,7 +27,7 @@ const MANAGER_CHECK = new RegExp([
   '(?:현장|직접)\\s?(?:확인|답사|상담)\\s?(?:을|를)?\\s?(?:좀\\s?)?(?:부탁|요청|해\\s?주|와\\s?주|받고\\s?싶|원해)',
   '\\b(?:manager|staff|real person|human)\\b[^.?!\\n]{0,30}\\b(?:check|call|contact|connect|review)|\\b(?:talk|speak)\\s(?:to|with)\\s(?:a|your|the)\\s(?:manager|person|human|staff)',
 ].join('|'), 'i');
-const MANAGER_NOT = /(?:필요\s?없|안\s?해도|괜찮아요|됐어요|하지\s?마|싫어|취소|말고)|(?:주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인))|don'?t|no need/i;
+const MANAGER_NOT = /(?:필요\s?없|필요하지\s*않|싶지\s*않|안\s*(?:해도|할|하겠|하려|해요)|하지\s*않|괜찮아요|됐어요|하지\s?마|싫어|취소|말고)|(?:주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인))|don'?t|no need/i;
 const EN_ASK = /^\s*(?:does|do|will|is|are|who|when)\b/i;   // 영어 절차 질문("Does a manager check this?")
 // 거절·질문 말은 요청 말 뒤쪽에서만 봄 — "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님
 const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => { const m = MANAGER_CHECK.exec(s); return !!m && !MANAGER_NOT.test(s.slice(m.index)) && !EN_ASK.test(s); });
