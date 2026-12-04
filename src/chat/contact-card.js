@@ -19,8 +19,17 @@ function stripCondAsk(text, conds) {
 const SKIP_TEXT = /^\s*(번호 없이 대략 금액만 보기|나중에 할게요, 대략 금액만 볼게요|See a rough range without contact|Maybe later, just show me a rough range)\s*$/;
 // 카드 버튼 대신 손님이 직접 "번호 남기기 싫어요, 금액만" 같이 쳐도 건너뛴 것으로 봄(같은 카드를 두 번 띄우지 않게)
 const SKIP_SAID = /번호.{0,8}(싫|안\s?남|못\s?남|나중에|다음에|이따|있다가|말고|부담)|남기기\s?(싫|어렵|부담)|연락처\s?(없이|는\s?싫|싫|안\s?남|못\s?남)|(그냥|일단|대략)\s?(금액|가격)|(금액|가격)만\s?(알려|보여|볼게|궁금)|no (phone|contact)|without (my )?(phone|contact)|just (the )?(price|range)/i;
+// 담당자 확인 요청(이슈 #233 — v9 TC-07): 견적·행사 조건이 덜 모였어도 손님이 담당자 확인·상담을 분명히 청하면 연락처 카드(담당자 연락용)를 띄움.
+// "담당자에게 확인 부탁드릴게요"·"현장 확인 요청할게요"처럼 청하는 말만 — "담당자가 확인해 주나요?" 같은 절차 질문, "통화는 필요 없어요" 같은 거절은 아님
+const MANAGER_CHECK = /(?:담당자|매니저|실장|직원|상담원)(?:님)?\s?(?:께|에게|한테|이|가|와|랑|분)?[^.?!\n]{0,20}?(?:확인|검토|상담|연락|연결|통화)\s?(?:을|를)?\s?(?:좀\s?)?(?:부탁|요청|해\s?주|해줘|받고\s?싶|받을게|할게|하고\s?싶|드릴게|원해)|(?:현장|직접)\s?(?:확인|답사|상담)\s?(?:을|를)?\s?(?:좀\s?)?(?:부탁|요청|해\s?주|받고\s?싶|원해)/;
+const MANAGER_NOT = /(?:필요\s?없|안\s?해도|괜찮아요|됐어요|하지\s?마|싫어|취소)|(?:주나요|하나요|되나요|해\s?주시나요|누가|언제쯤?\s?(?:연락|확인))/;
+const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => MANAGER_CHECK.test(s) && !MANAGER_NOT.test(s));
+// 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
+const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT) => (english
+  ? `Leave a phone number or email below and our manager will check the site conditions and contact you.${phone ? ` For urgent matters, call ${phone}.` : ''}`
+  : `담당자가 현장 조건을 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ` 급하시면 대표번호 ${phone}로 전화 주셔도 돼요.` : ''}`);
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];
 
-module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount };
+module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount, managerCheckAsked, managerLine };

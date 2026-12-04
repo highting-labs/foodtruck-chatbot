@@ -32,4 +32,21 @@ function siteSaid(re, text) {
   return String(text || '').split(/[.?!\n]+|(?<=고|며|는데|지만|,)\s+/).some((c) => re.test(c) && (!SITE_NEG.test(c) || SITE_UNSURE.test(c)));
 }
 
-module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid };
+// 손님이 말한 현장 조건 원문(이슈 #233): 실내·지하·주차·진입 높이(2.3m 같은 숫자)·실내부스·경사·엘리베이터를 말한 마디를 그대로 모음.
+// 담당자가 "진입 높이·지하 언급"이라는 종류만 보고 2.3m·외부 주차 미정 같은 실제 값을 다시 묻지 않게 — 챗봇이 만들거나 고쳐 쓰지 않고 손님 말만 옮김
+const SITE_FACT = /실내|지하|주차|높이|층고|천장|진입|경사|엘리베이터|부스|\d(?:\.\d+)?\s?(?:m|미터)(?![a-z])/i;
+function siteFacts(texts) {
+  const out = [];
+  for (const t of texts || []) {
+    if (/^\s*(견적서 받을 곳|연락받을 곳):/.test(String(t))) continue;   // 연락처 카드 제출 말
+    for (let c of String(t).split(/(?<=[?!\n])|(?<=\.)(?!\d)|,\s+/)) {   // "2.3m"의 점, "1,000"의 쉼표에서는 자르지 않음
+      c = c.replace(/\s+/g, ' ').trim().replace(/[.!\s]+$/, '');
+      if (!c || !SITE_FACT.test(c)) continue;
+      if (c.length > 60) c = c.slice(0, 60) + '…';
+      if (!out.includes(c)) out.push(c);
+    }
+  }
+  return out.slice(-8);
+}
+
+module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid, siteFacts };
