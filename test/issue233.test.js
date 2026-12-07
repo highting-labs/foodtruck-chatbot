@@ -195,6 +195,9 @@ test('상담 거절 표현(Codex 리뷰·GPT 재현 #237): 거절이면 담당�
     assert.equal(managerCheckAsked(s), false, s);
   // 쉼표 없이 연결어미로 이어진 다른 조건 부정은 거절 아님(독립 리뷰)
   for (const s of ['담당자 상담 받고 싶은데 예산은 정하지 않았어요', '담당자 상담 받고 싶고 날짜는 확정하지 않았어요']) assert.equal(managerCheckAsked(s), true, s);
+  // GPT 검수(cbe8055): 쉼표 뒤 상담 자체의 거절·정정은 거절, 쉼표 뒤 절차 질문은 요청 유지
+  for (const s of ['담당자 확인 요청은, 안 할게요.', '담당자와 상담하고 싶어요, 아니요 상담은 하지 않겠어요.', '담당자 확인 부탁해요. 아니 상담은 안 할게요.']) assert.equal(managerCheckAsked(s), false, s);
+  for (const s of ['담당자 확인 부탁드려요, 언제쯤 연락이 오나요?', '담당자 확인 부탁드려요, 통화는 필요 없어요']) assert.equal(managerCheckAsked(s), true, s);
   // 다른 행사 조건(날짜·장소)의 부정은 상담 거절이 아님(최신 Codex 리뷰 #242)
   for (const s of ['담당자 확인 부탁드려요, 아직 날짜는 확정하지 않았어요', "I don't know the date yet, please have a manager check", '담당자 확인 부탁드려요 아직 장소는 안 정했어요',
     '날짜는 아직 안 정했어요. 담당자 확인 부탁드려요', "The venue isn't decided yet, but please have a manager check"])
@@ -211,9 +214,15 @@ test('상담 거절 표현(Codex 리뷰·GPT 재현 #237): 거절이면 담당�
     assert.doesNotMatch(r.reply, /연락드릴 수 있게 아래에 연락처/, q);
   }
   // 날짜 미확정을 함께 말한 요청은 담당자 카드(한국어·영어)
-  for (const q of ['담당자 확인 부탁드려요, 아직 날짜는 확정하지 않았어요', "I don't know the date yet, please have a manager check"]) {
+  for (const q of ['담당자 확인 부탁드려요, 아직 날짜는 확정하지 않았어요', "I don't know the date yet, please have a manager check", '담당자 확인 부탁드려요, 언제쯤 연락이 오나요?']) {
     const r = await run({ messages: [...TC07, U(q)], script: [text('네, 담당자가 확인해 드릴게요.')] });
     assert.equal(r.body.cardKind, 'inquiry', q);
+  }
+  // 쉼표 뒤 상담 거절·정정은 카드·접수 없음(GPT 검수 cbe8055)
+  for (const q of ['담당자 확인 요청은, 안 할게요.', '담당자와 상담하고 싶어요, 아니요 상담은 하지 않겠어요.']) {
+    const r = await run({ messages: [...TC07, U(q)], script: [text('알겠어요. 견적 조건부터 정리해 볼게요.')] });
+    assert.equal(r.body.cardKind, undefined, q);
+    assert.equal(r.calls.sms.length, 0, q);
   }
   // 대화: 거절했다가 다음 턴에 분명히 다시 청하면 담당자 카드
   const again = await run({ messages: [...TC07, U('담당자와 상담하고 싶지 않아요'), A('알겠어요. 견적 조건부터 정리해 볼게요.'), U('아니에요, 담당자에게 확인 부탁드릴게요')],

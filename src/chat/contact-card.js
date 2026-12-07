@@ -32,18 +32,28 @@ const MANAGER_CHECK = new RegExp([
 const MANAGER_NOT = /필요\s?없|필요하지(?:는|도)?\s?않|싶지(?:는|도)?\s?않|원하지(?:는|도)?\s?않|하지(?:는|도)?\s?않|안\s?(?:해도|할|하겠|하려|해요|받|하고\s?싶)|않을게|않겠|하지\s?마|싫어|취소|말고|괜찮아요|됐어요|\b(?:don'?t|not|no need|no thanks)\b/i;
 const MANAGER_ASKQ = /주나요|하나요|되나요|해\s?주시나요|오나요|누가|언제쯤?\s?(?:연락|확인)/;   // 절차 질문("담당자가 확인해 주나요?")
 // 쉼표 없이 연결어미로 이어진 다른 절("상담 받고 싶은데 예산은 …", "받고 싶고 날짜는 …")도 끊음 — "-고 싶지는 않아요"는 끊지 않음
-const CLAUSE_END = /[,，;]|\s(?:아직|근데|그런데|다만|하지만|그리고|그래도|but|and|though|since|because)\s|(?:은데|는데|인데|지만)\s|[가-힣]고\s(?=(?!싶)[가-힣]+[은는이가]\s)/i;
+const CLAUSE_END = /[,，;]|\s(?:아직|근데|그런데|다만|하지만|그리고|그래도|but|and|though|since|because)\s|(?<=은데|는데|인데|지만)\s|(?<=[가-힣]고)\s(?=(?!싶)[가-힣]+[은는이가]\s)|\s(?=(?:아니요|아니오|아뇨|아니)\s)/i;
 const EN_ASK = /^\s*(?:does|do|will|is|are|who|when)\b/i;   // 영어 절차 질문("Does a manager check this?")
 // 영어 거절은 요청 말 바로 앞에 옴("I don't want to talk to a manager", "I do not need a manager to call")
 const EN_NOT = /\b(?:don'?t|do not|won'?t|will not|never|no need to|rather not|prefer not)\s+(?:(?:really|want|need|wish|like|to|have|let|a|the|your|any)\s+){0,4}$/i;
-// "괜찮아요, 담당자께 확인 부탁드려요"의 앞 "괜찮아요"는 거절이 아님 — 한국어 부정은 요청 말 뒤 같은 절만
-const managerCheckAsked = (text) => String(text || '').split(/(?<=[.?!\n])/).some((s) => {
-  const m = MANAGER_CHECK.exec(s);
-  if (!m) return false;
-  const after = s.slice(m.index);
-  const clause = s.slice(m.index).split(CLAUSE_END)[0];
-  return !MANAGER_NOT.test(clause) && !MANAGER_ASKQ.test(after) && !EN_NOT.test(s.slice(0, m.index)) && !EN_ASK.test(s);
-});
+// 행사 조건·연락 수단을 말하는 절의 부정("날짜는 확정하지 않았어요", "통화는 필요 없어요")은 상담 거절이 아님
+const COND_NOUN = /날짜|일정|일자|장소|주소|위치|지역|예산|메뉴|인원|인분|수량|시간|시각|전기|가스|주차|높이|트럭|차량|통화|전화|문자|\b(?:date|venue|place|location|budget|menu|time|headcount|guests?)\b/i;
+// 판정은 절 단위로 차례대로 보고 마지막 의사를 따름(#242 GPT 검수):
+// - 요청 말이 든 절: 그 절 안에서 요청 말 뒤가 부정이거나 절차 질문("담당자가 확인해 주나요?")이면 거절·질문, 아니면 요청
+// - 요청 말이 없는 절: 앞에 요청이 있었고, 부정이면서 행사 조건·연락 수단 말이 없으면 상담 자체의 거절·정정("…, 안 할게요", "아니요 상담은 하지 않겠어요")
+// - 그 밖의 절("언제쯤 연락이 오나요?", "괜찮아요,")은 판정을 바꾸지 않음
+const managerCheckAsked = (text) => {
+  let asked = false;
+  for (const s of String(text || '').split(/(?<=[.?!\n])/)) {
+    for (const c of s.split(CLAUSE_END)) {
+      if (!c || !c.trim()) continue;
+      const m = MANAGER_CHECK.exec(c);
+      if (m) asked = !MANAGER_NOT.test(c.slice(m.index)) && !MANAGER_ASKQ.test(c.slice(m.index)) && !EN_NOT.test(c.slice(0, m.index)) && !EN_ASK.test(c);
+      else if (asked && MANAGER_NOT.test(c) && !COND_NOUN.test(c)) asked = false;
+    }
+  }
+  return asked;
+};
 // 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
 // site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
 const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT, site = true) => (english
