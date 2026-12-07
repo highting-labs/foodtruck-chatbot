@@ -36,7 +36,7 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
-const { sealChatState, openChatState } = require('../src/chat/state-trust.js');
+const { sealChatState, openChatState, nextLedger, cleanLedger } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -48,10 +48,17 @@ module.exports = async function handler(req, res) {
   // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
   const sid0 = req.body && req.body.sessionId;
   const opened = openChatState(req.body && req.body.state, sid0);
-  if (req.body && req.body.state !== undefined) req.body.state = opened.state;
-  req.deliveryTrusted = opened.trusted;
+  if (req.body && req.body.state !== undefined) req.body.state = opened;
+  const prevLedger = opened && opened.dlv;
   const sendSealed = res.json.bind(res);
-  const sendJson = (body) => sendSealed(body && typeof body === 'object' && body.state ? { ...body, state: sealChatState(body.state, sid0) } : body);
+  const sendJson = (body) => {
+    if (!body || typeof body !== 'object') return sendSealed(body);
+    // 전달 장부: 이번 답 끝에 서버가 붙인 접수 표시로 갱신하고, 어느 응답 경로든(상태를 새로 만든 경로 포함) 잃지 않게 실어 보냄
+    const dlv = typeof body.reply === 'string' ? nextLedger(prevLedger, body.reply, lastAsk) : cleanLedger(prevLedger);
+    let state = body.state;
+    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
+    return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);
+  };
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);

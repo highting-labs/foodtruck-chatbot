@@ -1,13 +1,40 @@
-// src/chat/state-trust.js — 상담 화면이 돌려주는 '전달 성공' 근거를 서버 봉인으로만 인정(GPT 검수 #235 후속)
-// 전달 기록(followupReceipts: 채널별 성공/실패/미설정)과 마지막 전달 상태(snap)는 서버가 응답에 실을 때 세션에 묶어 봉인하고,
-// 다음 요청에서 봉인이 맞을 때만 쓴다. 봉인이 없거나 틀리면(변조·다른 세션·만료·이전 화면) 두 칸을 버려 다시 전달하는 쪽으로.
+// src/chat/state-trust.js — 상담 화면이 돌려주는 '전달' 근거를 서버 봉인으로만 인정(GPT 검수 #235 후속)
+// 서버가 응답에 실은 전달 근거는 세션에 묶어 봉인하고, 다음 요청에서 봉인이 맞을 때만 쓴다.
+//  - followupReceipts: 담당자 후속 요청별 채널 상태(성공/실패/미설정)
+//  - snap: 마지막으로 전달에 성공한 정규화 상담 상태
+//  - dlv(전달 장부): 이 대화의 접수 결과 — 서버가 이번 응답에 직접 붙인 접수 표시 줄(실제 전달 결과)로만 갱신
+//      lead: 'sent'(담당자 알림까지 감) | 'stored'(기록만 남음, 알림 실패), ever: 알림이 한 번이라도 갔는지,
+//      last: 마지막으로 알림이 간 접수의 손님 말 지문(같은 말 재전송 판단용)
+// 봉인이 없거나 틀리면(변조·다른 세션·만료·이전 화면) 세 칸을 모두 버림 → 접수 안 된 대화로 보고 다시 접수(누락 대신 중복 쪽).
+// 대화 글의 접수 표시 줄은 화면이 보낸 글이라 이전 금액 표시·차수 같은 안내에만 쓰고, 접수 여부 판단에는 쓰지 않는다.
 // 한계: 응답이 유실되면 손님 화면은 새 봉인을 못 받아 직전 상태로 다시 보냄 → 중복 전달 가능(공용 저장소 없음)
+const { createHash } = require('node:crypto');
 const { sealState, openState } = require('../notification/delivery-receipt.js');
+const { endsWithLeadMark, endsWithSentMark, sameText } = require('./lead-marks.js');
 
 const SCOPE = 'chat-delivery-state';
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 상담 화면 한 대화가 이어지는 기간(7일)
-const part = (s) => [s.followupReceipts == null ? null : s.followupReceipts, s.snap == null ? null : s.snap];
-const has = (s) => s.followupReceipts != null || s.snap != null;
+const FIELDS = ['followupReceipts', 'snap', 'dlv'];
+const part = (s) => FIELDS.map((k) => (s[k] == null ? null : s[k]));
+const has = (s) => FIELDS.some((k) => s[k] != null);
+
+// 같은 말인지 보는 지문: 공백·문장부호 빼고 10자 이상일 때만(짧은 말은 같은 말 재전송으로 보지 않음)
+function textKey(t) {
+  const s = sameText(t);
+  return s.length >= 10 ? createHash('sha256').update(s).digest('hex').slice(0, 32) : null;
+}
+function cleanLedger(d) {
+  if (!d || typeof d !== 'object' || !['sent', 'stored'].includes(d.lead)) return null;
+  return { lead: d.lead, ever: d.ever === true, ...(typeof d.last === 'string' && /^[a-f0-9]{32}$/.test(d.last) ? { last: d.last } : {}) };
+}
+/** 이번 응답 결과로 장부 갱신 — 서버가 이번 답 끝에 붙인 접수 표시 줄만 근거 */
+function nextLedger(prev, reply, lastUserText) {
+  const p = cleanLedger(prev);
+  if (!endsWithLeadMark(reply)) return p;
+  const sent = endsWithSentMark(reply);
+  const last = sent ? textKey(lastUserText) : p && p.last;
+  return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}) };
+}
 
 /** 응답 상태에 봉인 붙이기(전달 근거 칸이 있을 때만) */
 function sealChatState(state, sessionId) {
@@ -18,14 +45,13 @@ function sealChatState(state, sessionId) {
   return seal ? { ...rest, dseal: seal } : rest;
 }
 
-/** 요청 상태 열기 → { state(봉인 안 맞으면 전달 근거 칸 뺌), trusted(서버가 낸 전달 기록이 있음) } */
+/** 요청 상태 열기 → 봉인이 맞으면 그대로(dseal만 뺌), 안 맞으면 전달 근거 칸을 모두 뺌 */
 function openChatState(state, sessionId) {
-  if (!state || typeof state !== 'object' || Array.isArray(state)) return { state, trusted: false };
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return state;
   const { dseal, ...rest } = state;
-  if (!has(rest)) return { state: rest, trusted: false };
-  if (openState(SCOPE, String(sessionId || ''), part(rest), dseal, TTL_MS)) return { state: rest, trusted: rest.snap != null || rest.followupReceipts != null };
-  const { followupReceipts, snap, ...safe } = rest;
-  return { state: safe, trusted: false };
+  if (!has(rest) || openState(SCOPE, String(sessionId || ''), part(rest), dseal, TTL_MS)) return rest;
+  const { followupReceipts, snap, dlv, ...safe } = rest;
+  return safe;
 }
 
-module.exports = { sealChatState, openChatState };
+module.exports = { sealChatState, openChatState, nextLedger, cleanLedger, textKey };
