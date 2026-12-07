@@ -45,11 +45,12 @@ const phoneLine = (english, phone = PHONE_TEXT) => (english ? `You can call our 
  * 뺀 것이 있고 남은 안내가 없으면, 손님이 번호를 원한 경우(allowed)에만 서버 문장을 붙임.
  * @param {string} reply @param {{allowed?:boolean, english?:boolean, env?:object}} o
  */
-function unifyPhone(reply, { allowed = false, english = false, env = process.env } = {}) {
+// asked: 손님이 번호·통화를 직접 청했는데 답에 대표번호가 없으면 서버 문장을 붙임(미리보기: 영어 번호 요청에 영업시간만 답함)
+function unifyPhone(reply, { allowed = false, asked = false, english = false, env = process.env } = {}) {
   const s = String(reply || '');
   const co = new Set(companyPhones(env).map(digits)), full = phoneText(env);
   const hasCo = (x) => phoneDigits(x).some((d) => co.has(d));
-  if (!hasCo(s)) return s;
+  if (!hasCo(s)) return asked && s ? s + '\n\n' + phoneLine(english, full) : s;
   const labeled = (x) => x.includes(full) && /대표\s?번호|main number|call us|call our/i.test(x);
   let kept = false, changed = false;
   const out = s.split('\n').map((l) => {

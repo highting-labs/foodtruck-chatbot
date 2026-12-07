@@ -147,6 +147,11 @@ test('#247 영어 번호 요청: 모델이 쓴 대표번호를 지우지 않고 
   const r = await run({ messages: [{ role: 'user', content: "Hi, what's your phone number? I'd like to call." }], script: [text('You can reach us at 1877-6901. Our business hours are weekdays 9:00 to 18:00.')] });
   assert.match(r.reply, /You can call our main number \*\*010-0000-6901 \/ 1877-6901\*\*\./);
   assert.equal((r.reply.match(/1877-6901/g) || []).length, 1);
+  // 번호를 청했는데 모델이 번호를 빼고 답하면 서버 문장을 한 번 붙임(미리보기 재현)
+  const miss = await run({ messages: [{ role: 'user', content: "Hi, what's your phone number? I'd like to call." }], script: [text('Our hours are weekdays 9:00 to 18:00.')] });
+  assert.match(miss.reply, /^Our hours are weekdays 9:00 to 18:00\.\n\nYou can call our main number \*\*010-0000-6901 \/ 1877-6901\*\*\.$/);
+  const ko = await run({ messages: [{ role: 'user', content: '회사 전화번호 알려 주세요' }], script: [text('영업시간은 평일 09~18시예요.')] });
+  assert.equal((ko.reply.match(/대표번호 \*\*010-0000-6901 \/ 1877-6901\*\*로 전화 주시면 돼요\./g) || []).length, 1);
   const no = await run({ messages: [{ role: 'user', content: 'Thanks, that is all for now.' }], script: [text('Thank you! You can also call 1877-6901.')] });
   assert.doesNotMatch(no.reply, /1877-6901/);   // 묻지 않은 영어 대화에는 붙이지 않음(기존 정책)
 });

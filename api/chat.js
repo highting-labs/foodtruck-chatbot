@@ -10,7 +10,7 @@ const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js
 const { alertFailure } = require('../src/notification/slack-alert.js');
 const { hideManagers } = require('../src/inquiry/popup-contacts.js');
 const { unifyPhone } = require('../src/config/company-contact.js');
-const { PHONE_ALLOWED } = require('../src/chat/contact-card.js');
+const { PHONE_ALLOWED, PHONE_ASKED } = require('../src/chat/contact-card.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
@@ -49,7 +49,7 @@ module.exports = async function handler(req, res) {
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
     const hidden = hideManagers(body.reply);
-    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed: PHONE_ALLOWED(lastAsk), english: !/[가-힣]/.test(hidden) }) }));
+    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed: PHONE_ALLOWED(lastAsk), asked: PHONE_ASKED(lastAsk), english: !/[가-힣]/.test(hidden) }) }));
   };
   try {
     const { messages: rawMessages, sessionId, page } = req.body || {};
