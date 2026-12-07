@@ -133,3 +133,33 @@ test('v9 Codex P2(#236): "모든 장소에 발전기를 각각 직접 준비"는
     assert.match(powerLabel(c),/고객 자체 발전기 준비\(대여비 조정 담당자 확인\)/,partial);
   }
 });
+
+test('v9 GPT 검수(#236): 전체→일부→전체 발전기 준비 변경과 일부 준비 취소 — 전체 무료 해제·복귀, 35곳·전기 불가 유지, 손님 안내',()=>{
+  const f='경기권 35곳 간편세트 200잔씩 커피차 행사', no='모든 장소에서 전기 사용 불가입니다.';
+  const all='모든 장소에 발전기를 각각 직접 준비할게요.', ten='10곳만 저희가 발전기를 준비할게요.', cancel='10곳 발전기 준비는 취소할게요.';
+  const at=(turns)=>{const c=readMultiSite(turns,data);const q=buildMultiSite(c,data);assert.equal(c.siteCount,35,turns.at(-1));assert.equal(c.power,'no',turns.at(-1));return {c,q};};
+  // 전체 고객 준비 → 대여비 0원
+  assert.equal(at([f,no,all]).q.generator,0);
+  // 전체 → 일부(10곳): 전체 무료 해제, 대여 기준 1,750,000원, 담당자·손님 모두 조정 안내
+  const part=at([f,no,all,ten]);
+  assert.notEqual(part.c.ownGenerator,true);
+  assert.equal(part.q.generator,1750000);
+  assert.deepEqual(part.c.partialGenerator,{scope:'10곳',own:true});
+  assert.match(powerLabel(part.c),/10곳 고객 자체 발전기 준비\(대여비 조정 담당자 확인\)/);
+  const reply=customerReply(part.c,part.q);
+  assert.match(reply,/10곳은 고객님이 발전기를 준비하신다고 하셔서, 해당 장소의 대여비는 담당자가 확인해 조정해 드려요/);
+  assert.doesNotMatch(reply,/확인된 발전기 대여 비용을 포함했어요/);
+  assert.match(customerReply(part.c,part.q,true),/adjust it for the sites where you provide your own generator/);
+  // 일부 → 다시 전체: 전체 무료 복귀, 일부 표시 지움
+  const back=at([f,no,all,ten,all]);
+  assert.equal(back.c.ownGenerator,true);
+  assert.equal(back.c.partialGenerator,null);
+  assert.equal(back.q.generator,0);
+  // 일부 준비 취소: 대여 기준, 일부 표시·손님 조정 안내 없음
+  for(const turns of [[f,no,ten,cancel],[f,no,all,ten,cancel]]){
+    const x=at(turns);
+    assert.equal(x.c.partialGenerator,null);
+    assert.equal(x.q.generator,1750000);
+    assert.doesNotMatch(customerReply(x.c,x.q),/조정해 드려요/);
+  }
+});

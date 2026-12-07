@@ -33,7 +33,7 @@ function multiGasTurn(t) {
 }
 const GENERATOR_QUESTION = /[?？]|가능한가요|가능할까요|되나요|될까요|해야\s*하나요|준비하면|준비한다면|경우|필요한가요/;
 const GENERATOR_OWN = /직접\s*준비|자체\s*발전기\s*(?:있|사용)|(?:저희|우리|고객사)[^.!?\n]{0,30}준비/;
-const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기(?:가|는|도)?\s*(?:없|미보유)/;
+const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기(?:가|는|도)?\s*(?:없|미보유)|준비(?:는|도)?\s*(?:취소|안\s*하)/;
 const GENERATOR_RENTAL = /(?:발전기[^.!?\n]{0,20})?(?:대여|지원)[^.!?\n]{0,12}(?:필요|부탁|요청|해\s*주)|발전기(?:가|는)?\s*필요/;
 const GENERATOR_NO_RENTAL = /(?:대여|지원)[^.!?\n]{0,12}(?:필요\s*없|안\s*해도|하지\s*않|원하지\s*않)/;
 const GENERATOR_REFERENCE = /그\s*(?:곳|장소|지점|현장)|해당\s*(?:곳|장소|지점|현장)|전기[^.!?\n]{0,15}(?:불가|안\s*되|안\s*돼|못\s*쓰)/;
@@ -152,9 +152,11 @@ function readMultiSite(texts,data) {
         }else if(uniform&&!mixedSites(t,uniform)&&!SITE_SUBSET.test(t)&&!/\d+\s*(?:곳|군데)\s*만/.test(t)){
           ctx.ownGenerator=own;
           ctx.partialGenerator=null;
-        }else if(ctx.power==='no'&&own){
-          // 전체 장소 전기 불가에서 일부 장소만 고객 준비: 전체 무료로 바꾸지 않고(대여 기준 유지) 담당자에게 범위만 전달
-          ctx.partialGenerator={scope:requested?requested[1]+'곳':'일부 장소',own};
+        }else if(ctx.power==='no'){
+          // 전체 장소 전기 불가에서 일부 장소만 고객 준비: 앞서 전체 고객 준비(무료)였어도 해제하고 대여 기준으로 계산,
+          // 범위는 담당자 조정용으로 전달(#236 GPT 검수). 일부 준비를 못 하게 됐으면(취소) 범위 표시도 지움
+          ctx.ownGenerator=undefined;
+          ctx.partialGenerator=own?{scope:requested?requested[1]+'곳':'일부 장소',own}:null;
         }
       }
     }
@@ -193,13 +195,16 @@ function staffQuote(ctx,q) {
     [info,'장소별 음식값 기준 '+won(q.breakdown[0].foodPerSite)+(q.foodPendingSites?' (최소 음식값 기준 임시, 구성 확인)':''),'음식값 '+won(q.food),'출장비 '+(q.travelPendingSites?'미포함·별도 확인':won(q.travel)+(q.provisionalSites?' (세부 지역 확인 후 조정)':'')),'발전기 '+(q.generatorPendingSites?'미포함·필요 장소 확인':won(q.generator)), '공급가액 '+won(q.subtotal)+' (확정 전 예상 금액)', '부가세 포함 '+won(q.total),'장소별 옵션·일정·메뉴 조율 필요, 주문/배차 확정 아님'].join('\n');
 }
 function customerReply(ctx,q,english=false) {
-  if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
+  // 전체 전기 불가 + 일부 장소만 고객 발전기 준비: 금액은 전체 대여 기준, 해당 장소 대여비는 담당자 조정(#236 GPT 검수)
+  const partialOwn=ctx.power==='no'&&ctx.ownGenerator!==true&&ctx.partialGenerator?.own?ctx.partialGenerator.scope:null;
+  if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+(partialOwn?'generator rental is included for all sites for now, and our team will adjust it for the sites where you provide your own generator; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
   if(q.status!=='estimate') return (ctx.siteCount?'현재 조건으로는 전체 예상 금액을 확정하기 어려워 담당자가 확인해 드려요.':'대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.');
   const lines=[q.siteCount+'곳 기준 **약 '+won(q.subtotal)+'(부가세 별도)**으로 예상돼요.',
     q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
   if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
   else if(q.provisionalSites)lines.push('출장비는 경기권 임시 기준으로 적용했으며 세부 지역에 따라 조정될 수 있어요.');
   if(q.generatorPendingSites)lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+  else if(partialOwn)lines.push('발전기 대여 비용은 우선 전체 장소 기준으로 포함했어요. '+partialOwn+'은 고객님이 발전기를 준비하신다고 하셔서, 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.');
   else if(q.generator)lines.push('확인된 발전기 대여 비용을 포함했어요.');
   lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
   return lines.join('\n\n');
