@@ -20,13 +20,27 @@ const COMPARE = /(?:중|중에서)\s*(?:한|하나|1)\s*(?:곳|군데)?|비교|�
 const SINGLE = /(?:^|[^\d,])1\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|으로|로|에서|에|이요|이에요|입니다|$)|한\s*(?:곳|군데)만|다회\s*행사\s*(?:취소|아니)/;
 const UNKNOWN = /미정|모르|몰라|확인\s*중|아직\s*확인|정해지지/;
 // 장소별 제약에 포함된 숫자는 행사 총 장소 수로 읽지 않는다.
-const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기))/;
+// "10곳만 저희가 발전기를 준비할게요"처럼 "N곳만"과 조건 사이에 말이 끼어도 일부 장소(총 장소 수를 10으로 바꾸지 않게)
+const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기)|\d+\s*(?:곳|군데)\s*만\s*[^.!?\n]{0,15}?(?:전기|가스|발전기))/;
 const GAS_MIXED = /일부|지역별|장소별|지점별|현장별|곳마다|장소마다|지점마다|지역마다|각각|서로\s*다르|중(?:에서)?\s*\d+|\d+\s*(?:곳|군데)\s*(?:은|는|만)/;
 const GAS_UNIFORM = /모두|전부|전체|모든\s*(?:곳|장소|지점)|전\s*지점/;
+// "모든 장소에 발전기를 각각 직접 준비"의 각각·각자는 장소별 차이가 아니라 전체 장소에 나눠 하는 말(#236 Codex P2).
+// 전체 장소 표현이 있을 때만 빼고 봄 — "일부"·"장소마다"·"10곳만" 같은 진짜 혼합 표현은 그대로 혼합
+const mixedSites = (t, uniform) => GAS_MIXED.test(uniform ? t.replace(/각각|각자/g, ' ') : t);
+// 장소 표현이 가스와 서술어 사이에 오는 실제 발화도 기존 긍정/부정/질문 판정에 넘긴다.
+function multiGasTurn(t) {
+  return gasTurn(t.replace(/(가스(?:통)?\s*(?:도|는|은|를|가|이)?)\s*((?:모든\s*(?:곳|장소|지점|현장)|전체\s*(?:곳|장소|지점|현장)|전\s*지점|모두|전부)(?:에서|에는|에|는|은)?)(?=\s|$)/g,'$2 $1'));
+}
+const GENERATOR_QUESTION = /[?？]|가능한가요|가능할까요|되나요|될까요|해야\s*하나요|준비하면|준비한다면|경우|필요한가요/;
+const GENERATOR_OWN = /직접\s*준비|자체\s*발전기\s*(?:있|사용)|(?:저희|우리|고객사)[^.!?\n]{0,30}준비/;
+const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기(?:가|는|도)?\s*(?:없|미보유)|준비(?:는|도)?\s*(?:취소|안\s*하)/;
+const GENERATOR_RENTAL = /(?:발전기[^.!?\n]{0,20})?(?:대여|지원)[^.!?\n]{0,12}(?:필요|부탁|요청|해\s*주)|발전기(?:가|는)?\s*필요/;
+const GENERATOR_NO_RENTAL = /(?:대여|지원)[^.!?\n]{0,12}(?:필요\s*없|안\s*해도|하지\s*않|원하지\s*않)/;
+const GENERATOR_REFERENCE = /그\s*(?:곳|장소|지점|현장)|해당\s*(?:곳|장소|지점|현장)|전기[^.!?\n]{0,15}(?:불가|안\s*되|안\s*돼|못\s*쓰)/;
 const CALLBACK = /(?:담당자|매니저|실장|직원)(?:님)?[^.!?\n]{0,25}(?:통화|전화|연락|콜백)|(?:전화|통화|연락)\s*(?:부탁|요청|주세|해\s*주|하고\s*싶|받고\s*싶)|\b(?:call me|speak (?:to|with) (?:a |the )?(?:manager|staff)|callback)\b/i;
 const NO_CALLBACK = /(?:전화|통화|연락|콜백)[^.!?\n]{0,12}(?:필요\s*없|하지\s*마|안\s*해도|원하지|싫|말아|취소)|(?:don't|do not|no need to)\s*call/i;
 const CALLBACK_INFO = /(?:전화|연락)\s*번호|연락처|몇\s*번|어디로\s*(?:전화|연락)|\b(?:phone number|contact number)\b/i;
-const POWER_WORD = /전기|콘센트|220\s*V/i;
+const POWER_WORD = /(?<!발)전기|콘센트|220\s*V/i;   // "발전기"의 전기는 전기 조건이 아님(발전기 준비 말이 전체 전기 불가를 지우지 않게)
 const POWER_QUESTION = /[?？]|가능한가요|가능할까요|불가하면|불가능하면|없으면|경우|이라면|되나요|된다면/;
 // "35곳 중 1곳은 전기 불가"는 후보 중 하나를 고르는 비교가 아니다.
 const SUBSET_CONDITION = /(?:중|중에서)\s*(?:\d+|한)\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가|에서는|에서)?\s*(?:전기|가스|발전기|콘센트)/;
@@ -77,7 +91,7 @@ function readMultiSite(texts,data) {
     const p=parseMultiSite(t);
     const actual = p && (EVENT.test(t) || !!ctx || /다회\s*행사/.test(t));
     const hadContext=!!ctx;
-    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,powerDetail:null,callback:false,active:true};
+    if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,partialGenerator:null,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,powerDetail:null,callback:false,active:true};
     if(!ctx) continue;
     if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))){
       // 첫 발화에 전체/일부 수가 함께 있으면 명시된 전체 숫자만 사용한다.
@@ -93,7 +107,7 @@ function readMultiSite(texts,data) {
     const reg=regionFrom(t,data);
     if(reg){ctx.region=reg.region;ctx.mixed=reg.mixed;}
     if(/지역마다|장소마다|지점마다|일부\s*(?:장소|지역|지점)|곳은\s*다르/.test(t)&&/지역|출장비|전기/.test(t)&&!q){ if(/지역|출장비/.test(t)){ctx.region=null;ctx.mixed=true;} }
-    const gt=gasTurn(t);
+    const gt=multiGasTurn(t);
     if(gt) {
       // 일부 장소만 사용 가능해져도 다른 장소의 제한이 해제된 것은 아니다.
       if(GAS_MIXED.test(t)) ctx.gas=gt==='no'||ctx.gas==='no'?'no':'unknown';
@@ -105,8 +119,9 @@ function readMultiSite(texts,data) {
     if(NO_CALLBACK.test(t)) ctx.callback=false;
     else if(CALLBACK.test(t)&&!CALLBACK_INFO.test(t)) ctx.callback=true;
     const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
+    const previousPower=ctx.power, previousPowerDetail=ctx.powerDetail;
     if(POWER_WORD.test(t)&&!POWER_QUESTION.test(t)){
-      const mixed=SITE_SUBSET.test(t)||GAS_MIXED.test(t);
+      const mixed=SITE_SUBSET.test(t)||mixedSites(t,uniform);
       if(mixed){
         ctx.power='unknown';
         // 일부 현장의 제약은 비용과 독립적으로 유지한다. 전화번호/이메일 등은 세부 조건 문자열에 포함하지 않는다.
@@ -120,9 +135,30 @@ function readMultiSite(texts,data) {
         else if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t)){ctx.power='no';ctx.powerDetail=null;}
       }
     }
-    if(/발전기/.test(t)&&uniform&&!/[?？]/.test(t)){
-      if(/직접\s*준비|자체\s*발전기\s*(?:있|사용)|저희.*준비/.test(t))ctx.ownGenerator=true;
-      else if(/없|대여|필요/.test(t))ctx.ownGenerator=false;
+    // 전기 제약의 범위가 바뀌면 이전 범위의 발전기 준비를 새 범위에 자동 적용하지 않는다.
+    if(previousPower!==ctx.power || previousPowerDetail!==ctx.powerDetail){
+      ctx.partialGenerator=null;
+      if(ctx.power==='yes' || previousPower==='no' || ctx.powerDetail) ctx.ownGenerator=undefined;
+    }
+    if(/발전기/.test(t)&&!GENERATOR_QUESTION.test(t)){
+      const own=GENERATOR_NOT_OWN.test(t)?false:GENERATOR_OWN.test(t)?true:GENERATOR_RENTAL.test(t)&&!GENERATOR_NO_RENTAL.test(t)?false:undefined;
+      if(own!==undefined){
+        const restricted=ctx.power==='unknown' && ctx.powerDetail?.includes('사용 불가');
+        const scope=restricted?ctx.powerDetail.split(' 전기 ')[0]:null;
+        const requested=[...t.matchAll(/(\d+)\s*(?:곳|군데)/g)].at(-1);
+        const sameScope=requested && scope===requested[1]+'곳';
+        if(restricted && (GENERATOR_REFERENCE.test(t)||sameScope) && (!requested||sameScope)){
+          ctx.partialGenerator={scope,own};
+        }else if(uniform&&!mixedSites(t,uniform)&&!SITE_SUBSET.test(t)&&!/\d+\s*(?:곳|군데)\s*만/.test(t)){
+          ctx.ownGenerator=own;
+          ctx.partialGenerator=null;
+        }else if(ctx.power==='no'){
+          // 전체 장소 전기 불가에서 일부 장소만 고객 준비: 앞서 전체 고객 준비(무료)였어도 해제하고 대여 기준으로 계산,
+          // 범위는 담당자 조정용으로 전달(#236 GPT 검수). 일부 준비를 못 하게 됐으면(취소) 범위 표시도 지움
+          ctx.ownGenerator=undefined;
+          ctx.partialGenerator=own?{scope:requested?requested[1]+'곳':'일부 장소',own}:null;
+        }
+      }
     }
     // 가격이 확실한 단일 기본 메뉴만 정확히 계산. 복수 메뉴/비표준 구성은 최소 음식값 기준으로 표시.
     const n=normalized(t);
@@ -146,7 +182,8 @@ function buildMultiSite(ctx,data) {
   return {...q,menu:exact?menu.name:null,servingsPerSite:ctx.servingsPerSite,servingUnit:ctx.servingUnit,region:ctx.region,mixed:ctx.mixed};
 }
 function powerLabel(ctx){
-  if(ctx.powerDetail)return ctx.powerDetail;
+  if(ctx.powerDetail)return ctx.powerDetail+(ctx.partialGenerator?' · '+ctx.partialGenerator.scope+(ctx.partialGenerator.own?' 고객 자체 발전기 준비':' 발전기 지원 필요·담당자 확인'):'');
+  if(ctx.power==='no'&&ctx.ownGenerator!==true&&ctx.partialGenerator?.own)return '전체 장소 전기 사용 불가 · 발전기 대여 기준 · '+ctx.partialGenerator.scope+' 고객 자체 발전기 준비(대여비 조정 담당자 확인)';
   if(ctx.power==='yes')return '전체 장소 전기 사용 가능';
   if(ctx.power==='no')return ctx.ownGenerator===true?'전체 장소 전기 사용 불가 · 고객 자체 발전기 준비':'전체 장소 전기 사용 불가 · 발전기 대여 기준';
   return '장소별 전기 사용 여부 확인 필요';
@@ -158,13 +195,16 @@ function staffQuote(ctx,q) {
     [info,'장소별 음식값 기준 '+won(q.breakdown[0].foodPerSite)+(q.foodPendingSites?' (최소 음식값 기준 임시, 구성 확인)':''),'음식값 '+won(q.food),'출장비 '+(q.travelPendingSites?'미포함·별도 확인':won(q.travel)+(q.provisionalSites?' (세부 지역 확인 후 조정)':'')),'발전기 '+(q.generatorPendingSites?'미포함·필요 장소 확인':won(q.generator)), '공급가액 '+won(q.subtotal)+' (확정 전 예상 금액)', '부가세 포함 '+won(q.total),'장소별 옵션·일정·메뉴 조율 필요, 주문/배차 확정 아님'].join('\n');
 }
 function customerReply(ctx,q,english=false) {
-  if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
+  // 전체 전기 불가 + 일부 장소만 고객 발전기 준비: 금액은 전체 대여 기준, 해당 장소 대여비는 담당자 조정(#236 GPT 검수)
+  const partialOwn=ctx.power==='no'&&ctx.ownGenerator!==true&&ctx.partialGenerator?.own?ctx.partialGenerator.scope:null;
+  if(english) return q.status==='estimate'? 'For '+q.siteCount+' sites, the preliminary estimate is **'+q.subtotal.toLocaleString('en-US')+' KRW (VAT excluded)**. This is based on '+(q.foodPendingSites?'the minimum food order per site':'the known menu and quantity')+'. '+(q.travelPendingSites?'Travel charges are not included; ':'')+(q.provisionalSites?'Travel fees may change with the exact locations; ':'')+(q.generatorPendingSites?'generator charges may apply; ':'')+(partialOwn?'generator rental is included for all sites for now, and our team will adjust it for the sites where you provide your own generator; ':'')+'staff will confirm location-specific costs, menu, dates and vehicle availability.':'We can coordinate multiple catering sites. Please share the approximate number of sites; our team can check the arrangements.';
   if(q.status!=='estimate') return (ctx.siteCount?'현재 조건으로는 전체 예상 금액을 확정하기 어려워 담당자가 확인해 드려요.':'대략 몇 곳에서 진행하실 예정인지 알려 주시면 예상 견적을 안내해 드릴게요.');
   const lines=[q.siteCount+'곳 기준 **약 '+won(q.subtotal)+'(부가세 별도)**으로 예상돼요.',
     q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
   if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
   else if(q.provisionalSites)lines.push('출장비는 경기권 임시 기준으로 적용했으며 세부 지역에 따라 조정될 수 있어요.');
   if(q.generatorPendingSites)lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+  else if(partialOwn)lines.push('발전기 대여 비용은 우선 전체 장소 기준으로 포함했어요. '+partialOwn+'은 고객님이 발전기를 준비하신다고 하셔서, 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.');
   else if(q.generator)lines.push('확인된 발전기 대여 비용을 포함했어요.');
   lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
   return lines.join('\n\n');
@@ -182,12 +222,11 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   }
   if(!english && !ctx.region && !ctx.mixed && !ctx.servingsPerSite && !UNKNOWN.test(String(lastUser?.content||'')) && !/지역별로|장소별로|지점별로/.test(String(lastUser?.content||''))) reply+='\n\n가능한 범위에서 행사 지역과 인원을 알려 주세요. 미정이면 운영 매니저와 조율하실 수 있어요.';
   if(urgentDays!==null)reply=withUrgentEventGuidance(reply,english);
-  reply=withGasNotice(reply,allUserTexts,english);
-  if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
-  if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   const summary=staffSummary(ctx,q);
   const prev=readMultiSite(allUserTexts.slice(0,-1),conv.menuData);
-  const prevSummary=prev?staffSummary(prev,buildMultiSite(prev,conv.menuData)):'';
+  const prevEstimate=prev?buildMultiSite(prev,conv.menuData):null;
+  const prevSummary=prev?staffSummary(prev,prevEstimate):'';
+  const sameEstimate=prevEstimate?.status===q.status && prevEstimate?.subtotal===q.subtotal;
   const latest=String(lastUser?.content||'');
   const canSend=!!(own.phones.length||own.emails.length);
   const gasChange=!!ctx.gas && (ctx.gas!==prev?.gas || ctx.gasDetail!==prev?.gasDetail);
@@ -199,11 +238,18 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   if(callbackAsk||callbackInfo){
     reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
     if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
+  }else if(prev&&leadBefore&&sameEstimate&&ctx.partialGenerator&&JSON.stringify(ctx.partialGenerator)!==JSON.stringify(prev.partialGenerator)){
+    reply=english?'We have noted the generator arrangement for the restricted site(s). The preliminary estimate is unchanged. Our team will confirm site-specific requirements.':ctx.partialGenerator.scope+(ctx.partialGenerator.own?'은 고객님이 발전기를 준비하시는 것으로 확인했어요.':'은 발전기 지원이 필요한 것으로 확인했어요.')+' 예상 견적은 이전과 같고, 장소별 세부 조건은 담당자가 확인해 드려요.';
+  }else if(prev&&leadBefore&&sameEstimate&&ctx.gas==='yes'&&prev.gas!=='yes'&&GAS_UNIFORM.test(latest)){
+    reply=english?'Gas is available at all sites. The preliminary estimate is unchanged.':'모든 장소에서 가스 사용이 가능한 것으로 확인했어요. 예상 견적은 이전과 같아요.';
   }else if(prev&&!conditionChanged&&leadBefore&&/같은\s*날|동시|일정|배정/.test(latest)&&/[?？]|가능한가요|가능할까요/.test(latest)){
     reply=english?'Our team must confirm vehicle availability for your event dates.':'직영 차량 13대로 운영하고 있어요. 같은 날 모든 장소의 실제 배차 가능 여부는 담당자가 확인해 드려요.';
   }else if(prev&&!conditionChanged&&leadBefore&&UNKNOWN.test(latest)){
     reply=english?'We can leave that detail unconfirmed for our team to check.':'아직 미정인 조건은 그대로 두고 담당자가 확인할 수 있어요. 예상 견적은 이전과 같아요.';
   }
+  if(multiGasTurn(String(lastUser?.content||''))!=='yes') reply=withGasNotice(reply,allUserTexts,english);
+  if(ctx.gas==='no' && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?GAS_NOTICE.en:GAS_NOTICE.ko);
+  if(ctx.gas==='unknown' && /가스|\bgas\b/i.test(String(lastUser?.content||'')) && !reply.includes(english?GAS_NOTICE.en:GAS_NOTICE.ko)) reply+='\n\n'+(english?'Gas availability must be checked separately for each site.':'가스 사용 가능 여부는 장소별로 확인이 필요해요.');
   let card=null,lstate=null;
   meta.multiSite={...q,context:ctx};
   // 이전에 전달한 문장이라도 중간에 조건이 바뀌었다면 실제 복귀 요청이다.
