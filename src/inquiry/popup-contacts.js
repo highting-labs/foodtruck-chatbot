@@ -23,8 +23,11 @@ function popupBlock(lang = 'ko', env = process.env) {
 }
 // 담당 매니저 이름·개인 번호를 글에서 뺌(#246 후속 — 12-04 이전 대화에 붙어 있던 매니저 묶음을 모델이 다시 옮기지 않게, 손님 답에도 나가지 않게)
 // 번호가 든 문장·줄은 통째로 빼고, 이름만 나오면 "담당 매니저"로 바꿈. 설정이 없으면 예전 묶음 머리줄만 뺌
+// 회사 대표번호(COMPANY_MOBILE·1877-6901)와 같은 번호는 승인된 대표번호라 빼지 않음(설정이 겹쳐도 대표번호 안내가 사라지지 않게 — 미리보기에서 빈 답 확인)
+const EMPTY_AFTER_HIDE = { ko: '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.', en: 'Please leave your phone number or email and our manager will contact you.' };
 function hideManagers(text, env = process.env) {
-  const ms = popupManagers(env);
+  const { isCompanyPhone } = require('../config/company-contact.js');
+  const ms = popupManagers(env).filter((m) => !isCompanyPhone(m.phone, env));
   let s = String(text || '');
   const before = s;
   s = s.split('\n').filter((l) => !l.includes(`**${MARK.ko}**`) && !l.includes(`**${MARK.en}**`)).join('\n');
@@ -32,9 +35,11 @@ function hideManagers(text, env = process.env) {
     const hasPhone = (x) => ms.some((m) => x.includes(m.phone) || x.includes(m.phone.replace(/-/g, '')));
     s = s.split('\n').map((l) => (!hasPhone(l) ? l : l.split(/(?<=[.?!])\s+/).filter((x) => !hasPhone(x)).join(' ').trim() || null))
       .filter((l) => l !== null).join('\n');
-    for (const m of ms) s = s.split(m.name).join('담당 매니저');
   }
-  return s === before ? before : s.replace(/\n{3,}/g, '\n\n').trim();
+  for (const m of popupManagers(env)) s = s.split(m.name).join('담당 매니저');
+  if (s === before) return before;
+  s = s.replace(/\n{3,}/g, '\n\n').trim();
+  return s || (/[가-힣]/.test(before) ? EMPTY_AFTER_HIDE.ko : EMPTY_AFTER_HIDE.en);   // 매니저 번호만 있던 답이면 빈 답 대신 연락처 안내
 }
 // 이미 보여 준 대화인지(한 대화에 한 번)
 const popupShown = (botTexts) => (botTexts || []).some((t) => [MARK.ko, MARK.en, BROCHURE.ko, BROCHURE.en].some((m) => String(t || '').includes(m)));

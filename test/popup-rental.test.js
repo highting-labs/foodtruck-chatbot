@@ -165,3 +165,11 @@ test('#246 후속: hideManagers — 설정이 없으면 예전 묶음 머리줄�
   assert.equal(hideManagers('안내드려요.\n\n**팝업 푸드트럭 담당 매니저**', {}), '안내드려요.');
   assert.equal(hideManagers('대표번호는 1877-6901이에요.', FAKE_ENV), '대표번호는 1877-6901이에요.');
 });
+test('#246 후속: 모바일 대표번호가 매니저 설정과 겹쳐도 승인된 대표번호 안내는 그대로, 다른 매니저 번호만 뺌·빈 답 없음', () => {
+  const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+  const env = Object.assign({ COMPANY_MOBILE: '010-0000-0001' }, FAKE_ENV);   // 미리보기에서 대표번호 문장이 통째로 빠져 빈 답이 나가던 일
+  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요.', env), '대표번호는 010-0000-0001 / 1877-6901이에요.');
+  assert.equal(hideManagers('담당 번호는 010-0000-0002예요. 일정 알려 주세요.', env), '일정 알려 주세요.');
+  assert.equal(hideManagers('010-0000-0002', env), 'Please leave your phone number or email and our manager will contact you.');
+  assert.equal(hideManagers('테스트 매니저 번호는 010-0000-0002예요.', env), '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.');
+});
