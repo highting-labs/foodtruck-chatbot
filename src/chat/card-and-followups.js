@@ -104,7 +104,9 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
       .map((l) => l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT_TAIL.test(sn.trim())).join(' ').trim()).filter(Boolean)
       .join('\n').replace(/\n{3,}/g, '\n\n').trim();
     const site = require('./site-checks.js').siteFacts(allUserTexts).length > 0;
-    reply = (cut ? cut + '\n\n' : '') + managerLine(english, PHONE_ASKED(lastUserText) ? require('../config/company-contact.js').PHONE_TEXT : '', site);   // 대표번호는 손님이 원하거나 급할 때만(#246 후속)
+    const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
+    // 대표번호는 손님이 원하거나 급할 때만, 모델 답에 이미 있으면 다시 붙이지 않음(#246 후속)
+    reply = (cut ? cut + '\n\n' : '') + managerLine(english, PHONE_ASKED(lastUserText) && !COMPANY_PHONE_RE.test(cut) ? PHONE_TEXT : '', site);
     card = 'ask'; meta.managerCard = true;   // 화면에는 cardKind 'inquiry'(연락받을 곳)로 — api/chat.js 응답
   }
   // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄

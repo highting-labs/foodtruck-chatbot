@@ -79,6 +79,10 @@ test('#246 후속: 담당자 확인과 함께 통화를 원하거나 급하다�
     assert.equal(r.body.cardKind, 'inquiry', q);
     assert.match(r.reply, /급하시면 대표번호 .*1877-6901.*로 전화 주셔도 돼요\./, q);
   }
+  // 모델 답에 대표번호가 이미 있으면 카드 안내에 또 붙이지 않음(미리보기: 같은 번호가 두 번 나옴)
+  const r = await run({ messages: [...TC07, U('담당자에게 확인 부탁드릴게요. 제가 직접 통화하고 싶어요')], script: [text('대표번호는 1877-6901이에요.')] });
+  assert.equal((r.reply.match(/1877-6901/g) || []).length, 1);
+  assert.equal(r.body.cardKind, 'inquiry');
 });
 
 test('같은 대화의 단순 질문·절차 질문에는 카드를 띄우지 않음(일반 조건 수집 정책 그대로)', async () => {
