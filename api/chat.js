@@ -8,6 +8,7 @@ const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.j
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
+const { hideManagers } = require('../src/inquiry/popup-contacts.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
@@ -39,6 +40,9 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'POST only' });
   }
+  // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
+  const sendJson = res.json.bind(res);
+  res.json = (body) => sendJson(body && typeof body.reply === 'string' ? Object.assign({}, body, { reply: hideManagers(body.reply) }) : body);
   try {
     const { messages: rawMessages, sessionId, page } = req.body || {};
     if (!Array.isArray(rawMessages)) {
@@ -50,7 +54,7 @@ module.exports = async function handler(req, res) {
       .slice(-MAX_MESSAGES)
       .map(m => ({ role: m.role, content: m.role === 'user' && m.content.length > MAX_USER_CHARS
         ? m.content.slice(0, MAX_USER_CHARS) + '\n\n(손님 말이 너무 길어 뒷부분이 잘렸어요. 놓친 내용이 있을 수 있으니 필요한 건 다시 여쭤보세요.)'   // 잘린 걸 챗봇이 알게
-        : m.content.slice(0, m.role === 'user' ? MAX_USER_CHARS : MAX_BOT_CHARS) }));
+        : m.role === 'assistant' ? hideManagers(m.content.slice(0, MAX_BOT_CHARS)) : m.content.slice(0, MAX_USER_CHARS) }));   // 앞 답에 남은 담당 매니저 번호를 모델이 다시 옮기지 않게(#246)
     while (messages.length && messages[0].role !== 'user') messages.shift();
     if (!messages.length) return res.status(400).json({ error: '메시지가 비어 있어요.' });
 

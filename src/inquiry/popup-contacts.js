@@ -21,7 +21,22 @@ function popupBlock(lang = 'ko', env = process.env) {
   const url = popupBrochure(env);
   return url ? `[${BROCHURE[lang] || BROCHURE.ko}](${url})` : '';
 }
+// 담당 매니저 이름·개인 번호를 글에서 뺌(#246 후속 — 12-04 이전 대화에 붙어 있던 매니저 묶음을 모델이 다시 옮기지 않게, 손님 답에도 나가지 않게)
+// 번호가 든 문장·줄은 통째로 빼고, 이름만 나오면 "담당 매니저"로 바꿈. 설정이 없으면 예전 묶음 머리줄만 뺌
+function hideManagers(text, env = process.env) {
+  const ms = popupManagers(env);
+  let s = String(text || '');
+  const before = s;
+  s = s.split('\n').filter((l) => !l.includes(`**${MARK.ko}**`) && !l.includes(`**${MARK.en}**`)).join('\n');
+  if (ms.length) {
+    const hasPhone = (x) => ms.some((m) => x.includes(m.phone) || x.includes(m.phone.replace(/-/g, '')));
+    s = s.split('\n').map((l) => (!hasPhone(l) ? l : l.split(/(?<=[.?!])\s+/).filter((x) => !hasPhone(x)).join(' ').trim() || null))
+      .filter((l) => l !== null).join('\n');
+    for (const m of ms) s = s.split(m.name).join('담당 매니저');
+  }
+  return s === before ? before : s.replace(/\n{3,}/g, '\n\n').trim();
+}
 // 이미 보여 준 대화인지(한 대화에 한 번)
 const popupShown = (botTexts) => (botTexts || []).some((t) => [MARK.ko, MARK.en, BROCHURE.ko, BROCHURE.en].some((m) => String(t || '').includes(m)));
 
-module.exports = { popupManagers, popupBrochure, popupBlock, popupShown, POPUP_MARK: MARK };
+module.exports = { popupManagers, popupBrochure, popupBlock, popupShown, hideManagers, POPUP_MARK: MARK };

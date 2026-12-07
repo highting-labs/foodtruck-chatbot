@@ -54,13 +54,15 @@ const managerCheckAsked = (text) => {
   }
   return asked;
 };
-// 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
+// 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음)
+// 대표번호는 기본으로 붙이지 않음(#246 후속 — AI 상담·연락처 접수 우선). 손님이 회사 번호·통화를 직접 원하거나 급한 연락일 때만 phone을 넘김(PHONE_ASKED)
 // site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
-const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT, site = true) => (english
+const PHONE_ASKED = (t) => /(?:전화|대표|회사|사무실)\s?번호|고객\s?센터|(?:제가|직접|바로)\s?(?:전화|통화)|(?:전화|통화)\s?(?:하고\s?싶|할\s?수|하려면|드려도|드릴게|하면)|(?:번호|연락처)\s?(?:좀|뭐|알려)/.test(String(t || '')) || require('./lead-marks.js').URGENT_CONTACT.test(t);
+const managerLine = (english, phone = '', site = true) => (english
   ? `Leave a phone number or email below and our manager will check ${site ? 'the site conditions' : 'the details'} and contact you.${phone ? ` For urgent matters, call ${phone}.` : ''}`
   : `담당자가 ${site ? '현장 조건을' : '내용을'} 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ` 급하시면 대표번호 ${phone}로 전화 주셔도 돼요.` : ''}`);
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];
 
-module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount, managerCheckAsked, managerLine };
+module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount, managerCheckAsked, managerLine, PHONE_ASKED };

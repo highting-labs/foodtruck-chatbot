@@ -167,7 +167,7 @@ const SLOTS = {
     ['date', '행사 일자'], ['place', '행사 장소'], ['hours', '운영 시간'], ['trucks', '희망 트럭 대수와 메뉴 유형·규모'],
     ['power', '전기 지원 가능 여부'], ['visitors', '예상 방문객 규모'], ['overview', '행사 성격·개요(어떤 행사인지)'], ['layout', '트럭 배치 공간(위치·공간 크기) 또는 레이아웃'],
   ],
-  rental_event: [['purpose', '렌탈 목적(브랜드·행사 내용)'], ['period', '일자·기간'], ['place', '장소'], ['equipment', '필요한 집기·설비']],
+  rental_event: [['purpose', '렌탈 목적(브랜드·행사 내용)'], ['period', '일자·기간'], ['place', '장소'], ['product', '판매·홍보할 제품'], ['equipment', '필요한 집기·설비']],
   meal: [['date', '행사 일자'], ['place', '장소'], ['headcount', '식사 인원'], ['hours', '식사 시간']],
 };
 const slotLabels = (type) => (SLOTS[type] || []).map(([, l]) => l);

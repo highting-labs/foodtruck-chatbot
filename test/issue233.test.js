@@ -60,17 +60,25 @@ test('판정: 담당자 확인을 분명히 청하는 말만 — 절차 질문·
     assert.equal(managerCheckAsked(s), false, s);
 });
 
-test('TC-07 원문: 견적 없이 "담당자에게 확인 부탁드릴게요" → 담당자 연락용 카드(연락받을 곳)와 대표번호 길, 금액 약속 없음', async () => {
+test('TC-07 원문: 견적 없이 "담당자에게 확인 부탁드릴게요" → 담당자 연락용 카드(연락받을 곳), 대표번호 선제 안내·금액 약속 없음(#246 후속)', async () => {
   const r = await run({ messages: [...TC07, U('담당자에게 확인 부탁드릴게요')],
     script: [text('네, 담당자가 지하주차장 진입과 실내부스 진행 가능 여부를 확인해 드릴게요. 연락처를 남겨 주시면 담당자가 연락드릴게요.')] });
   assert.equal(r.body.card, 'ask');
   assert.equal(r.body.cardKind, 'inquiry');   // 화면: "연락받을 곳" 카드, "대략 금액만 보기" 건너뛰기 없음
   assert.match(r.reply, /담당자가 지하주차장 진입과 실내부스 진행 가능 여부를 확인해 드릴게요\./);
   assert.match(r.reply, /담당자가 현장 조건을 확인해 연락드릴 수 있게 아래에 연락처\(휴대폰·회사번호 또는 이메일\)를 남겨 주세요\./);
-  assert.match(r.reply, /급하시면 대표번호 .+로 전화 주셔도 돼요\./);
+  assert.doesNotMatch(r.reply, /대표번호|1877-6901/);   // 손님이 번호를 묻거나 급하지 않으면 대표번호를 먼저 안내하지 않음
   assert.equal((r.reply.match(/연락처/g) || []).length, 1);   // 모델의 연락처 요청과 겹치지 않게 한 번만
   assert.doesNotMatch(r.reply, /항목별 금액|대략 금액|합계/);
   assert.equal(r.calls.sms.length, 0);   // 연락처 전이라 접수 없음
+});
+
+test('#246 후속: 담당자 확인과 함께 통화를 원하거나 급하다고 하면 카드에 대표번호를 함께 안내', async () => {
+  for (const q of ['담당자에게 확인 부탁드릴게요. 제가 직접 통화하고 싶어요', '담당자에게 확인 부탁드려요. 급해서 빨리 연락 주세요', '담당자 확인 부탁드려요, 회사 전화번호도 알려 주세요']) {
+    const r = await run({ messages: [...TC07, U(q)], script: [text('네, 담당자가 확인해 드릴게요.')] });
+    assert.equal(r.body.cardKind, 'inquiry', q);
+    assert.match(r.reply, /급하시면 대표번호 .*1877-6901.*로 전화 주셔도 돼요\./, q);
+  }
 });
 
 test('같은 대화의 단순 질문·절차 질문에는 카드를 띄우지 않음(일반 조건 수집 정책 그대로)', async () => {
