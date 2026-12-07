@@ -143,6 +143,13 @@ test('#247 대표번호 문구 통일: 이름표 있는 첫 문장만 두고, �
   // 영어 손님
   assert.equal(cc.unifyPhone('Call 1877-6901.', { allowed: true, english: true }), `You can call our main number **${BOTH}**.`);
 });
+test('#247 영어 번호 요청: 모델이 쓴 대표번호를 지우지 않고 서버 문장으로 한 번(미리보기: 번호 없이 영업시간만 답함)', async () => {
+  const r = await run({ messages: [{ role: 'user', content: "Hi, what's your phone number? I'd like to call." }], script: [text('You can reach us at 1877-6901. Our business hours are weekdays 9:00 to 18:00.')] });
+  assert.match(r.reply, /You can call our main number \*\*010-0000-6901 \/ 1877-6901\*\*\./);
+  assert.equal((r.reply.match(/1877-6901/g) || []).length, 1);
+  const no = await run({ messages: [{ role: 'user', content: 'Thanks, that is all for now.' }], script: [text('Thank you! You can also call 1877-6901.')] });
+  assert.doesNotMatch(no.reply, /1877-6901/);   // 묻지 않은 영어 대화에는 붙이지 않음(기존 정책)
+});
 test('#247 기존 안내 유지: 접수 실패·호출 제한·급건 행사·급한 연락 안내 문구는 그대로 지나감', () => {
   for (const t of [LEAD_FAIL.ko, LEAD_FAIL.en, limitMessage('min'), limitMessage('day'), withUrgentEventGuidance('견적 안내드려요.', false)])
     assert.equal(cc.unifyPhone(t, { allowed: false }), t, t.slice(0, 30));
