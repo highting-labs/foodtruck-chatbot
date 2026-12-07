@@ -171,5 +171,8 @@ test('#246 후속: 모바일 대표번호가 매니저 설정과 겹쳐도 승�
   assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요.', env), '대표번호는 010-0000-0001 / 1877-6901이에요.');
   assert.equal(hideManagers('담당 번호는 010-0000-0002예요. 일정 알려 주세요.', env), '일정 알려 주세요.');
   assert.equal(hideManagers('010-0000-0002', env), 'Please leave your phone number or email and our manager will contact you.');
+  // 예전 묶음은 대표번호와 겹치는 줄까지 통째로 뺌(남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과함)
+  assert.equal(hideManagers('집기가 필요하신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)', env),
+    '집기가 필요하신가요?\n\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)');
   assert.equal(hideManagers('테스트 매니저 번호는 010-0000-0002예요.', env), '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.');
 });

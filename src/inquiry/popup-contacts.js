@@ -30,7 +30,13 @@ function hideManagers(text, env = process.env) {
   const ms = popupManagers(env).filter((m) => !isCompanyPhone(m.phone, env));
   let s = String(text || '');
   const before = s;
-  s = s.split('\n').filter((l) => !l.includes(`**${MARK.ko}**`) && !l.includes(`**${MARK.en}**`)).join('\n');
+  // 예전 묶음(머리줄 + 바로 아래 "· 이름 번호" 줄)은 통째로 뺌 — 남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과·정정함(미리보기 확인)
+  let inBlock = false;
+  s = s.split('\n').filter((l) => {
+    if (l.includes(`**${MARK.ko}**`) || l.includes(`**${MARK.en}**`)) { inBlock = true; return false; }
+    if (inBlock && /^\s*·\s.*\d{2,4}-?\d{3,4}-?\d{4}/.test(l)) return false;
+    inBlock = false; return true;
+  }).join('\n');
   if (ms.length) {
     const hasPhone = (x) => ms.some((m) => x.includes(m.phone) || x.includes(m.phone.replace(/-/g, '')));
     s = s.split('\n').map((l) => (!hasPhone(l) ? l : l.split(/(?<=[.?!])\s+/).filter((x) => !hasPhone(x)).join(' ').trim() || null))
