@@ -23,6 +23,8 @@ test('#248 메뉴판 DB 장애: 저장본 가격으로 계산하고 "저장본 �
     await handler({ method: 'POST', headers: {}, body: { quick: { kind: 'quote', sid: 'quick-test-0003', contact: { name: '시험회사', phone: '010-0000-0008' }, items: [{ name: basic, qty: 300 }], region: '', loc: '확정', elecOk: true, startH: 12, endH: 15, sides: {}, claimedSubtotal: 1 } } }, res);
   } finally { global.fetch = original; }
   assert.equal(res.code, 200);
-  assert.match(slack[0], /메뉴판 DB 연결 실패 — 저장본 가격 기준 계산, 담당자 확인 필요/);
+  assert.equal(res.body.verify, 'review');   // 저장본 가격은 확정 금액 아님
+  assert.match(slack[0], /검토 필요: .*메뉴판 DB 연결 실패 — 저장본 가격 기준/);
+  assert.match(slack[0], /확정 아님/);
   assert.equal(res.body.channels.sheet, 'skip');
 });

@@ -716,23 +716,28 @@ document.addEventListener('keydown',function(e){ if(e.key==='Escape') document.q
 // 보드 '챗봇 상담'에 남길 때 쓰는 번호(신청 한 번 = 한 건)
 function quickSid(){ try { return 'quick-' + crypto.randomUUID(); } catch (e) { return 'quick-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); } }
 // 담당자 전달(#248): 금액·문구는 서버가 메뉴판으로 다시 계산해 만듦 — 화면은 고른 메뉴·인분·조건과 화면에 보인 금액(비교용)만 보냄
-// 같은 신청을 다시 보내면(전송 실패 뒤 재시도) 서버가 알려 준 키·성공 채널을 같이 보내 이미 저장된 곳에 중복으로 남기지 않음
-const quickSent=new Set(), quickBusy=new Set(); const quickPend={};
+// 같은 신청을 다시 보내면(전송 실패 뒤 재시도) 같은 상담 번호와 서버가 서명해 준 영수증을 같이 보냄 — 서버는 영수증에 있는 채널만 건너뜀.
+// 새로고침해도 이어지게 탭 저장소(sessionStorage)에 둠. 응답을 못 받았으면 영수증이 없어 전부 다시 보냄(담당자 쪽 중복 가능)
+const quickBusy=new Set();
+const quickStore={ get(){ try{ return JSON.parse(sessionStorage.getItem('quickSend')||'{}'); }catch(e){ return {}; } },
+  set(m){ try{ sessionStorage.setItem('quickSend', JSON.stringify(m)); }catch(e){} } };
 async function sendQuick(quick, el){
   const sig=JSON.stringify(Object.assign({},quick,{sid:''}));
-  if(quickSent.has(sig)){ return {ok:true, again:true}; }
+  const mem=quickStore.get(), prev=mem[sig];
+  if(prev&&prev.done) return {ok:true, again:true};
   if(quickBusy.has(sig)) return {ok:false, busy:true};   // 연속 클릭
-  const pend=quickPend[sig]; if(pend) quick.sid=pend.sid;  // 재시도는 같은 상담 번호로
-  const body={quick}; if(pend) body.retry={key:pend.key||'', done:pend.done||{}};
+  if(prev) quick.sid=prev.sid;   // 재시도는 같은 상담 번호로
+  const body={quick}; if(prev) body.retry={receipt:prev.receipt||null};
   quickBusy.add(sig);
+  const save=(v)=>{ const m=quickStore.get(); m[sig]=v; quickStore.set(m); };
   try{
     const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({}));
-    if(r.ok&&d.ok){ quickSent.add(sig); delete quickPend[sig]; return {ok:true, d}; }
-    const done={}; Object.keys(d.channels||{}).forEach(k=>{ if(d.channels[k]==='ok') done[k]=true; });
-    quickPend[sig]={sid:quick.sid, key:d.key||(pend&&pend.key)||'', done:Object.assign({},pend&&pend.done,done)};
-    return {ok:false, d};
-  }catch(e){ quickPend[sig]=pend||{sid:quick.sid, key:'', done:{}}; return {ok:false, net:true}; }
+    if(r.status===400&&d.reason==='invalid_contact') return {ok:false, contact:true};
+    // 끝난 신청(필수 채널 모두 저장)만 '이미 전달'로 기억. 일부 실패면 영수증을 두고 다음에 실패 채널만 다시 보냄
+    save({sid:quick.sid, receipt:d.receipt||(prev&&prev.receipt)||null, done:!!(r.ok&&d.ok&&d.complete)});
+    return r.ok&&d.ok ? {ok:true, d} : {ok:false, d};
+  }catch(e){ save({sid:quick.sid, receipt:(prev&&prev.receipt)||null, done:false}); return {ok:false, net:true}; }
   finally{ quickBusy.delete(sig); }
 }
 async function sendOwnerAlert(quick){
@@ -741,8 +746,9 @@ async function sendOwnerAlert(quick){
   const r=await sendQuick(quick, el);
   if(!el) return;
   if(r.again) el.innerHTML='✅ 담당자에게 이미 전달했어요';
-  else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&r.d.verify==='mismatch'?'<br><span style="font-weight:400">담당자가 최신 메뉴판 기준 금액으로 다시 확인해 드려요.</span>':'');
+  else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&(r.d.verify==='mismatch'||r.d.verify==='review')?'<br><span style="font-weight:400">담당자가 최신 메뉴판·행사 조건으로 금액을 다시 확인해 드려요.</span>':'');
   else if(r.busy) el.innerHTML='⏳ 담당자에게 전달 중...';
+  else if(r.contact) el.innerHTML='⚠️ 담당자명과 연락처를 다시 확인해 주세요.';
   else if(r.net) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.';
   else el.innerHTML='⚠️ 전송이 확인되지 않았어요. 잠시 후 다시 누르시거나 전화('+COMPANY_PHONE+')로 문의해 주세요.';
 }

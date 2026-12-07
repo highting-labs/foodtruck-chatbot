@@ -5,6 +5,7 @@ const { checkRate } = require('../src/utils/rate-limit.js');
 const { alertFailure, postLead, smsEnabled } = require('../src/notification/slack-alert.js');
 const { getMenuData } = require('../src/menu/menu-source.js');
 const { verifyQuick, requestKey, buildRecord, VERIFY_LINE } = require('../src/quote/quick-verify.js');
+const { issueReceipt, verifyReceipt } = require('../src/notification/delivery-receipt.js');
 // 간편 견적 접수 문자가 안 나가면 담당자가 모름 → 슬랙으로 바로 알림(손님 이름·번호는 빼고, 11-23 잔액 0원 사고)
 const smsFail = (reason) => alertFailure('sms', { where: '간편 견적 접수', reason });
 
@@ -69,6 +70,8 @@ module.exports = async function handler(req, res) {
   let v, rec, key;
   if (data.quick && typeof data.quick === 'object') {
     v = verifyQuick(data.quick, await getMenuData());
+    // 연락처 오류는 가격 검증과 별개 — 접수하지 않고 손님에게 다시 입력하게 함(화면도 같은 검사를 먼저 함)
+    if (v.contactProblems.length) { res.status(400).json({ ok: false, reason: 'invalid_contact', problems: v.contactProblems }); return; }
     rec = buildRecord(v, { retry: !!data.retry });
     key = requestKey(v);
   } else {
@@ -76,34 +79,54 @@ module.exports = async function handler(req, res) {
     rec = legacyRecord(data);
     key = null;   // 예전 화면은 재시도 키가 없음 — 서버 기억 중복 막기 대상 아님
   }
-  // 재시도: 같은 신청(같은 키)이면 앞서 성공한 채널은 건너뜀. 화면이 알려 준 성공 표시는 '건너뛰기'에만 씀(가격·접수 판단에는 안 씀)
-  const doneFromClient = data.retry && typeof data.retry === 'object' && key && data.retry.key === key && data.retry.done && typeof data.retry.done === 'object' ? data.retry.done : {};
-  if (key) {
-    const seen = recent.get(key);
-    if (seen && Date.now() - seen.at < DEDUP_MS) {
-      // 같은 인스턴스에 같은 신청이 겹치면(연속 클릭·동시 요청) 앞 요청 결과를 그대로 씀
-      const prev = await seen.promise;
-      if (prev.ok) { res.status(200).json({ ...prev.body, duplicate: true }); return; }
-      Object.assign(doneFromClient, Object.fromEntries(Object.entries(prev.body.channels || {}).filter(([, s]) => s === 'ok').map(([k]) => [k, true])));
-    }
-  }
+  // 재시도: 서버가 앞서 서명해 준 영수증(같은 신청 키·유효기간)에 있는 채널만 '이미 전달됨'. 화면이 그냥 보낸 성공 표시는 믿지 않음
+  const done = key && data.retry && typeof data.retry === 'object' ? { ...verifyReceipt('quick', key, data.retry.receipt, RECEIPT_TTL_MS) } : {};
   let release;
-  if (key) recent.set(key, { at: Date.now(), promise: new Promise((r) => { release = r; }) });
-  const out = await deliver({ v, rec, key, done: doneFromClient, sid: (v && v.sid) || (data.board && data.board.sid) || (key ? 'quick-' + key.slice(0, 16) : undefined) });
-  if (release) release(out);
-  if (key && !out.ok) recent.delete(key);   // 실패한 신청은 다음 재시도가 다시 보낼 수 있게
+  if (key) {
+    prune();
+    // 같은 인스턴스에 같은 신청이 겹치면(연속 클릭·동시 요청) 보내는 중인 요청이 끝나길 기다림.
+    // 깨어난 뒤 확인~등록 사이에 await가 없어 한 번에 한 요청만 보냄(뒤 요청은 새로 등록된 것을 다시 기다림)
+    let seen;
+    while ((seen = recent.get(key)) && !seen.settled) await seen.promise;
+    if (seen) {
+      const prev = seen.result;
+      if (prev.complete) { res.status(200).json({ ...prev.body, duplicate: true }); return; }
+      // 끝나지 않은 신청(필수 채널 실패): 이 인스턴스가 직접 확인한 성공 채널만 건너뛰고 나머지만 다시 보냄
+      for (const [c, s] of Object.entries((prev.body && prev.body.channels) || {})) if (s === 'ok') done[c] = 'ok';
+    }
+    const entry = { at: Date.now(), settled: false, result: null };
+    entry.promise = new Promise((r) => { release = (x) => { entry.settled = true; entry.result = x; r(x); }; });
+    recent.set(key, entry);
+  }
+  let out;
+  try {
+    const legacySid = data.board && /^quick-[\w-]{6,60}$/.test(String(data.board.sid || '')) ? data.board.sid : undefined;
+    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || (key ? 'quick-' + key.slice(0, 16) : undefined) });
+  } catch (e) {
+    out = { ok: false, complete: false, status: 502, body: { ok: false, reason: 'notify_error', verify: v.status, channels: done } };
+  } finally {
+    if (release) release(out || { complete: false, body: { channels: done } });
+  }
   res.status(out.status).json(out.body);
 };
 
-// 같은 신청 겹침 막기(인스턴스 기억, 10분). 서버리스라 인스턴스 사이에는 화면의 retry.done이 맡음
-const DEDUP_MS = 10 * 60 * 1000;
+// 같은 신청 겹침 막기(인스턴스 기억, 10분, 최대 500건). 서버리스 인스턴스 사이·응답 유실은 서명 영수증이 맡고,
+// 영수증을 못 받은 경우(응답 유실·새로고침)는 다시 보낼 때 중복 전달이 생길 수 있음(공용 저장소 없음 — PR에 한계 명시)
+const DEDUP_MS = 10 * 60 * 1000, DEDUP_MAX = 500;
+const RECEIPT_TTL_MS = 60 * 60 * 1000;   // 재시도 영수증 1시간
 const recent = new Map();
+function prune(now = Date.now()) {
+  // 보내는 중인 요청은 지우지 않음(끝난 것만 정리)
+  for (const [k, s] of recent) if (s.settled && (now - s.at > DEDUP_MS || recent.size >= DEDUP_MAX)) recent.delete(k);
+}
 module.exports._reset = () => recent.clear();   // 시험용
+module.exports._size = () => recent.size;
 
 // 채널 결과 → 'ok' | 'fail' | 'skip'(설정 없음) | 'unknown'(시간 초과 — 갔는지 모름, 성공으로 단정하지 않음)
 const chState = (r) => (r && r.ok ? 'ok' : r && r.skipped ? 'skip' : r && r.timeout ? 'unknown' : 'fail');
 
 // 예전 화면 요청: 손님 화면 글을 그대로 믿지 않음 — 검증 안 됨 표시, 보드에는 '계산 결과'로 남기지 않음
+const LEGACY_LEAD = ['contactName', 'phone', 'region', 'venueStatus', 'serveTime', 'menu', 'eventDate', 'address', 'email', 'payMethod'];
 function legacyRecord(data) {
   const msg = String(data.message || '새 견적 신청이 접수되었습니다.').slice(0, 1000);
   const vars = data.vars && typeof data.vars === 'object' ? data.vars : {};
@@ -113,11 +136,12 @@ function legacyRecord(data) {
   return {
     text: `${VERIFY_LINE.legacy}\n${msg}`,
     sheet: { source: '선택형폼', contactName: s(vars['담당자']), phone: s(vars['연락처']), region: s(vars['지역']), menu: s(vars['내역']), quote: vars['금액'] ? `서버 미검증: ${s(vars['금액'])}` : '', datetime: s(vars['배식']), note: vars['담당자'] ? note : `${VERIFY_LINE.legacy} / ${msg}` },
-    board: { lead: b.lead && typeof b.lead === 'object' ? { ...b.lead, note: [b.lead.note, VERIFY_LINE.legacy].filter(Boolean).join(' / ') } : null, quote: null, reply: '간편 견적(이전 화면): 서버 가격 검증 안 됨' },
+    // 보드 접수 칸은 정해진 글자 칸만(금액·임의 필드 버림), 금액 칸은 '서버 미검증'으로 고정
+    board: { lead: b.lead && typeof b.lead === 'object' ? { ...Object.fromEntries(LEGACY_LEAD.filter((k) => b.lead[k] != null).map((k) => [k, s(b.lead[k]).slice(0, 300)])), quote: '서버 미검증(이전 화면)', isUpdate: b.lead.isUpdate === true, note: [s(b.lead.note).slice(0, 300), VERIFY_LINE.legacy].filter(Boolean).join(' / ') } : null, quote: null, reply: '간편 견적(이전 화면): 서버 가격 검증 안 됨' },
   };
 }
 
-// 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done에 있는 채널은 이미 성공 — 다시 보내지 않음
+// 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음
 async function deliver({ v, rec, key, done, sid }) {
   const channels = {};
   // 1) 보드 상담 기록(원본 보존) — 필수 채널
@@ -134,22 +158,29 @@ async function deliver({ v, rec, key, done, sid }) {
   channels.sheet = done.sheet ? 'ok' : chState(await logLead(rec.sheet).catch(() => ({ ok: false })));
   // 3) 담당자 알림(Slack) — 접수 성공 판단 기준
   channels.slack = done.slack ? 'ok' : chState(await postLead(rec.text));
-  const base = { verify: v.status, ...(key ? { key } : {}), channels };
-  const stored = async () => {
-    if (channels.board !== 'ok' || channels.sheet === 'fail') await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 시트 ${channels.sheet}`, sessionId: sid });
+  // 응답: 채널 상태 + 실제 성공한 채널만 담은 서버 서명 영수증(재시도 때 이것만 믿음)
+  // complete: 필수 채널(담당자 알림·보드 상담 기록) 모두 성공 + 시트는 성공 또는 설정 없음
+  const body = (extra) => {
+    const receipt = key ? issueReceipt('quick', key, channels) : null;
+    return { ...extra, verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(receipt ? { receipt } : {}) };
   };
-  if (channels.slack === 'ok') { await stored(); return { ok: true, status: 200, body: { ok: true, channel: 'slack', ...base } }; }
+  const isComplete = () => (channels.slack === 'ok' || channels.sms === 'ok') && channels.board === 'ok' && (channels.sheet === 'ok' || channels.sheet === 'skip');
+  const stored = async () => {
+    // 알림은 갔지만 기록 저장 실패 — 담당자 장애 채널로 복구 안내(손님 정보 없이 신청 키 앞부분만). 같은 화면에서 다시 누르면 실패 채널만 다시 보냄
+    if (channels.board !== 'ok' || channels.sheet === 'fail') await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 시트 ${channels.sheet}${key ? ` / 신청 키 ${key.slice(0, 8)}` : ''}`, sessionId: sid });
+  };
+  if (channels.slack === 'ok') { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: 'slack' }) }; }
   // 기본 Slack 전용: SOLAPI 알림톡/LMS 호출 및 실패 시 문자 대체발송도 하지 않는다.
   if (!smsEnabled()) {
     const reason = channels.slack === 'skip' ? 'slack_lead_not_configured' : channels.slack === 'unknown' ? 'slack_lead_unknown' : 'slack_lead_failed';
     await smsFail(reason);
-    return { ok: false, status: 502, body: { ok: false, reason, ...base } };
+    return { ok: false, complete: false, status: 502, body: body({ ok: false, reason }) };
   }
-  const sms = await sendSms(rec);
+  const sms = done.sms ? { ok: true, channel: 'sms' } : await sendSms(rec);
   channels.sms = sms.ok ? 'ok' : 'fail';
-  if (sms.ok) { await stored(); return { ok: true, status: 200, body: { ok: true, channel: sms.channel, ...base } }; }
+  if (sms.ok) { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: sms.channel }) }; }
   await smsFail(sms.reason);
-  return { ok: false, status: sms.status || 502, body: { ok: false, reason: sms.reason, ...(sms.error ? { error: sms.error } : {}), ...base } };
+  return { ok: false, complete: false, status: sms.status || 502, body: body({ ok: false, reason: sms.reason, ...(sms.error ? { error: sms.error } : {}) }) };
 }
 
 // 문자(LEAD_SMS_ENABLED=true일 때만): 알림톡 → 실패 시 LMS. 내용은 서버 명세
