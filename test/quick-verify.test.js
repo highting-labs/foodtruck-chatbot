@@ -311,5 +311,38 @@ test('#248 간편 견적 화면: 금액·완성 글을 보내지 않고 quick �
   assert.match(html, /claimedSubtotal:subtotal/);
   assert.match(html, /body\.retry=\{receipt:prev\.receipt/);   // 재시도는 서버 영수증만
   assert.doesNotMatch(html, /done:\{|retry=\{key/);            // 화면이 만든 성공 표시를 보내지 않음
-  assert.match(html, /sessionStorage\.setItem\('quickSend'/);  // 새로고침해도 같은 상담 번호·영수증
+  assert.match(html, /sessionStorage\.setItem\('quickSend2'/); // 새로고침해도 같은 상담 번호·영수증(입력 원문 없이 지문만)
+  assert.doesNotMatch(html, /prev&&prev\.done\) return/);      // 화면 저장값만으로 '이미 전달' 처리하지 않음(GPT 재검수)
+});
+
+test('#252 GPT 재검수: 상담 번호가 없거나 형식이 틀리면 빈 번호를 공통으로 쓰지 않고 거절', async () => {
+  const r = await send({ quick: { ...base, sid: '' } });
+  assert.equal(r.code, 400);
+  assert.equal(r.body.reason, 'invalid_sid');
+  assert.equal(r.calls.slack.length + r.calls.board.length + r.calls.sheet.length, 0);
+});
+
+test('#252 GPT 재검수: 메뉴판에 없는 메뉴 이름이 다르면(검증 불가 두 건) 다른 신청 — 둘 다 전달', async () => {
+  const a = await send({ quick: { ...base, items: [{ name: '없는메뉴가', qty: 100 }] } });
+  const b = await send({ quick: { ...base, items: [{ name: '없는메뉴나', qty: 100 }] } });
+  assert.notEqual(a.body.key, b.body.key);
+  assert.equal(b.body.duplicate, undefined);
+  assert.equal(a.calls.slack.length + b.calls.slack.length, 2);
+  assert.match(b.calls.slack[0], /신청 키: [a-f0-9]{8}/);   // 알림 글에 신청 키 — 저장 실패 장애 알림과 맞춰 복구
+});
+
+test('#252 GPT 재검수: 보드만 실패 뒤 재시도로 보드 저장 — 앞서 성공한 채널을 보드 기록에 남기고, 완료 뒤 같은 요청은 already', async () => {
+  mode.board = 'fail';
+  const q = { ...base, claimedSubtotal: serverSubtotal(base) };
+  const a = await send({ quick: q });
+  assert.equal(a.body.complete, false);
+  mode = {}; handler._reset();   // 다른 인스턴스로 가정 — 영수증만으로
+  const b = await send({ quick: q, retry: { receipt: a.body.receipt } });
+  assert.equal(b.calls.slack.length, 0);
+  assert.equal(b.body.complete, true);
+  assert.deepEqual(b.calls.board[0].p_rows.find((x) => x.meta).meta.retry.priorOk.sort(), ['sheet', 'slack']);
+  handler._reset();
+  const c = await send({ quick: q, retry: { receipt: b.body.receipt } });
+  assert.equal(c.body.already, true);
+  assert.equal(c.calls.slack.length + c.calls.board.length + c.calls.sheet.length, 0);
 });

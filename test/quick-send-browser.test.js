@@ -1,0 +1,127 @@
+// test/quick-send-browser.test.js — 간편 견적 화면 전송(index.html의 [quick-send] 구간)을 실제 서버 처리(api/notify.js)와 함께 돌림(#252 GPT 재검수)
+// 바깥 서비스는 전부 가짜. 연락처는 가짜 번호. 화면 저장소(sessionStorage)도 가짜.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+Object.assign(process.env, {
+  RL_OFF: '1', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_LEAD: 'https://slack.test/lead', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.LEAD_SMS_ENABLED;
+const rows = require('../src/menu/menu-snapshot.json').rows;
+const handler = require('../api/notify.js');
+
+const PHONE = '010-0000-0008';
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const block = html.slice(html.indexOf('// [quick-send:start]'), html.indexOf('// [quick-send:end]'));
+
+let calls, mode;
+const reply = (ok, v = {}) => ({ ok, status: ok ? 200 : 500, json: async () => v, text: async () => JSON.stringify(v) });
+global.fetch = async (url, opt = {}) => {
+  const u = String(url), b = opt.body ? JSON.parse(opt.body) : null;
+  if (u.startsWith('https://sb.test/rest/v1/site_menus')) return reply(true, rows);
+  if (u.includes('/rpc/chat_log_add')) { calls.board.push(b); return reply(mode.board !== 'fail'); }
+  if (u === 'https://sheet.test/hook') { calls.sheet.push(b); return reply(true); }
+  if (u === 'https://slack.test/lead') { calls.slack.push(b.text); return reply(true); }
+  if (u === 'https://slack.test/quote') return reply(true);
+  throw new Error('시험이 모르는 주소: ' + u);
+};
+
+// 화면 한 탭: 저장소는 탭이 살아 있는 동안(새로고침 포함) 유지
+function tab(store = new Map()) {
+  let now = Date.now();
+  const ctx = {
+    crypto: globalThis.crypto, TextEncoder, JSON, Object, Array, Uint8Array, Math, Promise,
+    Date: { now: () => now },
+    sessionStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    sent: [],
+    fetch: async (u, opt) => {
+      const body = JSON.parse(opt.body);
+      ctx.sent.push(body);
+      const res = { status(n) { this.code = n; return this; }, json(x) { this.body = x; return this; } };
+      await handler({ method: 'POST', headers: {}, body }, res);
+      if (mode.lose) throw new TypeError('Failed to fetch');   // 서버는 처리했지만 응답 유실
+      return { ok: res.code >= 200 && res.code < 300, status: res.code, json: async () => res.body };
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(block + '\nthis.sendQuick = sendQuick;', ctx);
+  return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), later: (ms) => { now += ms; }, reload: () => tab(store) };
+}
+
+let base;
+test.before(async () => {
+  const { getMenuData } = require('../src/menu/menu-source.js');
+  const D = await getMenuData();
+  const BASIC = D.menus.find((m) => /^베이직세트/.test(m.name));
+  const REGION = Object.keys(D.travel).find((k) => D.travel[k] > 0);
+  base = { kind: 'quote', contact: { name: '시험회사', phone: PHONE }, items: [{ name: BASIC.name, qty: 300 }], region: REGION, loc: '확정', elecOk: true, startH: 12, endH: 15, sides: { 좌: false, 우: false } };
+});
+test.beforeEach(() => { calls = { slack: [], sheet: [], board: [] }; mode = {}; handler._reset(); });
+
+test('#252 화면: 저장소에는 연락처·입력 원문 없이 지문·상담 번호·영수증만', async () => {
+  const t = tab();
+  const r = await t.send({ ...base, sid: 'quick-browser-0001' });
+  assert.equal(r.ok, true);
+  const raw = t.store.get('quickSend2');
+  assert.ok(raw);
+  assert.doesNotMatch(raw, /0000-0008|00000008|시험회사/);
+  const entry = Object.values(JSON.parse(raw))[0];
+  assert.deepEqual(Object.keys(entry).sort(), ['at', 'receipt', 'sid']);
+});
+
+test('#252 화면: 완료된 같은 신청을 다시 눌러도 화면이 혼자 판단하지 않고 서버에 물어 already', async () => {
+  const t = tab();
+  await t.send({ ...base, sid: 'quick-browser-0002' });
+  handler._reset();   // 다른 서버 인스턴스
+  const t2 = t.reload();
+  const again = await t2.send({ ...base, sid: 'quick-browser-9999' });   // 새로고침 뒤 새 번호로 눌러도 같은 신청
+  assert.equal(t2.ctx.sent.length, 1, '화면 저장값으로 끝내지 않고 서버에 물음');
+  assert.equal(t2.ctx.sent[0].quick.sid, 'quick-browser-0002');
+  assert.ok(t2.ctx.sent[0].retry.receipt);
+  assert.equal(again.ok, true);
+  assert.equal(again.again, true);
+  assert.equal(calls.slack.length, 1, '담당자 알림은 한 번');
+});
+
+test('#252 화면: 응답이 유실돼도 보내기 전에 저장한 같은 상담 번호로 다시 보내 같은 인스턴스는 중복 없음', async () => {
+  const t = tab();
+  mode.lose = true;
+  const a = await t.send({ ...base, sid: 'quick-browser-0003' });
+  assert.equal(a.net, true);
+  mode.lose = false;
+  const b = await t.send({ ...base, sid: 'quick-browser-0004' });
+  assert.equal(t.ctx.sent[1].quick.sid, 'quick-browser-0003');
+  assert.equal(b.ok, true);
+  assert.equal(calls.slack.length, 1);
+});
+
+test('#252 화면: 보드만 실패 → 다시 누르면 영수증으로 보드만 다시, 내용이 다르면 새 신청', async () => {
+  const t = tab();
+  mode.board = 'fail';
+  const a = await t.send({ ...base, sid: 'quick-browser-0005' });
+  assert.equal(a.ok, true);
+  assert.equal(a.d.complete, false);
+  mode.board = 'ok'; handler._reset();
+  const b = await t.send({ ...base, sid: 'quick-browser-0006' });
+  assert.ok(t.ctx.sent[1].retry && t.ctx.sent[1].retry.receipt);
+  assert.equal(b.d.complete, true);
+  assert.equal(calls.slack.length, 1);
+  const c = await t.send({ ...base, items: [{ ...base.items[0], qty: 400 }], sid: 'quick-browser-0007' });
+  assert.equal(t.ctx.sent[2].quick.sid, 'quick-browser-0007');
+  assert.equal(t.ctx.sent[2].retry, undefined);
+  assert.equal(c.ok, true);
+  assert.equal(calls.slack.length, 2);
+});
+
+test('#252 화면: 10분이 지나면 같은 내용도 새 신청(새 상담 번호), 저장소는 20건까지', async () => {
+  const t = tab();
+  await t.send({ ...base, sid: 'quick-browser-0008' });
+  t.later(11 * 60 * 1000);
+  await t.send({ ...base, sid: 'quick-browser-0009' });
+  assert.equal(t.ctx.sent[1].quick.sid, 'quick-browser-0009');
+  for (let i = 0; i < 25; i++) await t.send({ ...base, items: [{ ...base.items[0], qty: 300 + i + 1 }], sid: `quick-browser-1${String(i).padStart(3, '0')}` });
+  assert.ok(Object.keys(JSON.parse(t.store.get('quickSend2'))).length <= 20);
+});

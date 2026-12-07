@@ -104,13 +104,11 @@ function verifyQuick(q, data, now = Date.now()) {
   return { ...r, status: review.length ? 'review' : same ? 'verified' : 'mismatch', review, claimedSame: same, calc, travelUnknown, menu };
 }
 
-// 같은 신청인지(재시도·연속 클릭) — 상담 번호(sid)·연락처·입력·검증 상태·서버 계산(금액·단가)으로 만든 키.
-// 다른 접수(sid가 다름)나 요금이 바뀐 계산은 다른 키
+// 같은 신청인지(재시도·연속 클릭) — 상담 번호(sid)와 '실제로 전달할 서버 명세 전체'(Slack 글·시트 줄·보드 기록:
+// 검증 상태·사유·손님 원문·서버 계산 금액·단가 포함)로 만든 키. 내용이 하나라도 다르면 다른 키(GPT 재검수 #252)
 function requestKey(v) {
-  const c = v.calc;
-  const calcSig = c ? [c.subtotal, c.items.map((m) => [m.label, m.price, m.qty]), c.travel, c.gen, c.overFee, c.xb, c.stk, c.sector, c.monitor, c.bannerCost || 0] : null;
-  const body = v.kind === 'extra' ? [v.kind, v.sid, v.contact, v.extra] : [v.kind, v.sid, v.contact, v.input, v.inquiry, v.status, calcSig];
-  return crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 32);
+  const rec = buildRecord(v, { retry: false });
+  return crypto.createHash('sha256').update(JSON.stringify([v.kind, v.sid, rec.text, rec.sheet, rec.board])).digest('hex').slice(0, 32);
 }
 
 const hours = (v) => QuoteCalc.serveHours(v.input.startH, v.input.endH);

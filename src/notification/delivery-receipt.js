@@ -6,6 +6,8 @@
 const crypto = require('crypto');
 
 // 서명 열쇠: RECEIPT_SECRET이 있으면 그것, 없으면 서버에만 있는 기존 비밀값에서 파생(값 자체는 내보내지 않음). 둘 다 없으면 영수증 없음
+// 운영: 전용 RECEIPT_SECRET(32바이트 이상 무작위)을 Production·Preview에 서로 다른 값으로 등록하는 것이 원칙이고, 파생 열쇠는 등록 전 임시 호환용.
+// 열쇠를 바꾸면(회전) 앞서 낸 영수증·봉인은 모두 무효 → 다음 요청은 다시 전달(누락 없음, 그 한 번 중복 가능). 값은 저장소·대화에 적지 않음
 function key() {
   const s = process.env.RECEIPT_SECRET || process.env.ANTHROPIC_API_KEY || process.env.CHAT_LOG_KEY;
   return s ? crypto.createHash('sha256').update('foodtruck-delivery-receipt-v1|' + s).digest() : null;

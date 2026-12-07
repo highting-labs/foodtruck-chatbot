@@ -72,8 +72,12 @@ module.exports = async function handler(req, res) {
     v = verifyQuick(data.quick, await getMenuData());
     // 연락처 오류는 가격 검증과 별개 — 접수하지 않고 손님에게 다시 입력하게 함(화면도 같은 검사를 먼저 함)
     if (v.contactProblems.length) { res.status(400).json({ ok: false, reason: 'invalid_contact', problems: v.contactProblems }); return; }
-    rec = buildRecord(v, { retry: !!data.retry });
+    // 상담 번호가 없거나 형식이 틀리면 신청을 구분할 수 없음 — 빈 번호를 공통으로 쓰지 않고 거절(화면은 항상 새 번호를 만듦)
+    if (!v.sid) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
     key = requestKey(v);
+    rec = buildRecord(v, { retry: !!data.retry });
+    // 담당자 알림·보드 원문 끝에 신청 키 앞부분 — 저장 실패 장애 알림(같은 키)과 맞춰 이 글로 보드·시트에 옮겨 복구
+    rec = { ...rec, text: `${rec.text}\n\n신청 키: ${key.slice(0, 8)} (복구·중복 확인용)` };
   } else {
     v = { status: 'legacy' };
     rec = legacyRecord(data);
@@ -110,8 +114,9 @@ module.exports = async function handler(req, res) {
   res.status(out.status).json(out.body);
 };
 
-// 같은 신청 겹침 막기(인스턴스 기억, 10분, 최대 500건). 서버리스 인스턴스 사이·응답 유실은 서명 영수증이 맡고,
-// 영수증을 못 받은 경우(응답 유실·새로고침)는 다시 보낼 때 중복 전달이 생길 수 있음(공용 저장소 없음 — PR에 한계 명시)
+// 같은 신청 겹침 막기(인스턴스 기억, 10분). 끝난 기록만 500건까지 두고 정리 — 보내는 중인 항목은 상한에서 빠지며,
+// 동시에 보내는 수는 호출 제한(checkRate)이 막음(정확한 상한 아님). 서버리스 인스턴스 사이·응답 유실은 서명 영수증이 맡고,
+// 영수증을 못 받은 경우(응답 유실)는 다시 보낼 때 중복 전달이 생길 수 있음(공용 저장소 없음 — PR에 한계 명시)
 const DEDUP_MS = 10 * 60 * 1000, DEDUP_MAX = 500;
 const RECEIPT_TTL_MS = 60 * 60 * 1000;   // 재시도 영수증 1시간
 const recent = new Map();
@@ -132,9 +137,12 @@ function legacyRecord(data) {
   const vars = data.vars && typeof data.vars === 'object' ? data.vars : {};
   const b = data.board && typeof data.board === 'object' ? data.board : {};
   const s = (x) => String(x == null ? '' : x).slice(0, 500);
-  const note = [VERIFY_LINE.legacy, s(vars['문의'])].filter(Boolean).join(' / ');
+  // 이전 화면은 연락처를 서버가 검사하지 않았음 — 형식이 틀리면 접수는 남기되(누락 방지) 확인 필요 표시
+  const phone = s(vars['연락처'] || (b.lead && b.lead.phone));
+  const phoneNote = /^0\d{8,10}$/.test(phone.replace(/\D/g, '')) ? '' : '⚠️ 연락처 형식 확인 필요';
+  const note = [VERIFY_LINE.legacy, phoneNote, s(vars['문의'])].filter(Boolean).join(' / ');
   return {
-    text: `${VERIFY_LINE.legacy}\n${msg}`,
+    text: `${VERIFY_LINE.legacy}${phoneNote ? '\n' + phoneNote : ''}\n${msg}`,
     sheet: { source: '선택형폼', contactName: s(vars['담당자']), phone: s(vars['연락처']), region: s(vars['지역']), menu: s(vars['내역']), quote: vars['금액'] ? `서버 미검증: ${s(vars['금액'])}` : '', datetime: s(vars['배식']), note: vars['담당자'] ? note : `${VERIFY_LINE.legacy} / ${msg}` },
     // 보드 접수 칸은 정해진 글자 칸만(금액·임의 필드 버림), 금액 칸은 '서버 미검증'으로 고정
     board: { lead: b.lead && typeof b.lead === 'object' ? { ...Object.fromEntries(LEGACY_LEAD.filter((k) => b.lead[k] != null).map((k) => [k, s(b.lead[k]).slice(0, 300)])), quote: '서버 미검증(이전 화면)', isUpdate: b.lead.isUpdate === true, note: [s(b.lead.note).slice(0, 300), VERIFY_LINE.legacy].filter(Boolean).join(' / ') } : null, quote: null, reply: '간편 견적(이전 화면): 서버 가격 검증 안 됨' },
@@ -144,13 +152,15 @@ function legacyRecord(data) {
 // 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음
 async function deliver({ v, rec, key, done, sid }) {
   const channels = {};
+  const prior = Object.keys(done).filter((c) => done[c] === 'ok');
   // 1) 보드 상담 기록(원본 보존) — 필수 채널
   if (done.board) channels.board = 'ok';
   else {
     const tools = [];
     if (rec.board.lead) tools.push({ name: 'submit_lead', input: rec.board.lead, status: 'submitted' });
     if (rec.board.quote) tools.push({ name: 'calculate_quote', status: 'ok', ...rec.board.quote });
-    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), tools };
+    // 재시도로 보드만 늦게 저장되면 앞서 성공한 채널을 같이 남김(담당자가 알림·시트와 같은 건임을 앎)
+    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), ...(prior.length ? { retry: { priorOk: prior } } : {}), tools };
     const r = await logChat({ sessionId: sid, page: 'quick', userText: rec.text.slice(0, 3000), reply: String(rec.board.reply).slice(0, 1000), meta }).catch((e) => ({ ok: false, error: String(e) }));
     channels.board = chState(r);
   }
@@ -162,7 +172,9 @@ async function deliver({ v, rec, key, done, sid }) {
   // complete: 필수 채널(담당자 알림·보드 상담 기록) 모두 성공 + 시트는 성공 또는 설정 없음
   const body = (extra) => {
     const receipt = key ? issueReceipt('quick', key, channels) : null;
-    return { ...extra, verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(receipt ? { receipt } : {}) };
+    // already: 이번 요청에서 새로 보낸 채널 없이 서버 영수증·기록만으로 끝난 신청(화면: "이미 전달했어요")
+    const already = isComplete() && Object.keys(channels).every((c) => done[c] === 'ok');
+    return { ...extra, verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(already ? { already: true } : {}), ...(receipt ? { receipt } : {}) };
   };
   const isComplete = () => (channels.slack === 'ok' || channels.sms === 'ok') && channels.board === 'ok' && (channels.sheet === 'ok' || channels.sheet === 'skip');
   const stored = async () => {
@@ -176,6 +188,7 @@ async function deliver({ v, rec, key, done, sid }) {
     await smsFail(reason);
     return { ok: false, complete: false, status: 502, body: body({ ok: false, reason }) };
   }
+  // 문자 사용 설정에서 문자가 가면 담당자 알림은 된 것으로 봄(Slack 실패는 다시 보내지 않음 — 문자가 Slack 대체 경로)
   const sms = done.sms ? { ok: true, channel: 'sms' } : await sendSms(rec);
   channels.sms = sms.ok ? 'ok' : 'fail';
   if (sms.ok) { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: sms.channel }) }; }
