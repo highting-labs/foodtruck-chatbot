@@ -74,11 +74,11 @@ test('강화 C: 분류 규칙 경계 — 참석자에게 음식 제공은 케이
   assert.notEqual(inquiry.plan(['차만 빌려서 저희 상품을 팔고 싶어요'], null).rule, 'popup_rental');   // 회사·브랜드가 안 드러나면 목적 확인 흐름 그대로
 });
 
-// ── 담당 매니저 연락처·소개서: 운영 설정에서만, 한 대화에 한 번 ──
-test('강화 C: 운영 설정이 있으면 담당 매니저 연락처·소개서 링크를 한 번 붙이고, 없으면 붙이지 않음', async () => {
+// ── 소개서 링크: 운영 설정에서만, 한 대화에 한 번. 담당 매니저 이름·개인 번호는 손님 답에 붙이지 않음(12-04 실무 피드백, #246) ──
+test('강화 C·#246: 운영 설정에 담당 매니저가 있어도 손님 답에 이름·개인 번호를 붙이지 않고, 소개서 링크만 한 번', async () => {
   const s = [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text('필요한 집기나 설비가 있으신가요?')];
   const on = await run({ messages: [U(REAL)], env: FAKE_ENV, script: s });
-  assert.match(on.reply, /\*\*팝업 푸드트럭 담당 매니저\*\*\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002/);
+  assert.doesNotMatch(on.reply, /팝업 푸드트럭 담당 매니저|테스트 실장|테스트 매니저|010-0000-000[12]/);
   assert.match(on.reply, /\[팝업 푸드트럭 소개서 바로가기\]\(https:\/\/example\.test\/popup-brochure\)/);
   assert.equal(on.meta.popupContacts, true);
   const again = await run({ messages: [U(REAL), A(on.reply), U('냉장고는 필요 없어요')], state: { type: 'rental_event' }, env: FAKE_ENV,

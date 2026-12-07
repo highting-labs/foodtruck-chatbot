@@ -14,13 +14,12 @@ function popupBrochure(env = process.env) {
   const u = String(env.POPUP_BROCHURE_URL || '').trim();
   return /^https:\/\/[^\s<>()[\]]+$/.test(u) ? u : '';
 }
-// 상담 답에 붙일 안내 묶음. 설정이 하나도 없으면 ''
+// 상담 답에 붙일 안내 묶음(소개서 링크만). 설정이 없으면 ''
+// 담당 매니저 이름·개인 번호는 손님 답에 붙이지 않음(12-04 실무 피드백, 이슈 #246 — AI 상담으로 정보를 먼저 모으고 연락처 접수로 잇기).
+// popupManagers는 내부 배정용으로만 남김
 function popupBlock(lang = 'ko', env = process.env) {
-  const ms = popupManagers(env), url = popupBrochure(env);
-  const L = [];
-  if (ms.length) L.push(`**${MARK[lang] || MARK.ko}**`, ...ms.map((m) => `· ${m.name} ${m.phone}`));
-  if (url) L.push(`[${BROCHURE[lang] || BROCHURE.ko}](${url})`);
-  return L.join('\n');
+  const url = popupBrochure(env);
+  return url ? `[${BROCHURE[lang] || BROCHURE.ko}](${url})` : '';
 }
 // 이미 보여 준 대화인지(한 대화에 한 번)
 const popupShown = (botTexts) => (botTexts || []).some((t) => [MARK.ko, MARK.en, BROCHURE.ko, BROCHURE.en].some((m) => String(t || '').includes(m)));
