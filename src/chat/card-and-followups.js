@@ -1,6 +1,6 @@
 // src/chat/card-and-followups.js — 답 뒤 처리 — 연락처 카드·최소 주문 미달 안내, 접수된 대화의 견적·내용·전기 변경 자동 전달, 연락처를 받았는데 빠진 접수 대신하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
-const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE, managerCheckAsked, managerLine } = require('./contact-card.js');
+const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE, managerCheckAsked, managerLine, PHONE_ASKED } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
 const { endsWithLeadMark, looksLikeChange, optionDecided } = require('./lead-marks.js');
 const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
@@ -104,7 +104,9 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
       .map((l) => l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT_TAIL.test(sn.trim())).join(' ').trim()).filter(Boolean)
       .join('\n').replace(/\n{3,}/g, '\n\n').trim();
     const site = require('./site-checks.js').siteFacts(allUserTexts).length > 0;
-    reply = (cut ? cut + '\n\n' : '') + managerLine(english, undefined, site);
+    const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
+    // 대표번호는 손님이 원하거나 급할 때만, 모델 답에 이미 있으면 다시 붙이지 않음(#246 후속)
+    reply = (cut ? cut + '\n\n' : '') + managerLine(english, PHONE_ASKED(lastUserText) && !COMPANY_PHONE_RE.test(cut) ? PHONE_TEXT : '', site);
     card = 'ask'; meta.managerCard = true;   // 화면에는 cardKind 'inquiry'(연락받을 곳)로 — api/chat.js 응답
   }
   // 이미 접수한 대화에서 메뉴·수량을 바꿔 다시 계산했는데 모델이 추가 접수를 안 했으면, 담당자 문자에 옛 견적이 남지 않게 서버가 대신 보냄

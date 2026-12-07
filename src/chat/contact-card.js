@@ -54,13 +54,22 @@ const managerCheckAsked = (text) => {
   }
   return asked;
 };
-// 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음). 급하면 대표번호로 바로 통화하는 길도 함께
+// 담당자 연락용 카드와 함께 붙이는 안내(견적 금액 약속 없이 — 견적이 덜 됐을 수 있음)
+// 대표번호는 기본으로 붙이지 않음(#246 후속 — AI 상담·연락처 접수 우선). 손님이 회사 번호·통화를 직접 원하거나 급한 연락일 때만 phone을 넘김(PHONE_ASKED)
 // site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
-const managerLine = (english, phone = require('../config/company-contact.js').PHONE_TEXT, site = true) => (english
-  ? `Leave a phone number or email below and our manager will check ${site ? 'the site conditions' : 'the details'} and contact you.${phone ? ` For urgent matters, call ${phone}.` : ''}`
-  : `담당자가 ${site ? '현장 조건을' : '내용을'} 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ` 급하시면 대표번호 ${phone}로 전화 주셔도 돼요.` : ''}`);
+// 회사 번호를 실제로 청하는 말만(GPT 검수 #247): "제 전화번호는 …", "전화번호 남길게요", "통화 가능한 시간은 오후예요"처럼 번호를 말하거나 주는 말은 아님
+const PHONE_REQ_KO = /(?:(?:전화|대표|회사|사무실|연락)\s?)?번호[^.?!\n]{0,12}?(?:알려|뭐|어떻게|무엇|궁금|있(?:나요|어요\?|을까요|으세요))|고객\s?센터|(?:전화|통화)\s?(?:로\s?)?(?:(?:상담|문의)(?:은|도|로)?\s?)?(?:하고\s?싶|할\s?수\s?있|하려면|드려도|드릴게|하면\s?되|해도\s?되|가능(?:할까|한가|하나|해요\?)|되나요)/;
+const PHONE_REQ_EN = /\b(?:what(?:'s| is)|give|share|send|tell)\b[^.?!\n]{0,25}\b(?:phone|contact|main)\s?number\b|\b(?:can|could|may)\s+i\s+(?:call|phone)\b|\b(?:want|like|prefer)\s+to\s+(?:call|talk\s+(?:on|over)\s+the\s+phone)\b|\byour\s+(?:phone|main|contact)\s+number\b/i;
+const URGENT_EN = /\burgent\b[^.?!\n]{0,40}\b(?:call|phone)\b/i;   // 쉼표를 넘어 한 문장 안에서
+const PHONE_NO = /필요\s?없|필요하지\s?않|안\s?(?:알려|주셔도|해도)|않아도|싫|말고|괜찮아요|알려\s?드[리릴립]|\b(?:don'?t|do not|no need|not necessary|no thanks)\b/i;
+const PHONE_ASKED = (t) => String(t || '').split(/(?<=[.?!\n,])/).some((c) => (PHONE_REQ_KO.test(c) || PHONE_REQ_EN.test(c)) && !PHONE_NO.test(c)) || URGENT_EN.test(String(t || '')) || require('./lead-marks.js').URGENT_CONTACT.test(t);
+// 서버가 대표번호를 안내해도 되는 말: 번호·통화 요청, 급한 연락, 번호를 남기기 싫다·지워 달라(knowledge.js 기존 승인 정책)
+const PHONE_ALLOWED = (t) => PHONE_ASKED(t) || /번호.{0,8}(?:싫|안\s?남|못\s?남|말고|부담)|남기기\s?(?:싫|어렵|부담)|삭제|지워/.test(String(t || ''));
+const managerLine = (english, phone = '', site = true) => (english
+  ? `Leave a phone number or email below and our manager will check ${site ? 'the site conditions' : 'the details'} and contact you.${phone ? ' ' + require('../config/company-contact.js').phoneLine(true, phone) : ''}`
+  : `담당자가 ${site ? '현장 조건을' : '내용을'} 확인해 연락드릴 수 있게 아래에 연락처(휴대폰·회사번호 또는 이메일)를 남겨 주세요.${phone ? ' ' + require('../config/company-contact.js').phoneLine(false, phone) : ''}`);
 const man = (n, up) => (up ? Math.ceil(n / 10000) : Math.floor(n / 10000)) * 10000;   // 만 원 단위로
 // 건너뛴 손님에게 보여 줄 대략 금액: 합계를 만 원 단위로 올린 한 금액(범위는 쓰지 않음 — 대표 결정 11-26). 항목별 금액은 연락처를 남긴 뒤에
 const roughAmount = (c) => [man(c.subtotal, true)];
 
-module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount, managerCheckAsked, managerLine };
+module.exports = { CARD_LINE, RANGE_LINE, COND_KW, COND_ASKED, stripCondAsk, SKIP_TEXT, SKIP_SAID, man, roughAmount, managerCheckAsked, managerLine, PHONE_ASKED, PHONE_ALLOWED };

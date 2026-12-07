@@ -74,15 +74,15 @@ test('강화 C: 분류 규칙 경계 — 참석자에게 음식 제공은 케이
   assert.notEqual(inquiry.plan(['차만 빌려서 저희 상품을 팔고 싶어요'], null).rule, 'popup_rental');   // 회사·브랜드가 안 드러나면 목적 확인 흐름 그대로
 });
 
-// ── 담당 매니저 연락처·소개서: 운영 설정에서만, 한 대화에 한 번 ──
-test('강화 C: 운영 설정이 있으면 담당 매니저 연락처·소개서 링크를 한 번 붙이고, 없으면 붙이지 않음', async () => {
+// ── 소개서 링크: 운영 설정에서만, 한 대화에 한 번. 담당 매니저 이름·개인 번호는 손님 답에 붙이지 않음(12-04 실무 피드백, #246) ──
+test('강화 C·#246: 운영 설정에 담당 매니저가 있어도 손님 답에 이름·개인 번호를 붙이지 않고, 소개서 링크만 한 번', async () => {
   const s = [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text('필요한 집기나 설비가 있으신가요?')];
   const on = await run({ messages: [U(REAL)], env: FAKE_ENV, script: s });
-  assert.match(on.reply, /\*\*팝업 푸드트럭 담당 매니저\*\*\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002/);
+  assert.doesNotMatch(on.reply, /팝업 푸드트럭 담당 매니저|테스트 실장|테스트 매니저|010-0000-000[12]/);
   assert.match(on.reply, /\[팝업 푸드트럭 소개서 바로가기\]\(https:\/\/example\.test\/popup-brochure\)/);
   assert.equal(on.meta.popupContacts, true);
   const again = await run({ messages: [U(REAL), A(on.reply), U('냉장고는 필요 없어요')], state: { type: 'rental_event' }, env: FAKE_ENV,
-    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('확인했어요.')] });
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', product: '자사 신제품 음료', equipment: '없음' }), text('확인했어요.')] });
   assert.doesNotMatch(again.reply, /담당 매니저\*\*|소개서 바로가기/);
   const off = await run({ messages: [U(REAL)], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업' }), text('필요한 집기나 설비가 있으신가요?')] });
   assert.doesNotMatch(off.reply, /담당 매니저\*\*|소개서|010-0000/);
@@ -97,12 +97,13 @@ test('강화 C: 운영 설정 값 검사 — 형식이 틀린 번호·https가 �
 
 // ── 15분 이내 연락 안내: 담당자 알림이 실제로 갔을 때만(손님의 접수 완료 표시와 일치) ──
 const INFO = [U(REAL), A('필요한 집기나 설비가 있으신가요?'), U(`집기는 필요 없어요. 연락처는 ${PHONE}입니다`)];
-const LEAD_SCRIPT = () => [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }),
+const LEAD_SCRIPT = () => [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', product: '자사 신제품 음료', equipment: '없음' }),
   tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('기업 팝업 상담으로 접수했어요. 담당자가 15분 이내에 연락드릴게요.')];
 test('강화 C: 접수 알림이 간 경우 — 영업시간 15분 이내 연락 안내 + 접수 완료 표시, 날짜·장소 미정이어도 접수', async () => {
   const r = await run({ messages: INFO, state: { type: 'rental_event' }, script: LEAD_SCRIPT() });
   assert.equal(r.calls.sms.length, 1);
   assert.match(r.calls.sms[0], /행사·기업 목적 차량 렌탈/);
+  assert.match(r.calls.sms[0], /판매·홍보할 제품: 자사 신제품 음료/);   // 팝업에서 모은 제품 정보가 담당자 알림에 실제로 감(#246 후속)
   assert.match(r.reply, /영업시간 기준 접수 후 15분 이내에 담당 매니저가 연락드려요\./);
   assert.equal((r.reply.match(/15분/g) || []).length, 1);                     // 모델이 쓴 약속 문장은 빼고 서버 문장 하나만
   assert.match(r.reply, /✅ 상담 접수 완료 — 담당자에게 전달됐어요$/);
@@ -115,7 +116,7 @@ test('강화 C: 접수 알림이 실패한 경우 — 15분 연락 약속 없이
 });
 test('강화 C: 연락처 칸 안내 문구와 영업시간 밖 안내', async () => {
   const r = await run({ messages: [U(REAL), A('필요한 집기나 설비가 있으신가요?'), U('집기는 필요 없어요')], state: { type: 'rental_event' },
-    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('확인했어요. 자사 제품 판매 팝업, 일정·장소 미정, 집기 없음으로 정리했어요.')] });
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', product: '자사 신제품 음료', equipment: '없음' }), text('확인했어요. 자사 제품 판매 팝업, 일정·장소 미정, 집기 없음으로 정리했어요.')] });
   assert.equal(r.body.card, 'ask');
   assert.match(r.reply, /남겨 주시면 영업시간 기준 15분 이내에 담당 매니저가 상세 내용을 안내드려요\./);
   assert.match(popupContactWhen(Date.UTC(2026, 11, 5, 3, 0, 0)), /월요일 오전 영업 시작 후/);   // 토요일
@@ -141,8 +142,68 @@ for (const [name, said] of [
 test('강화 C: 진행 과정을 묻지 않은 말에는 붙이지 않고, 정보가 모이면 연락처 칸 안내는 맨 끝', async () => {
   const no = await run({ messages: [U('팝업으로 회사 제품 판매하려고 트럭 하루 빌리고 싶어요')], script: [tool('note_inquiry', { purpose: '회사 제품 판매 팝업' }), text('일자와 장소를 알려 주시겠어요?')] });
   assert.doesNotMatch(no.reply, /진행 과정/);
-  const done = await run({ messages: [U(REAL + ' 집기는 필요 없어요.')], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', equipment: '없음' }), text('정리했어요.')] });
+  const done = await run({ messages: [U(REAL + ' 집기는 필요 없어요.')], script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정', product: '자사 신제품 음료', equipment: '없음' }), text('정리했어요.')] });
   assert.match(done.reply, STEPS);
   assert.match(done.reply, /안내드려요\.$/);
   assert.ok(done.reply.indexOf('진행 과정') < done.reply.indexOf('남겨 주시면 영업시간 기준 15분'));
+});
+
+// ── #246 후속: 12-04 이전 대화에 붙어 있던 담당 매니저 번호를 모델에 넘기지 않고, 모델이 다시 써도 손님 답에서 뺌 ──
+test('#246 후속: 앞 답의 담당 매니저 묶음은 모델 입력에서 지우고, 답에 매니저 이름·번호가 나오면 서버가 뺌', async () => {
+  const OLD = '필요한 집기나 설비가 있으신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002';
+  const r = await run({ messages: [U(REAL), A(OLD), U('아까 그 담당자 번호 다시 알려 주세요')], state: { type: 'rental_event' }, env: FAKE_ENV,
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }),
+      text('테스트 실장님 번호는 010-0000-0001이에요. 판매하실 제품은 어떤 건가요?\n\n· 테스트 매니저 01000000002')] });
+  const sent = JSON.stringify(r.calls.model[0].messages);
+  assert.doesNotMatch(sent, /010-0000-000[12]|팝업 푸드트럭 담당 매니저|테스트 실장|테스트 매니저/);
+  assert.doesNotMatch(r.reply, /010-?0000-?000[12]|테스트 실장|테스트 매니저/);
+  assert.match(r.reply, /판매하실 제품은 어떤 건가요\?/);
+});
+test('#246 후속: hideManagers — 설정이 없으면 예전 묶음 머리줄만 빼고, 회사 대표번호는 건드리지 않음', () => {
+  const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+  assert.equal(hideManagers('안내드려요.', {}), '안내드려요.');
+  assert.equal(hideManagers('안내드려요.\n\n**팝업 푸드트럭 담당 매니저**', {}), '안내드려요.');
+  assert.equal(hideManagers('대표번호는 1877-6901이에요.', FAKE_ENV), '대표번호는 1877-6901이에요.');
+});
+test('#247 GPT 검수: 모바일 대표번호가 매니저 설정과 겹치면 공용 확인 전까지 안내하지 않고 1877-6901만, 그 번호도 매니저 번호로 거름·빈 답 없음', () => {
+  const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+  const cc = require('../src/config/company-contact.js');
+  const env = Object.assign({ COMPANY_MOBILE: '010-0000-0001' }, FAKE_ENV);
+  assert.equal(cc.companyMobile(env), '');
+  assert.equal(cc.phoneText(env), '1877-6901');
+  assert.equal(cc.isCompanyPhone('010-0000-0001', env), true);   // 손님 연락처로는 여전히 받지 않음
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-0000-0009', POPUP_MANAGERS: FAKE_ENV.POPUP_MANAGERS }), '010-0000-0009 / 1877-6901');   // 안 겹치면 기존대로
+  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요. 일정 알려 주세요.', env), '일정 알려 주세요.');
+  assert.equal(hideManagers('담당 번호는 010-0000-0002예요. 일정 알려 주세요.', env), '일정 알려 주세요.');
+  assert.equal(hideManagers('010-0000-0002', env), 'Please leave your phone number or email and our manager will contact you.');
+  // 예전 묶음은 대표번호와 겹치는 줄까지 통째로 뺌(남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과함)
+  assert.equal(hideManagers('집기가 필요하신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)', env),
+    '집기가 필요하신가요?\n\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)');
+  assert.equal(hideManagers('테스트 매니저 번호는 010-0000-0002예요.', env), '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.');
+});
+test('#247 GPT 검수: 매니저 번호를 하이픈·공백·점·괄호·+82 국제 형식으로 다시 써도 거름(이전 대화·답 모두)', async () => {
+  const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+  for (const v of ['010 0000 0002', '010.0000.0002', '(010) 0000-0002', '+82 10-0000-0002', '+82 (0)10 0000 0002', '+821000000002', '01000000002'])
+    assert.equal(hideManagers(`담당 번호는 ${v}예요. 일정 알려 주세요.`, FAKE_ENV), '일정 알려 주세요.', v);
+  assert.equal(hideManagers('견적은 1,750,000원이에요. 일정 알려 주세요.', FAKE_ENV), '견적은 1,750,000원이에요. 일정 알려 주세요.');   // 금액은 번호 아님
+  const OLD = '집기가 필요하신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010 0000 0001\n· 테스트 매니저 +82 10-0000-0002';
+  const r = await run({ messages: [U(REAL), A(OLD), U('아까 그 담당자 번호 다시 알려 주세요')], state: { type: 'rental_event' }, env: FAKE_ENV,
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text('번호는 +82 10 0000 0001이에요. 판매하실 제품은 어떤 건가요?')] });
+  assert.doesNotMatch(JSON.stringify(r.calls.model[0].messages), /0000.?000[12]/);
+  assert.doesNotMatch(r.reply, /0000.?000[12]/);
+  assert.match(r.reply, /판매하실 제품은 어떤 건가요\?/);
+});
+
+// ── #247 GPT 최종 검수: 일반 팝업 상담(runInquiry)도 허용 조건이 없으면 대표번호를 남기지·만들지 않음 ──
+test('#247 팝업 일반 상담: 모델 답의 대표번호(이름표 있어도)는 빼고, 번호만 답하면 연락처 접수 안내, 직접 요청하면 한 번', async () => {
+  const q = '저희 회사 신제품 홍보 팝업으로 푸드트럭 렌탈해서 자사 제품을 판매하려고 해요';
+  const withNo = await run({ messages: [U(q)], script: [text('필요한 집기나 설비가 있으신가요? 대표번호 1877-6901로 문의하셔도 돼요.')] });
+  assert.equal(withNo.body.state.type, 'rental_event');
+  assert.doesNotMatch(withNo.reply, /1877|대표번호/);
+  assert.match(withNo.reply, /필요한 집기나 설비가 있으신가요\?/);
+  const only = await run({ messages: [U(q)], script: [text('1877-6901')] });
+  assert.doesNotMatch(only.reply, /1877|대표번호/);
+  assert.match(only.reply, /연락처/);
+  const ask = await run({ messages: [U(q), A('필요한 집기나 설비가 있으신가요?'), U('회사 대표번호 알려 주세요')], state: { type: 'rental_event' }, script: [text('대표번호는 1877-6901이에요.')] });
+  assert.equal((ask.reply.match(/1877-6901/g) || []).length, 1);
 });

@@ -403,7 +403,7 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 대표번호는 손님이 전화·통화를 원하거나, 연락이 안 온다·급하다고 하거나, 번호를 안 남기겠다·삭제해 달라고 할 때만
   // (실제 상담 시험: 작별 인사·진행 상황 질문·이탈 손님 답 끝에 "대표번호로도 문의하실 수 있어요"가 습관처럼 붙던 일)
   const PHONE_OK = /전화|통화|연락\s?(이|을|도)?\s?(안|없|못|주)|급(해|하|한|히)|번호.{0,8}(싫|안\s?남|못\s?남|말고|부담)|남기기\s?(싫|어렵|부담)|삭제|지워|대표\s?번호|사무실\s?번호|고객\s?센터|(연락처|번호)\s?(좀|뭐|알려|어떻게|있)/;
-  if (COMPANY_PHONE_RE.test(reply) && !PHONE_OK.test(lastUserText)) {
+  if (COMPANY_PHONE_RE.test(reply) && !PHONE_OK.test(lastUserText) && !require('./contact-card.js').PHONE_ALLOWED(lastUserText)) {   // 영어 번호 요청도(#247 GPT 검수)
     reply = reply.split('\n').map((l) => {
       if (!COMPANY_PHONE_RE.test(l)) return l;
       const rest = l.split(/(?<=[.?!])\s+/).filter((s) => !COMPANY_PHONE_RE.test(s)).join(' ').trim();
