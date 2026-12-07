@@ -168,3 +168,66 @@ test('일부 장소 가스 제한도 전체 사용 가능 확인 후 재설정�
   assert.equal(c.state.snap.total,'24500000');
   assert.match(c.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
 });
+
+test('v9 TC01: 일부 장소 고객 발전기 준비와 해제는 견적 불변이어도 Slack·시트 전달',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  let current=await run(t,history);
+  const turn=async(content)=>{
+    history.push({role:'assistant',content:current.reply},user(content));
+    current=await run(t,history,{state:current.state});
+    return current;
+  };
+  const restriction='35곳 중 1곳은 전기 사용이 불가능해요.';
+  await turn(restriction);
+  const own=await turn('그곳은 저희가 발전기를 준비할게요.');
+  assert.equal(own.state.snap.total,'24500000');
+  assert.match(own.reply,/고객님이 발전기를 준비/);
+  assert.match(own.calls.leads.find(c=>c.text).text,/1곳 고객 자체 발전기 준비/);
+  assert.match(own.calls.leads.find(c=>c.note).quote,/1곳 고객 자체 발전기 준비/);
+  const duplicate=await turn('그곳은 저희가 발전기를 준비할게요.');
+  assert.equal(duplicate.calls.leads.length,0);
+  const release=await turn('확인해 보니까 모든 장소에서 전기 사용 가능하대요.');
+  assert.match(release.calls.leads.find(c=>c.text).text,/전체 장소 사용 가능/);
+  const restored=await turn(restriction);
+  assert.equal(restored.state.snap.total,'24500000');
+  assert.doesNotMatch(restored.calls.leads.find(c=>c.note).quote,/고객 자체 발전기 준비/);
+  assert.equal((await turn(restriction)).calls.leads.length,0);
+});
+test('v9 TC05: 실제 가스 해제 문장으로 제한 해제 및 동일 제한 재설정 전달',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  let current=await run(t,history);
+  const turn=async(content)=>{
+    history.push({role:'assistant',content:current.reply},user(content));
+    current=await run(t,history,{state:current.state});
+    return current;
+  };
+  const restriction='35곳 중 10곳은 가스 사용이 안 돼요.';
+  await turn(restriction);
+  await turn('전기는 모든 장소에서 사용 가능해요.');
+  const release=await turn('가스도 모든 장소에서 사용할 수 있다고 하네요.');
+  assert.equal(release.state.snap.gas,'yes');
+  assert.equal(release.state.snap.total,'24500000');
+  assert.doesNotMatch(release.reply,/메뉴에 제한/);
+  assert.match(release.reply,/모든 장소에서 가스 사용이 가능한/);
+  assert.match(release.calls.leads.find(c=>c.note).note,/전체 장소 가스 사용 가능/);
+  assert.match(release.calls.leads.find(c=>c.text).text,/전체 장소 사용 가능/);
+  const restored=await turn(restriction);
+  assert.equal(restored.state.snap.gas,'no');
+  assert.equal(restored.state.snap.total,'24500000');
+  assert.match(restored.calls.leads.find(c=>c.note).quote,/10곳은 가스 사용이 안/);
+  assert.equal((await turn(restriction)).calls.leads.length,0);
+});
+
+
+test('combined generator arrangement and gas restriction preserves customer warning',async(t)=>{
+  const history=[user('경기권 35곳에 커피차 행사 견적 요청합니다'),user('연락받을 곳: 010-0000-0299')];
+  let current=await run(t,history);
+  history.push({role:'assistant',content:current.reply},user('35곳 중 1곳은 전기 사용이 불가능해요.'));
+  current=await run(t,history,{state:current.state});
+  history.push({role:'assistant',content:current.reply},user('그곳은 저희가 발전기를 준비할게요. 가스 사용 불가예요.'));
+  current=await run(t,history,{state:current.state});
+  assert.match(current.reply,/고객님이 발전기를 준비/);
+  assert.match(current.reply,/메뉴에 제한/);
+  assert.equal(current.state.snap.gas,'no');
+  assert.match(current.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
+});
