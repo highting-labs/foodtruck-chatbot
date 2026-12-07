@@ -9,6 +9,8 @@ const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
 const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+const { unifyPhone } = require('../src/config/company-contact.js');
+const { PHONE_ALLOWED } = require('../src/chat/contact-card.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
@@ -41,8 +43,14 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'POST only' });
   }
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
+  // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
   const sendJson = res.json.bind(res);
-  res.json = (body) => sendJson(body && typeof body.reply === 'string' ? Object.assign({}, body, { reply: hideManagers(body.reply) }) : body);
+  const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
+  res.json = (body) => {
+    if (!body || typeof body.reply !== 'string') return sendJson(body);
+    const hidden = hideManagers(body.reply);
+    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed: PHONE_ALLOWED(lastAsk), english: !/[가-힣]/.test(hidden) }) }));
+  };
   try {
     const { messages: rawMessages, sessionId, page } = req.body || {};
     if (!Array.isArray(rawMessages)) {

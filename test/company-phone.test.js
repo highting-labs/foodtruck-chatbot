@@ -103,9 +103,51 @@ test('대표번호 안내: 지시문을 옮긴 3인칭 설명("손님이 먼저 
   const said = `손님이 먼저 전화를 원하셨으니 대표번호를 알려 드릴게요.\n\n📞 **010-0000-6901** / **1877-6901** (푸드트럭하우스)\n\n영업시간은 평일 09~18시예요.`;
   const r = await run({ messages: [{ role: 'user', content: '전화로 상담하고 싶어요. 대표번호 알려 주세요' }], script: [text(said)] });
   assert.doesNotMatch(r.reply, /손님이/);
-  assert.match(r.reply, /^📞 \*\*010-0000-6901\*\* \/ \*\*1877-6901\*\*/);
+  // #247 GPT 검수: 이름표 없는 번호 나열은 서버의 대표번호 한 문장으로 바꿈(문구 통일·한 번만)
+  assert.doesNotMatch(r.reply, /📞/);
+  assert.match(r.reply, /대표번호 \*\*010-0000-6901 \/ 1877-6901\*\*로 전화 주시면 돼요\./);
+  assert.equal((r.reply.match(/1877-6901/g) || []).length, 1);
   assert.match(r.reply, /영업시간은 평일 09~18시예요/);
   // 이유 설명이 아닌 평범한 문장은 그대로
   const keep = await run({ messages: [{ role: 'user', content: '전화번호 알려 주세요' }], script: [text(`대표번호는 ${BOTH}예요. 손님이 말씀하신 시간에 맞춰 연락드릴게요.`)] });
   assert.match(keep.reply, /손님이 말씀하신 시간에 맞춰/);
+});
+
+// ── #247 GPT 검수: 번호 정규화·대표번호 문구 통일·번호 요청 판정 ──
+test('#247 번호 모양 정규화: 하이픈·공백·점·괄호·+82 국제 형식을 국내 숫자열로', () => {
+  for (const v of ['010-0000-6901', '010 0000 6901', '010.0000.6901', '(010) 0000-6901', '+82 10-0000-6901', '+82 (0)10 0000 6901', '+821000006901', '01000006901'])
+    assert.deepEqual(cc.phoneDigits(`번호는 ${v}예요`), ['01000006901'], v);
+  assert.deepEqual(cc.phoneDigits('대표번호 1877 6901'), ['18776901']);
+  assert.deepEqual(cc.phoneDigits('합계 1,750,000원, 35곳'), []);
+  assert.equal(cc.isCompanyPhone('+82 10 0000 6901'), true);
+});
+test('#247 번호 요청 판정: 실제 요청(한국어·영어)만 — 번호를 말하거나 주는 말·거절은 아님', () => {
+  const { PHONE_ASKED } = require('../src/chat/contact-card.js');
+  for (const s of ['회사 전화번호 알려 주세요', '대표번호가 어떻게 되나요?', '제가 직접 통화하고 싶어요', '전화 상담 가능할까요?', '고객센터 번호 있나요?', '급해서 빨리 연락 주세요',
+    "What's your phone number?", 'Can I call you?', "I'd like to call instead", 'Please share your contact number', 'It is urgent, I need to call someone'])
+    assert.equal(PHONE_ASKED(s), true, s);
+  for (const s of ['제 전화번호는 010-5555-0123이에요', '전화번호 남길게요', '전화번호는 안 알려 주셔도 돼요', '통화는 필요 없어요', '통화 가능한 시간은 오후예요', '제 번호 알려 드릴게요',
+    'My phone number is 010-5555-0123', "I don't need your phone number", 'No need to call me'])
+    assert.equal(PHONE_ASKED(s), false, s);
+});
+test('#247 대표번호 문구 통일: 이름표 있는 첫 문장만 두고, 이름표 없는 나열·중복은 서버 한 문장으로', () => {
+  const line = cc.phoneLine(false);
+  assert.equal(line, `대표번호 **${BOTH}**로 전화 주시면 돼요.`);
+  assert.equal(cc.phoneLine(true), `You can call our main number **${BOTH}**.`);
+  // 이름표 없는 나열 → 요청이 있었으면 서버 문장 한 번
+  assert.equal(cc.unifyPhone('개인 연락처는 안내하지 않아요.\n- 010-0000-6901\n- 1877-6901', { allowed: true }), `개인 연락처는 안내하지 않아요.\n\n${line}`);
+  // 요청이 없었으면 나열만 뺌
+  assert.equal(cc.unifyPhone('일정 알려 주세요. 1877-6901', { allowed: false }), '일정 알려 주세요.');
+  // 이름표 있는 안내가 두 번이면 첫 문장만
+  assert.equal(cc.unifyPhone(`대표번호는 ${BOTH}예요. 급하시면 대표번호 **${BOTH}**로 전화 주세요.`, { allowed: true }), `대표번호는 ${BOTH}예요.`);
+  // 영어 손님
+  assert.equal(cc.unifyPhone('Call 1877-6901.', { allowed: true, english: true }), `You can call our main number **${BOTH}**.`);
+});
+test('#247 기존 안내 유지: 접수 실패·호출 제한·급건 행사·급한 연락 안내 문구는 그대로 지나감', () => {
+  for (const t of [LEAD_FAIL.ko, LEAD_FAIL.en, limitMessage('min'), limitMessage('day'), withUrgentEventGuidance('견적 안내드려요.', false)])
+    assert.equal(cc.unifyPhone(t, { allowed: false }), t, t.slice(0, 30));
+  const { fixNoLeadReply } = require('../src/chat/lead-marks.js');
+  const fx = fixNoLeadReply('확인해 볼게요.', { urgent: true, hasContact: false });
+  assert.match(fx.reply, /급하시면 대표번호 \*\*010-0000-6901 \/ 1877-6901\*\*로 전화 주세요\./);
+  assert.equal(cc.unifyPhone(fx.reply, { allowed: true }), fx.reply);
 });

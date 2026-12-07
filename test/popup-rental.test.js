@@ -165,14 +165,31 @@ test('#246 후속: hideManagers — 설정이 없으면 예전 묶음 머리줄�
   assert.equal(hideManagers('안내드려요.\n\n**팝업 푸드트럭 담당 매니저**', {}), '안내드려요.');
   assert.equal(hideManagers('대표번호는 1877-6901이에요.', FAKE_ENV), '대표번호는 1877-6901이에요.');
 });
-test('#246 후속: 모바일 대표번호가 매니저 설정과 겹쳐도 승인된 대표번호 안내는 그대로, 다른 매니저 번호만 뺌·빈 답 없음', () => {
+test('#247 GPT 검수: 모바일 대표번호가 매니저 설정과 겹치면 공용 확인 전까지 안내하지 않고 1877-6901만, 그 번호도 매니저 번호로 거름·빈 답 없음', () => {
   const { hideManagers } = require('../src/inquiry/popup-contacts.js');
-  const env = Object.assign({ COMPANY_MOBILE: '010-0000-0001' }, FAKE_ENV);   // 미리보기에서 대표번호 문장이 통째로 빠져 빈 답이 나가던 일
-  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요.', env), '대표번호는 010-0000-0001 / 1877-6901이에요.');
+  const cc = require('../src/config/company-contact.js');
+  const env = Object.assign({ COMPANY_MOBILE: '010-0000-0001' }, FAKE_ENV);
+  assert.equal(cc.companyMobile(env), '');
+  assert.equal(cc.phoneText(env), '1877-6901');
+  assert.equal(cc.isCompanyPhone('010-0000-0001', env), true);   // 손님 연락처로는 여전히 받지 않음
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-0000-0009', POPUP_MANAGERS: FAKE_ENV.POPUP_MANAGERS }), '010-0000-0009 / 1877-6901');   // 안 겹치면 기존대로
+  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요. 일정 알려 주세요.', env), '일정 알려 주세요.');
   assert.equal(hideManagers('담당 번호는 010-0000-0002예요. 일정 알려 주세요.', env), '일정 알려 주세요.');
   assert.equal(hideManagers('010-0000-0002', env), 'Please leave your phone number or email and our manager will contact you.');
   // 예전 묶음은 대표번호와 겹치는 줄까지 통째로 뺌(남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과함)
   assert.equal(hideManagers('집기가 필요하신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010-0000-0001\n· 테스트 매니저 010-0000-0002\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)', env),
     '집기가 필요하신가요?\n\n[팝업 푸드트럭 소개서 바로가기](https://example.test/b)');
   assert.equal(hideManagers('테스트 매니저 번호는 010-0000-0002예요.', env), '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.');
+});
+test('#247 GPT 검수: 매니저 번호를 하이픈·공백·점·괄호·+82 국제 형식으로 다시 써도 거름(이전 대화·답 모두)', async () => {
+  const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+  for (const v of ['010 0000 0002', '010.0000.0002', '(010) 0000-0002', '+82 10-0000-0002', '+82 (0)10 0000 0002', '+821000000002', '01000000002'])
+    assert.equal(hideManagers(`담당 번호는 ${v}예요. 일정 알려 주세요.`, FAKE_ENV), '일정 알려 주세요.', v);
+  assert.equal(hideManagers('견적은 1,750,000원이에요. 일정 알려 주세요.', FAKE_ENV), '견적은 1,750,000원이에요. 일정 알려 주세요.');   // 금액은 번호 아님
+  const OLD = '집기가 필요하신가요?\n\n**팝업 푸드트럭 담당 매니저**\n· 테스트 실장 010 0000 0001\n· 테스트 매니저 +82 10-0000-0002';
+  const r = await run({ messages: [U(REAL), A(OLD), U('아까 그 담당자 번호 다시 알려 주세요')], state: { type: 'rental_event' }, env: FAKE_ENV,
+    script: [tool('note_inquiry', { purpose: '자사 제품 판매 팝업', period: '미정', place: '미정' }), text('번호는 +82 10 0000 0001이에요. 판매하실 제품은 어떤 건가요?')] });
+  assert.doesNotMatch(JSON.stringify(r.calls.model[0].messages), /0000.?000[12]/);
+  assert.doesNotMatch(r.reply, /0000.?000[12]/);
+  assert.match(r.reply, /판매하실 제품은 어떤 건가요\?/);
 });
