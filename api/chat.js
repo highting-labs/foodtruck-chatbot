@@ -36,6 +36,7 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
+const { sealChatState, openChatState } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -44,7 +45,13 @@ module.exports = async function handler(req, res) {
   }
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
-  const sendJson = res.json.bind(res);
+  // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
+  const sid0 = req.body && req.body.sessionId;
+  const opened = openChatState(req.body && req.body.state, sid0);
+  if (req.body && req.body.state !== undefined) req.body.state = opened.state;
+  req.deliveryTrusted = opened.trusted;
+  const sendSealed = res.json.bind(res);
+  const sendJson = (body) => sendSealed(body && typeof body === 'object' && body.state ? { ...body, state: sealChatState(body.state, sid0) } : body);
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
