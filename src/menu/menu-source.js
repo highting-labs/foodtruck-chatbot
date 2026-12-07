@@ -76,7 +76,8 @@ function build(rows, source) {
       }
       continue;
     }
-    if (r.type !== 'menu' || r.unit_price == null) continue;
+    // ask_staff = 요청 메뉴(단가 비공개, 보드 #93) — extras는 이름·분류만 쓰므로 단가 없이도 넣음. 기본 메뉴는 단가가 없으면 그대로 건너뜀
+    if (r.type !== 'menu' || (r.unit_price == null && (r.price_status !== 'ask_staff' || isBasic(r.name)))) continue;
     // 기본 응대 메뉴(엑셀)에 없는 보드 메뉴 = 추가 요청 메뉴: 소개·견적에서 빼고 이름만 따로 둠(담당자 확인으로 넘김 — src/menu/basic-menu.js)
     if (!isBasic(r.name)) { extras.push({ name: r.name, cat: r.category }); continue; }
     const ci = catInfo(r.category);
