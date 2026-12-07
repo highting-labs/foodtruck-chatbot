@@ -356,8 +356,11 @@ test('#235 GPT 검수: 통화 희망 시간 A→B→A는 마지막 요청을 전
   const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
   const A = user('내일 오후 3시에 전화 주세요.'), B = user('내일 오후 5시에 전화 주세요.');
   const h = [v9Start, bot(first.reply), A];
-  const a = await run(h, [text('확인했어요.')], first.state);
+  const a = await run(h, [text('확인했어요. 급하시면 대표번호 1877-6901로 연락 주세요.')], first.state);
   assert.equal(a.calls.slack.length, 1);
+  // #247 통합: "전화 주세요"(담당자 회신 요청)는 대표번호 요청이 아님 — 모델이 붙인 대표번호는 빠지고 전달 상태는 유지
+  assert.doesNotMatch(a.reply, /1877-6901/);
+  assert.equal(a.state.followupReceipts.at(-1).alert, 'ok');
   h.push(bot(a.reply), B);
   const b = await run(h, [text('확인했어요.')], a.state);
   assert.equal(b.calls.slack.length, 1);
