@@ -1,10 +1,20 @@
-const { quoteSpec } = require('../notification/quote-spec.js');
+const { quoteSpec, condQuote, amounts, itemUnit } = require('../notification/quote-spec.js');
 const { DRINK_RESET } = require('./request-parsers.js');
 
 const TOTAL = /^\s*(?:[-·•]\s*)?(?:\*\*\s*)?(?:합계|총액|공급가액|음식값|Total|Food subtotal)\s*(?:[:—]\s*)?(?:\*\*\s*)?\d/i;
 const COST = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?|좌[·\s]*우\s*(?:맞춤\s*)?현수막|Custom side banners|자가발전기|발전기|Generator|추가\s*시간|Additional serving time|X\s*배너|스티커|섹터\s*이동|모니터|실내\s*부스|최소 주문 금액 맞춤)[^\n]*?(?:[:—=]|\d[\d,]*\s*(?:원|KRW)|무료|미포함|별도 확인)/i;
 const ITEM = /(?:\d[\d,]*\s*(?:원|KRW)\s*[×x*]\s*\d|\d+\s*(?:잔|인분|cups?|servings?)\s*[:—=]\s*\d)/i;
 const VAT = /^\s*(?:[-·•]\s*)?(?:부가세\s*(?:별도|포함)|VAT\s*(?:excluded|included))/i;
+
+function quoteRedisplay(reply, previous, messages, lastUserText) {
+  const quote = condQuote(previous);
+  if (!quote) return null;
+  const totalMatches = (text) => String(text || '').split('\n').some((line) => TOTAL.test(line) && amounts(line.replace(/\(.*$/, ''))[0] === quote.subtotal);
+  const shown = messages.some((m) => m.role === 'assistant' && totalMatches(m.content));
+  if (!shown) return null;
+  const requested = /(?:견적|합계|공급가액)[^.!?\n]{0,25}(?:다시|재표시)|(?:다시|앞서)\s*(?:보여|안내|받은\s*견적)|(?:show|repeat).{0,14}(?:quote|estimate|total)/i.test(lastUserText || '');
+  return requested || totalMatches(reply) ? { ...quote, status: 'ok' } : null;
+}
 
 function withQuoteDetails(reply, calcs, english, lastUserText) {
   const quote = calcs[calcs.length - 1];
@@ -14,7 +24,9 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
   const detail = quoteSpec(quote, { customer: true, english });
   const total = detail.pop();
   const lines = reply.split('\n');
+  const briefItems = new Set(quote.items.map((i) => i.name.split('(')[0].trim() + ' ' + i.servings + itemUnit(i.name, i.unit)));
   const isPriceLine = (line) => TOTAL.test(line) || COST.test(line) || ITEM.test(line) || VAT.test(line)
+    || briefItems.has(line.trim().replace(/^[-·•]\s*/, ''))
     || (quote.items.some(({ name }) => line.includes(name)) && /\d[\d,]*\s*(?:원|KRW)/i.test(line));
   const start = lines.findIndex(isPriceLine);
   // 구성 변경·희망 음료 안내는 가격 줄과 별개다. 기존 보정이 작성한 문구를 살린다.
@@ -41,4 +53,4 @@ function picsAfterTotal(text) {
   return (rest.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n\n' + imgs.map((l) => l.trim()).join('\n')).trim();
 }
 
-module.exports = { withQuoteDetails, picsAfterTotal };
+module.exports = { withQuoteDetails, picsAfterTotal, quoteRedisplay };

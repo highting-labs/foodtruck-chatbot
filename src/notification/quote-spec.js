@@ -1,6 +1,7 @@
 // src/notification/quote-spec.js — 알림용 견적 줄·명세·변경 비교
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { RULES } = require('../quote/quote-calc.js');
+const { createHash } = require('node:crypto');
 
 // 글 속 금액 → 숫자 목록 ("1,215,000~1,350,000원", "133만 1천 원")
 function amounts(s) {
@@ -35,7 +36,7 @@ function quoteLine(modelQuote, botTexts, calcs = []) {
   const same = (nums) => nums.length > 0 && nums.every((n) => q.includes(n));
   if (calcs.length) {
     const last = calcs[calcs.length - 1];
-    if (last.status !== 'ok') return modelQuote || '최소 금액 미달 · 수량 조정 상담 필요';
+    if (last.status !== 'ok') return /^(below_minimum|below_min_servings)$/.test(last.status) ? '최소 금액 미달 · 수량 조정 상담 필요' : '현재 조건으로 견적 확인 필요';
     const nums = (c) => [c.subtotal];
     const pick = last;
     const allowed = [pick.subtotal, pick.total, pick.food, pick.foodValue, pick.vat, ...Object.values(pick.costs || {}), ...(pick.items || []).flatMap((x) => [x.amount, x.unitPrice])]
@@ -57,22 +58,46 @@ function quoteLine(modelQuote, botTexts, calcs = []) {
 // 정규화된 상담 상태(중복 판단용 — PR #126 코드 검수): 서버가 정리한 칸 값과, 문의·바뀐 내용은 글 대신 주제 낱말 묶음
 // 연락 정보는 원문 대신 지문(상태가 화면에 남으므로)
 const NOTE_TOPICS = ['할인', '결제', '카드', '세금계산서', '계산서', '영수증', '주차', '전화', '통화', '삭제', '비교', '예산', '이메일', '시간', '날짜', '장소', '주소', '메뉴', '음료', '현수막', '배너', '전기', '발전기', '인원', '수량', '취소', '추가', '변경', '차량', '대수', '방문객', '운영', '설비'];
-function leadSnapshot({ p, lc, inqT, when, power, banner, xSaid }) {
+function leadSnapshot({ p, lc, inqT, power, banner, xSaid, structured = false }) {
   const norm = (s) => String(s || '').replace(/\s+/g, '').slice(0, 200);
   const topicsOf = (s) => NOTE_TOPICS.filter((t) => String(s || '').includes(t)).join(',');
   const contactKey = [p.phone, p.email, p.contactName && p.contactName !== '미기재' && !/앞 접수와 같은 손님/.test(p.contactName) ? p.contactName : '', p.company, p.contactPerson, p.payMethod, p.callTime].map(norm).join('|');
   const slots = inqT && p.inquirySlots ? JSON.stringify(Object.keys(p.inquirySlots).sort().map((k) => [k, norm(p.inquirySlots[k])])) : '';
   return {
     type: inqT || 'catering',
-    menu: lc ? (lc.items || []).map((i) => `${i.name}×${i.servings}`).join(',') : '',   // 계산 결과로만(모델 글 "베이직 200"은 비교하지 않음 — 없으면 직전 값)
+    menu: lc ? quoteMenu(lc) : '',   // 계산 결과로만(모델 글 "베이직 200"은 비교하지 않음 — 없으면 직전 값)
     date: norm(p.eventDate), time: norm(p.serveTime),   // 날짜·배식 시간 따로(이번에 없는 쪽은 직전 값)
     place: norm(p.address || p.region),
     power: norm(power), banner: norm(banner), drink: norm(p.drinkChoice),
     total: lc ? String(lc.subtotal) : '',
     slots: slots ? require('crypto').createHash('sha1').update(slots).digest('hex').slice(0, 16) : '',
     contact: contactKey.replace(/\|/g, '') ? require('crypto').createHash('sha1').update(contactKey).digest('hex').slice(0, 16) : '',
-    topics: [topicsOf(p.note), topicsOf(p.changes), (xSaid || []).join(',')].filter(Boolean).join('/'),
+    topics: [topicsOf(p.note), !structured && topicsOf(p.changes), (xSaid || []).join(',')].filter(Boolean).join('/'),
   };
+}
+
+const quoteMenu = (q) => (q.items || []).map((i) => i.name + '×' + i.servings).sort().join(',');
+const bannerSelection = (sides) => Array.isArray(sides) ? ['좌', '우'].filter((side) => sides.includes(side)).join(',') || '기본' : '';
+const quoteKey = (q) => q ? createHash('sha256').update(JSON.stringify([
+  (q.items || []).map((i) => [i.name, i.servings, i.unitPrice, i.amount]).sort(),
+  Object.entries(q.costs || {}).filter(([, cost]) => cost > 0).sort(), q.regionGroup || '', !!q.travelPending,
+])).digest('hex').slice(0, 32) : '';
+function snapshotQuoteChanged(snap, q) {
+  if (!snap || snap.type !== 'catering' || !q) return false;
+  const sides = bannerSelection(q._input?.sideBanners);
+  return !!(
+    (snap.total && Number(snap.total) !== q.subtotal)
+    || (snap.menu && snap.menu !== quoteMenu(q))
+    || (snap.quoteKey && snap.quoteKey !== quoteKey(q))
+    || (sides && sides !== snap.sides && (snap.sides || sides !== '기본'))
+  );
+}
+function snapshotQuoteDiff(before, current, sides) {
+  const items = [...String(before.menu || '').matchAll(/(?:^|,)([^×]+)×(\d+)(?=,|$)/g)]
+    .map((m) => ({ name: m[1], servings: Number(m[2]) }));
+  const oldSides = !before.sides ? undefined : before.sides === '기본' ? [] : before.sides.split(',');
+  return quoteDiff({ items: items.length ? items : current?.items, _input: { sideBanners: oldSides ?? (sides ? [] : undefined) } },
+    { items: current?.items || items, _input: { sideBanners: sides } });
 }
 
 // 계산기 결과(또는 상태에 남긴 직전 유효 견적)를 담당자 알림용 명세 줄로 — 메뉴별 단가·수량·금액, 출장비, 옵션별 비용, 부가세 별도·포함(5차 검수 #113)
@@ -112,7 +137,7 @@ function quoteSpec(q, { customer = false, english = false } = {}) {
   return L;
 }
 // 상태(cond)에 남긴 직전 유효 견적을 계산기 결과 모양으로 — 이번 턴에 계산이 없어도 명세·전기·현수막이 빠지지 않게
-const condQuote = (pc) => (pc && Array.isArray(pc.items) && pc.items.length && pc.sub ? { items: pc.items, costs: pc.costs || {}, subtotal: pc.sub, regionGroup: pc.rg || '', trucks: pc.trucks || 1, travelPending: !!pc.noRegion, bannerFree: pc.bannerFree === true,
+const condQuote = (pc) => (pc && Array.isArray(pc.items) && pc.items.length && pc.sub ? { items: pc.items, costs: pc.costs || {}, subtotal: pc.sub, region: pc.region, regionGroup: pc.rg || '', trucks: pc.trucks || 1, travelPending: !!pc.noRegion, bannerFree: pc.bannerFree === true,
   _input: { extras: pc.extras || [], sideBanners: pc.sides, powerAvailable: pc.power === 'yes' ? true : pc.power === 'no' ? false : undefined } } : null);
 // 직전 유효 견적 → 이번 견적에서 실제로 바뀐 항목(메뉴·수량·옵션·현수막) — 자동 견적 변경 알림의 '바뀐 내용'(5차 검수 #113: 단위·항목 설명 없이 '추가 정보'로 감)
 function quoteDiff(prev, now) {
@@ -135,4 +160,4 @@ function quoteDiff(prev, now) {
   return out.join(' / ');
 }
 
-module.exports = { amounts, amountText, quoteExtra, quoteLine, NOTE_TOPICS, leadSnapshot, DRINK_SET_ITEM, itemUnit, quoteSpec, condQuote, quoteDiff };
+module.exports = { amounts, amountText, quoteExtra, quoteLine, NOTE_TOPICS, leadSnapshot, DRINK_SET_ITEM, itemUnit, quoteSpec, condQuote, quoteDiff, quoteKey, bannerSelection, snapshotQuoteChanged, snapshotQuoteDiff };

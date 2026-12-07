@@ -1,6 +1,7 @@
 // src/chat/lead-marks.js — 접수 표시 문구·전달 상태·변경 요청 판정
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
 const { PHONE_TEXT, COMPANY_PHONE_RE } = require('../config/company-contact.js');
+const { createHash } = require('node:crypto');
 
 // 접수가 실제로 된 답 끝에 서버가 붙이는 정해진 한 줄 — 화면이 답 글을 그대로 다시 보내므로 다음 턴에 이 줄로 '이미 접수됨'을 안다
 // (서버는 이전 턴의 도구 호출을 받지 못함. 모델이 "접수 안 됐다"고 단정하던 일 막기)
@@ -63,6 +64,69 @@ const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''))
 const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
 // 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
 const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
+const DECISION = /(?:바꾸고|변경하고|추가하고|되돌리고|빼고)\s*(?:단가|가격|비용)|(?:바꿔|변경해|추가해|빼|옮겨|줄여|늘려|진행해|취소해)\s*주(?:세요|실|시고)|(?:진행|변경|추가|취소)할게요/;
+const priceComparison = (s = '') => (isQuestion(s) || /얼마|알려\s*주/.test(s))
+  && /얼마|단가|가격|비용|추가금|요금|부가세|\b(?:price|cost|VAT|how much)\b/i.test(s)
+  && !DECISION.test(s);
+const quoteInquiry = (s = '') => !DECISION.test(s) && (priceComparison(s)
+  || /비교\s*(?:해|하면|할|견적)|차이[^.!?\n]*(?:얼마|무엇|뭐|알려|있나)/.test(s)
+  || (isQuestion(s) && /현수막|배너/.test(s) && !/해\s*주실|변경\s*가능/.test(s)));
+const cancellationRequested = (s = '') => /취소\s*(?:해\s*(?:주세|줘|주실|주시기)|부탁|요청\s*(?:드|합)|할게)|\b(?:please cancel|cancel (?:my|our|the) (?:booking|event))\b/i.test(s)
+  && !/취소[^.!?\n]*(?:하지\s*말|안\s*해|하면|한다면|할\s*경우|수수료만|방법만)|(?:don't|do not) cancel/i.test(s);
+const staffRequest = (s = '') => !isQuestion(s) && !/(?:여부|가능한지|알려\s*주|설명해|안내해)/.test(s)
+  && /주세(?:요)?|부탁(?:해|드|합)|주시면\s*감사|\bplease\b/i.test(s);
+// 통화 희망 시간과 현수막에 인쇄할 문구는 행사 일정이나 출력물 수량이 아니다.
+function staffFollowup(text = '') {
+  const parts = [];
+  let start = 0;
+  for (const m of text.matchAll(/“[^”]*”|‘[^’]*’|"[^"\n]*"|'[^'\n]*'|[,;](?!\d)|\n|[.!?](?=\s|$)|(?<=주시고|이고|이고요)\s+/g)) {
+    if (/^[“‘"']/.test(m[0])) continue;
+    parts.push(text.slice(start, m.index + (/[.!?]/.test(m[0]) ? 1 : 0)).trim());
+    start = m.index + m[0].length;
+  }
+  parts.push(text.slice(start).trim());
+  const calls = [], banners = [], event = [];
+  for (const part of parts.filter(Boolean)) {
+    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁)|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
+        && !/(?:전화|통화|연락)[^.!?]{0,12}(?:하지\s*말|주시지\s*말|주지\s*말)|\b(?:don't|do not) call\b/i.test(part)) calls.push(part);
+    else if (/현수막|배너|출력물|\bbanner\b/i.test(part)
+      && /문구|글자|글귀|텍스트|카피|\b(?:text|wording|copy)\b/i.test(part)
+      && (staffRequest(part) || /(?:수정|변경|교체|바꿔)\s*(?:부탁|해\s*주실|해?\s*줘)|(?:으?로)\s*부탁[.!]?$/.test(part))) banners.push(part);
+    else event.push(part);
+  }
+  if (!calls.length && !banners.length) return { eventText: text };
+  return { eventText: event.join(' '), call: calls.join(' / '), banner: banners.join(' / ') };
+}
+
+function resolveStaffFollowup(texts, receipts = [], newContact = false) {
+  const read = (text) => {
+    const { call, banner, eventText } = staffFollowup(text);
+    if (!call && !banner) return null;
+    const normalize = (s) => s.replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim();
+    const key = createHash('sha256').update(JSON.stringify([normalize(call), normalize(banner), normalize(eventText)])).digest('hex').slice(0, 32);
+    const bannerChange = /변경|수정|바꿔|바꾸|교체|change|replace|update/i.test(banner.replace(/“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'/g, ''));
+    // 같은 요청인지는 가장 최근 전달 기록과만 비교 — A→B→A처럼 중간에 바뀐 뒤 돌아온 요청은 새 변경으로 전달(GPT 검수 #235)
+    const latest = receipts.at(-1);
+    return { key, call, banner, bannerChange, receipt: latest && latest.key === key ? latest : undefined };
+  };
+  const current = read(texts.at(-1));
+  if (current) return current;
+  const lastText = texts.at(-1) || '';
+  if (cancellationRequested(lastText) || looksLikeChange(lastText) || proceedIntent(lastText)
+    || (optionDecided(lastText) && /현수막|배너|전기|발전기|가스/.test(lastText))) return null;
+  // 재시도는 가장 최근 요청만(그보다 앞선 요청은 이미 바뀐 것)
+  const last = texts.slice(0, -1).map(read).findLast(Boolean);
+  const pending = last && (last.receipt ? !receiptDone(last.receipt) : newContact) ? last : null;
+  return pending && { ...pending, retry: true };
+}
+// 전달 기록의 채널 상태: 'ok'(실제 저장 성공) / 'fail'(실패) / 'skip'(설정 없음·건너뜀). 예전 기록의 true·false도 읽음
+const receiptOk = (v) => v === true || v === 'ok';
+// 끝난 전달: 필수 채널(담당자 알림·보드 상담 기록)은 실제 성공만, 선택 채널(시트)은 성공이거나 설정 없음.
+// 필수 채널이 설정 없음이면 끝난 것으로 보지 않음 — 설정을 고친 뒤 다음 턴에 그 채널만 다시 보냄
+const receiptDone = (r) => !!r && receiptOk(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
+const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
+const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
+  && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
 // (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
@@ -71,7 +135,16 @@ function alreadyDelivered(messages) {
   if (lastIdx < 0) return false;
   const key = sameText(messages[lastIdx].content);
   if (key.length < 10) return false;
-  return messages.some((m, i) => i < lastIdx && m.role === 'user' && sameText(m.content) === key && messages[i + 1] && messages[i + 1].role === 'assistant' && endsWithSentMark(messages[i + 1].content));
+  const receipt = messages.slice(0, lastIdx).findLastIndex((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
+  if (receipt < 1 || !endsWithSentMark(messages[receipt].content)) return false;
+  return messages[receipt - 1].role === 'user' && sameText(messages[receipt - 1].content) === key;
 }
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };
+module.exports.cancellationRequested = cancellationRequested;
+module.exports.staffRequest = staffRequest;
+module.exports.staffFollowup = staffFollowup;
+module.exports.resolveStaffFollowup = resolveStaffFollowup;
+module.exports.receiptOk = receiptOk;
+module.exports.receiptDone = receiptDone;
+module.exports.channelState = channelState;

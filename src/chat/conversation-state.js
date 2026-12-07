@@ -6,7 +6,7 @@ const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgen
 const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
-const { endsWithLeadMark, endsWithSentMark, alreadyDelivered } = require('./lead-marks.js');
+const { endsWithLeadMark, endsWithSentMark, alreadyDelivered, staffFollowup } = require('./lead-marks.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 
@@ -15,7 +15,7 @@ const { milkQuestion, milkWish } = require('./request-parsers.js');
 async function readConversation({ req, messages, meta }) {
   const lastUser = [...messages].reverse().find(m => m && m.role === 'user' && typeof m.content === 'string');
   const requestTime = Date.now();
-  const urgentDays = urgentEventDays(lastUser && lastUser.content, requestTime);
+  const urgentDays = urgentEventDays(staffFollowup(lastUser?.content).eventText, requestTime);
   const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
   const menuData = await getMenuData();
   const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
@@ -84,11 +84,12 @@ async function readConversation({ req, messages, meta }) {
   ];
   // 손님이 전기를 모른다·미정이라고 했는지(그 뒤에 된다고 하지 않았으면) — 전기를 '가능'으로 확정해 기록·안내하지 않게(2차 실무 검수 TC-02)
   const allUserTexts0 = messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
+  const eventTexts = allUserTexts0.map((t) => staffFollowup(t).eventText);
   // 전기 상태는 손님이 전기에 대해 마지막으로 분명히 한 말 기준(가능 → 몰라요면 미정, 몰라요 → 가능하면 가능, 가능 → 없어요면 불가 — 리뷰 #107-1)
   // "전기 가능 여부는 확인 중"처럼 '가능 여부'는 가능으로 보지 않음
   let powerState = (() => {
     let st = null;
-    for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
+    for (const t of eventTexts) for (const sn of t.split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
       if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
       const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
       if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
@@ -100,7 +101,7 @@ async function readConversation({ req, messages, meta }) {
   // 배식 시간에 대해 손님이 마지막으로 한 말: 시각을 말함(given) / 모른다·미정(unknown) — 앞서 시각을 말했다가 나중에 미정이라고 하면 미정(PR #126 코드 검수)
   const timeState = (() => {
     let st = null;
-    for (const t of allUserTexts0) for (const sn of String(t).split(/(?<=[.?!])\s+|\n|,\s*/)) {
+    for (const t of eventTexts) for (const sn of t.split(/(?<=[.?!])\s+|\n|,\s*/)) {
       if (!/시간|시각|몇\s?시|\d\s?시|:\d{2}|오전|오후/.test(sn)) continue;
       if (/몰라|모르|모름|미정|아직|정해지지|안\s?정해|확인\s?(중|전)/.test(sn)) st = 'unknown';
       else if (/\d\s?시|:\d{2}|정오|자정/.test(sn)) st = 'given';
@@ -119,7 +120,7 @@ async function readConversation({ req, messages, meta }) {
   })();
   // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
   const sidesSaid = (() => {
-    const t = String((messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop() || {}).content || '');
+    const t = staffFollowup(lastUser?.content).eventText;
     if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
     if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
     // 한쪽만: '좌측·왼쪽·좌 현수막'처럼 쪽을 말한 경우만 — 글자 하나로 보면 문구 속 "푸드트럭하우스"의 '우'를 우측으로 읽음(6차 검수: 급건 현수막 문구 알림에 '우측 따로 제작')
@@ -134,7 +135,7 @@ async function readConversation({ req, messages, meta }) {
     messages.forEach((m, i) => {
       if (m.role !== 'user' || typeof m.content !== 'string' || !UNKNOWN.test(m.content)) return;
       const prevBot = String(((messages.slice(0, i).reverse().find((x) => x.role === 'assistant')) || {}).content || '');
-      for (const sn of m.content.split(/(?<=[.?!])\s+|\n|,\s*/)) {
+      for (const sn of staffFollowup(m.content).eventText.split(/(?<=[.?!])\s+|\n|,\s*/)) {
         if (!UNKNOWN.test(sn)) continue;
         const named = Object.keys(COND_KW).filter((k) => COND_KW[k].test(sn.replace(/가능\s?(여부|한지|할지)/g, '')));
         if (named.length) named.forEach((k) => out.add(k));
