@@ -3,6 +3,8 @@ const { logLead } = require('../src/integrations/sheet-log.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { checkRate } = require('../src/utils/rate-limit.js');
 const { alertFailure, postLead, smsEnabled } = require('../src/notification/slack-alert.js');
+const { getMenuData } = require('../src/menu/menu-source.js');
+const { verifyQuick, requestKey, buildRecord, VERIFY_LINE } = require('../src/quote/quick-verify.js');
 // 간편 견적 접수 문자가 안 나가면 담당자가 모름 → 슬랙으로 바로 알림(손님 이름·번호는 빼고, 11-23 잔액 0원 사고)
 const smsFail = (reason) => alertFailure('sms', { where: '간편 견적 접수', reason });
 
@@ -52,13 +54,6 @@ module.exports = async function handler(req, res) {
   const rate = await checkRate('notify', req);
   if (!rate.ok) { res.status(429).json({ ok: false, reason: 'too many', limited: rate.why }); return; }
 
-  const apiKey = process.env.SOLAPI_API_KEY;
-  const apiSecret = process.env.SOLAPI_API_SECRET;
-  const from = (process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
-  const to = (process.env.ALERT_TO || '').replace(/\D/g, '');
-  const pfId = (process.env.KAKAO_PFID || '').trim();
-  const templateId = (process.env.KAKAO_TEMPLATE_ID || '').trim();
-
   // 본문 파싱
   let data = req.body;
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = null; } }
@@ -67,55 +62,110 @@ module.exports = async function handler(req, res) {
     try { data = JSON.parse(raw || '{}'); } catch (e) { data = {}; }
   }
 
-  // 보드 '챗봇 상담'에도 남김(간편 견적 상담 신청) — 문자 성공 여부와 무관. 실패해도 무시
-  if (data && data.board && typeof data.board === 'object') {
-    try {
-      const b = data.board, tools = [];
-      if (b.lead && typeof b.lead === 'object') tools.push({ name: 'submit_lead', input: b.lead, status: 'submitted' });
-      if (b.quote && typeof b.quote === 'object') tools.push(Object.assign({ name: 'calculate_quote', status: 'ok' }, b.quote));
-      const meta = { source: 'quick', tools };
-      if (JSON.stringify(meta).length < 20000) {
-        await logChat({ sessionId: b.sid, page: 'quick', userText: (data.message || '').toString().slice(0, 3000), reply: String(b.reply || '간편 견적 화면에서 상담 신청').slice(0, 1000), meta });
-      }
-    } catch (e) {}
+  if (!data || typeof data !== 'object') data = {};
+
+  // ── 서버 검증·명세(#248): 화면이 보낸 금액·문구는 믿지 않고, quick 입력을 서버 메뉴판·공용 계산기로 다시 계산 ──
+  // quick이 없는 요청(배포 전 화면이 캐시된 손님)은 '서버 검증 안 됨'으로 표시하고 금액을 확정 값으로 쓰지 않음
+  let v, rec, key;
+  if (data.quick && typeof data.quick === 'object') {
+    v = verifyQuick(data.quick, await getMenuData());
+    rec = buildRecord(v, { retry: !!data.retry });
+    key = requestKey(v);
+  } else {
+    v = { status: 'legacy' };
+    rec = legacyRecord(data);
+    key = null;   // 예전 화면은 재시도 키가 없음 — 서버 기억 중복 막기 대상 아님
   }
+  // 재시도: 같은 신청(같은 키)이면 앞서 성공한 채널은 건너뜀. 화면이 알려 준 성공 표시는 '건너뛰기'에만 씀(가격·접수 판단에는 안 씀)
+  const doneFromClient = data.retry && typeof data.retry === 'object' && key && data.retry.key === key && data.retry.done && typeof data.retry.done === 'object' ? data.retry.done : {};
+  if (key) {
+    const seen = recent.get(key);
+    if (seen && Date.now() - seen.at < DEDUP_MS) {
+      // 같은 인스턴스에 같은 신청이 겹치면(연속 클릭·동시 요청) 앞 요청 결과를 그대로 씀
+      const prev = await seen.promise;
+      if (prev.ok) { res.status(200).json({ ...prev.body, duplicate: true }); return; }
+      Object.assign(doneFromClient, Object.fromEntries(Object.entries(prev.body.channels || {}).filter(([, s]) => s === 'ok').map(([k]) => [k, true])));
+    }
+  }
+  let release;
+  if (key) recent.set(key, { at: Date.now(), promise: new Promise((r) => { release = r; }) });
+  const out = await deliver({ v, rec, key, done: doneFromClient, sid: (v && v.sid) || (data.board && data.board.sid) || (key ? 'quick-' + key.slice(0, 16) : undefined) });
+  if (release) release(out);
+  if (key && !out.ok) recent.delete(key);   // 실패한 신청은 다음 재시도가 다시 보낼 수 있게
+  res.status(out.status).json(out.body);
+};
 
-  // 문자(대체발송)용 전체 텍스트
-  const text = (data.message || '새 견적 신청이 접수되었습니다.').toString().slice(0, 1000);
-  // 알림톡 템플릿 치환값
-  const v = (data.vars && typeof data.vars === 'object') ? data.vars : null;
+// 같은 신청 겹침 막기(인스턴스 기억, 10분). 서버리스라 인스턴스 사이에는 화면의 retry.done이 맡음
+const DEDUP_MS = 10 * 60 * 1000;
+const recent = new Map();
+module.exports._reset = () => recent.clear();   // 시험용
 
-  // 구글시트에 먼저 영구 기록(문자 발송 성공 여부와 무관하게 리드를 남긴다). 실패해도 무시.
-  await logLead({
-    source: '선택형폼',
-    contactName: v ? (v['담당자'] || '') : '',
-    phone: v ? (v['연락처'] || '') : '',
-    region: v ? (v['지역'] || '') : '',
-    menu: v ? (v['내역'] || '') : '',
-    quote: v ? (v['금액'] || '') : '',
-    datetime: v ? (v['배식'] || '') : '',
-    note: v ? [v['문의'], v['전기'] ? ('전기: ' + v['전기']) : ''].filter(Boolean).join(' / ') : text,
-  });
+// 채널 결과 → 'ok' | 'fail' | 'skip'(설정 없음) | 'unknown'(시간 초과 — 갔는지 모름, 성공으로 단정하지 않음)
+const chState = (r) => (r && r.ok ? 'ok' : r && r.skipped ? 'skip' : r && r.timeout ? 'unknown' : 'fail');
 
-  // 슬랙 접수 채널이 설정돼 있으면 같은 내용을 보냄 — 슬랙이 갔으면 문자가 실패해도 접수 성공으로 답함
-  const slack = await postLead(text);
+// 예전 화면 요청: 손님 화면 글을 그대로 믿지 않음 — 검증 안 됨 표시, 보드에는 '계산 결과'로 남기지 않음
+function legacyRecord(data) {
+  const msg = String(data.message || '새 견적 신청이 접수되었습니다.').slice(0, 1000);
+  const vars = data.vars && typeof data.vars === 'object' ? data.vars : {};
+  const b = data.board && typeof data.board === 'object' ? data.board : {};
+  const s = (x) => String(x == null ? '' : x).slice(0, 500);
+  const note = [VERIFY_LINE.legacy, s(vars['문의'])].filter(Boolean).join(' / ');
+  return {
+    text: `${VERIFY_LINE.legacy}\n${msg}`,
+    sheet: { source: '선택형폼', contactName: s(vars['담당자']), phone: s(vars['연락처']), region: s(vars['지역']), menu: s(vars['내역']), quote: vars['금액'] ? `서버 미검증: ${s(vars['금액'])}` : '', datetime: s(vars['배식']), note: vars['담당자'] ? note : `${VERIFY_LINE.legacy} / ${msg}` },
+    board: { lead: b.lead && typeof b.lead === 'object' ? { ...b.lead, note: [b.lead.note, VERIFY_LINE.legacy].filter(Boolean).join(' / ') } : null, quote: null, reply: '간편 견적(이전 화면): 서버 가격 검증 안 됨' },
+  };
+}
+
+// 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done에 있는 채널은 이미 성공 — 다시 보내지 않음
+async function deliver({ v, rec, key, done, sid }) {
+  const channels = {};
+  // 1) 보드 상담 기록(원본 보존) — 필수 채널
+  if (done.board) channels.board = 'ok';
+  else {
+    const tools = [];
+    if (rec.board.lead) tools.push({ name: 'submit_lead', input: rec.board.lead, status: 'submitted' });
+    if (rec.board.quote) tools.push({ name: 'calculate_quote', status: 'ok', ...rec.board.quote });
+    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), tools };
+    const r = await logChat({ sessionId: sid, page: 'quick', userText: rec.text.slice(0, 3000), reply: String(rec.board.reply).slice(0, 1000), meta }).catch((e) => ({ ok: false, error: String(e) }));
+    channels.board = chState(r);
+  }
+  // 2) 구글 시트(선택 채널 — 설정 없으면 skip)
+  channels.sheet = done.sheet ? 'ok' : chState(await logLead(rec.sheet).catch(() => ({ ok: false })));
+  // 3) 담당자 알림(Slack) — 접수 성공 판단 기준
+  channels.slack = done.slack ? 'ok' : chState(await postLead(rec.text));
+  const base = { verify: v.status, ...(key ? { key } : {}), channels };
+  const stored = async () => {
+    if (channels.board !== 'ok' || channels.sheet === 'fail') await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 시트 ${channels.sheet}`, sessionId: sid });
+  };
+  if (channels.slack === 'ok') { await stored(); return { ok: true, status: 200, body: { ok: true, channel: 'slack', ...base } }; }
   // 기본 Slack 전용: SOLAPI 알림톡/LMS 호출 및 실패 시 문자 대체발송도 하지 않는다.
   if (!smsEnabled()) {
-    if (slack.ok) { res.status(200).json({ ok: true, channel: 'slack' }); return; }
-    const reason = slack.skipped ? 'slack_lead_not_configured' : 'slack_lead_failed';
+    const reason = channels.slack === 'skip' ? 'slack_lead_not_configured' : channels.slack === 'unknown' ? 'slack_lead_unknown' : 'slack_lead_failed';
     await smsFail(reason);
-    res.status(502).json({ ok: false, reason });
-    return;
+    return { ok: false, status: 502, body: { ok: false, reason, ...base } };
   }
-  const fail = async (status, reason, body) => {
-    if (slack.ok) { res.status(200).json({ ok: true, channel: 'slack' }); return; }
-    await smsFail(reason);
-    res.status(status).json(body || { ok: false, reason });
-  };
+  const sms = await sendSms(rec);
+  channels.sms = sms.ok ? 'ok' : 'fail';
+  if (sms.ok) { await stored(); return { ok: true, status: 200, body: { ok: true, channel: sms.channel, ...base } }; }
+  await smsFail(sms.reason);
+  return { ok: false, status: sms.status || 502, body: { ok: false, reason: sms.reason, ...(sms.error ? { error: sms.error } : {}), ...base } };
+}
+
+// 문자(LEAD_SMS_ENABLED=true일 때만): 알림톡 → 실패 시 LMS. 내용은 서버 명세
+async function sendSms(rec) {
+  const apiKey = process.env.SOLAPI_API_KEY;
+  const apiSecret = process.env.SOLAPI_API_SECRET;
+  const from = (process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
+  const to = (process.env.ALERT_TO || '').replace(/\D/g, '');
+  const pfId = (process.env.KAKAO_PFID || '').trim();
+  const templateId = (process.env.KAKAO_TEMPLATE_ID || '').trim();
+  const text = rec.text.slice(0, 1000);
+  const s = rec.sheet;
+  const v = s.contactName ? { 담당자: s.contactName, 연락처: s.phone, 지역: s.region, 배식: s.datetime, 전기: '', 내역: s.menu, 금액: s.quote, 문의: s.note } : null;
 
   if (!apiKey || !apiSecret || !from || !to) {
-    await fail(500, '환경변수 미설정(SOLAPI_*·ALERT_TO)', { ok: false, error: '환경변수가 비어 있습니다. SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, ALERT_TO 를 확인하세요.' });
-    return;
+    return { ok: false, status: 500, reason: '환경변수 미설정(SOLAPI_*·ALERT_TO)', error: '환경변수가 비어 있습니다. SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, ALERT_TO 를 확인하세요.' };
   }
 
   // 문자(LMS) 메시지
@@ -142,29 +192,19 @@ module.exports = async function handler(req, res) {
       };
 
       const ata = await solapiSend(ataMessage, apiKey, apiSecret);
-      if (isOk(ata.httpOk, ata.result)) {
-        res.status(200).json({ ok: true, channel: 'alimtalk' });
-        return;
-      }
+      if (isOk(ata.httpOk, ata.result)) return { ok: true, channel: 'alimtalk' };
 
       // 알림톡 실패 시 → 문자로 대체발송 (리드 놓치지 않게)
       const sms = await solapiSend(lmsMessage(), apiKey, apiSecret);
-      if (isOk(sms.httpOk, sms.result)) {
-        res.status(200).json({ ok: true, channel: 'sms-fallback' });
-        return;
-      }
-      await fail(502, pickReason(sms.result, sms.status) || pickReason(ata.result, ata.status));
-      return;
+      if (isOk(sms.httpOk, sms.result)) return { ok: true, channel: 'sms-fallback' };
+      return { ok: false, reason: pickReason(sms.result, sms.status) || pickReason(ata.result, ata.status) };
     }
 
     // 2) 알림톡 조건 미충족 → 문자(LMS) 발송
     const sms = await solapiSend(lmsMessage(), apiKey, apiSecret);
-    if (isOk(sms.httpOk, sms.result)) {
-      res.status(200).json({ ok: true, channel: 'sms' });
-      return;
-    }
-    await fail(502, pickReason(sms.result, sms.status));
+    if (isOk(sms.httpOk, sms.result)) return { ok: true, channel: 'sms' };
+    return { ok: false, reason: pickReason(sms.result, sms.status) };
   } catch (e) {
-    await fail(502, String((e && e.message) || e));
+    return { ok: false, reason: String((e && e.message) || e) };
   }
-};
+}

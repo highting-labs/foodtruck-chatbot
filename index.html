@@ -715,16 +715,36 @@ document.addEventListener('keydown',function(e){ if(e.key==='Escape') document.q
 /* 계산 */
 // 보드 '챗봇 상담'에 남길 때 쓰는 번호(신청 한 번 = 한 건)
 function quickSid(){ try { return 'quick-' + crypto.randomUUID(); } catch (e) { return 'quick-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); } }
-let lastAlert='';
-async function sendOwnerAlert(text, vars, board){
-  const el=document.getElementById('sendStatus');
-  if(text===lastAlert){ if(el) el.innerHTML='✅ 담당자에게 이미 전달했어요'; return; }
-  if(el) el.innerHTML='⏳ 담당자에게 전달 중...';
+// 담당자 전달(#248): 금액·문구는 서버가 메뉴판으로 다시 계산해 만듦 — 화면은 고른 메뉴·인분·조건과 화면에 보인 금액(비교용)만 보냄
+// 같은 신청을 다시 보내면(전송 실패 뒤 재시도) 서버가 알려 준 키·성공 채널을 같이 보내 이미 저장된 곳에 중복으로 남기지 않음
+const quickSent=new Set(), quickBusy=new Set(); const quickPend={};
+async function sendQuick(quick, el){
+  const sig=JSON.stringify(Object.assign({},quick,{sid:''}));
+  if(quickSent.has(sig)){ return {ok:true, again:true}; }
+  if(quickBusy.has(sig)) return {ok:false, busy:true};   // 연속 클릭
+  const pend=quickPend[sig]; if(pend) quick.sid=pend.sid;  // 재시도는 같은 상담 번호로
+  const body={quick}; if(pend) body.retry={key:pend.key||'', done:pend.done||{}};
+  quickBusy.add(sig);
   try{
-    const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text, vars:vars||null, board:board||null})});
-    if(r.ok){ lastAlert=text; if(el) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'; }
-    else { if(el) el.innerHTML='⚠️ 전송이 지연되고 있어요. 잠시 후 다시 누르시거나 전화('+COMPANY_PHONE+')로 문의해 주세요.'; }
-  }catch(e){ if(el) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.'; }
+    const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok&&d.ok){ quickSent.add(sig); delete quickPend[sig]; return {ok:true, d}; }
+    const done={}; Object.keys(d.channels||{}).forEach(k=>{ if(d.channels[k]==='ok') done[k]=true; });
+    quickPend[sig]={sid:quick.sid, key:d.key||(pend&&pend.key)||'', done:Object.assign({},pend&&pend.done,done)};
+    return {ok:false, d};
+  }catch(e){ quickPend[sig]=pend||{sid:quick.sid, key:'', done:{}}; return {ok:false, net:true}; }
+  finally{ quickBusy.delete(sig); }
+}
+async function sendOwnerAlert(quick){
+  const el=document.getElementById('sendStatus');
+  if(el) el.innerHTML='⏳ 담당자에게 전달 중...';
+  const r=await sendQuick(quick, el);
+  if(!el) return;
+  if(r.again) el.innerHTML='✅ 담당자에게 이미 전달했어요';
+  else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&r.d.verify==='mismatch'?'<br><span style="font-weight:400">담당자가 최신 메뉴판 기준 금액으로 다시 확인해 드려요.</span>':'');
+  else if(r.busy) el.innerHTML='⏳ 담당자에게 전달 중...';
+  else if(r.net) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.';
+  else el.innerHTML='⚠️ 전송이 확인되지 않았어요. 잠시 후 다시 누르시거나 전화('+COMPANY_PHONE+')로 문의해 주세요.';
 }
 
 document.getElementById('calc').onclick=()=>{
@@ -763,6 +783,11 @@ document.getElementById('calc').onclick=()=>{
   if(!cname){ alert('담당자명 또는 회사명을 입력해 주세요.'); document.getElementById('cname').focus(); return; }
   if(!/^0\d{8,10}$/.test(digits)){ alert('연락처를 정확히 입력해 주세요. (예: 010-1234-5678)'); cphoneEl.focus(); return; }
 
+  // 서버 검증용 입력(#248): 메뉴 이름·인분·조건·옵션만. 가격은 서버가 메뉴판에서 다시 찾음
+  const quickInput={ contact:{name:cname, phone:cphone}, items:menus.map(m=>({name:m.label, qty:m.qty})), region, loc, elecOk: elec!=='불가능', startH, endH,
+    sides:{좌:!!faceState['좌'], 우:!!faceState['우']}, xbannerQty: xbannerOn?xbannerQty:0, stickerBundles: stickerOn?stickerBundle:0,
+    sectorQty: exMap['섹터이동']||0, monitorQty: exMap['모니터']||0, offMenu, inquiry };
+
   // ----- 비용 합산 · 상담 사유 · 확정/범위 — 공용 계산(src/quote/quote-calc.js), 챗봇과 같은 규칙 -----
   const R=QuoteCalc.calc({
     items: menus.map(m=>({name:m.label, price:m.price, qty:m.qty, cat:m.cat})),
@@ -776,30 +801,12 @@ document.getElementById('calc').onclick=()=>{
   // (챗봇은 모자란 금액을 '최소 주문 금액 맞춤'으로 더해 견적 — 간편 견적에서도 할지는 결정 대기, 11-25 질문지 A-2)
   const eligible = menus.length>0 && R.eligible;
   if(!eligible){
-    const cinfo=['담당자/회사: '+cname, '연락처: '+cphone];
-    if(region) cinfo.push('지역: '+region+(loc?(' / 장소 '+loc):''));
-    if(menus.length) cinfo.push('메뉴: '+menus.map(m=>m.label+' '+m.qty+'인분').join(', ')+' (음식값 '+won(food)+')');
-    if(offMenu) cinfo.push('메뉴판외 요청: '+offMenu);
-    if(inquiry) cinfo.push('문의사항: '+inquiry);
-    const why = (menus.length>0 && !R.eligible) ? ('최소 주문(음식값 '+won(MIN_FOOD)+', 부가세 별도) 미달') : '메뉴 미선택/맞춤 문의';
-    const consultText='[푸드트럭 상담 요청]\n'+cinfo.join('\n')+'\n\n※ '+why+' — 유선 상담 필요';
     const cb=document.getElementById('result'); cb.style.display='block';
     cb.innerHTML='<div class="consult"><b>📞 유선 상담 안내</b>'
       +'입력해 주신 내용은 담당자가 <b>유선으로 직접 상담</b> 도와드릴게요.<br>남겨주신 연락처로 곧 연락드리겠습니다. 😊</div>'
       +'<div id="sendStatus" class="qnote" style="margin-top:10px;font-weight:700;color:var(--tomato-deep)"></div>';
     cb.scrollIntoView({behavior:'smooth'});
-    sendOwnerAlert(consultText, {
-    '담당자': cname,
-    '연락처': cphone,
-    '지역': region ? (region + (loc ? (' / ' + loc) : '')) : '미정',
-    '배식': serveH > 0 ? (startH + '시~' + endLabel + '시') : '미정',
-    '전기': (elec === '불가능' ? '지원 불가 (자가발전기)' : '지원 가능'),
-    '내역': (menus.length ? menus.map(m => m.label + ' ' + m.qty + '인분').join(', ') : '메뉴 미선택') + (offMenu ? (' / 메뉴판외: ' + offMenu) : ''),
-    '금액': '유선 상담 필요',
-    '문의': inquiry || offMenu || '없음'
-  }, { sid: quickSid(), reply: '간편 견적: 유선 상담 요청 ('+why+')',
-      lead: { contactName: cname, phone: cphone, region: region || '', venueStatus: loc || '', serveTime: serveH > 0 ? (String(startH).padStart(2,'0')+':00~'+String(endH).padStart(2,'0')+':00') : '',
-              menu: menus.map(m=>m.label+' '+m.qty+'인분').join(', '), note: [offMenu?('메뉴판외: '+offMenu):'', inquiry].filter(Boolean).join(' / ') } });
+    sendOwnerAlert(Object.assign({kind:'quote', sid:quickSid(), claimedSubtotal:null}, quickInput));
     return;
   }
   const items=R.items, travel=R.travel, gen=R.gen, overFee=R.overFee, xb=R.xb, stk=R.stk, sector=R.sector, monitor=R.monitor;
@@ -828,29 +835,6 @@ document.getElementById('calc').onclick=()=>{
   const consult = needConsult ? '<div class="consult"><b>더 정확한 상담을 위해 담당자가 곧 연락드릴 예정입니다.</b>'+rHtml+'</div>' : '';
   const echo = `<div class="echo">📞 ${cname} · ${cphone}<span>위 번호가 정확한지 한 번만 더 확인해 주세요</span></div>`;
 
-  const amountText = won(subtotal);
-  // ----- 카톡/문자 알림: 견적 안내 전체 내역을 텍스트로 -----
-  const btxt=[];
-  items.forEach(m=>btxt.push('- '+m.label+' '+m.qty+'인분: '+won(m.amount)));
-  if(travel) btxt.push('- 출장비('+region+', 차량 '+trucks+'대 기준): '+won(travel));
-  else if(region&&REGION[region]==null) btxt.push('- 출장비('+region+'): 담당자 별도 안내');
-  if(gen) btxt.push('- 자가발전기: '+won(gen));
-  if(overFee) btxt.push('- 추가시간 '+extraHours+'시간: '+won(overFee));
-  if(xb) btxt.push('- X배너 '+xbannerQty+'개: '+won(xb));
-  if(stk) btxt.push('- 원형스티커 '+(stickerBundle*1000)+'장: '+won(stk)+' (제작 1주일 소요)');
-  if(sector) btxt.push('- 섹터이동 '+exMap['섹터이동']+'구역: '+won(sector));
-  if(monitor) btxt.push('- 모니터 '+exMap['모니터']+'대: '+won(monitor));
-  bannerRows.forEach(b=>btxt.push('- '+b.f+' 현수막'+(!b.free&&b.qty>1?' '+b.qty+'장':'')+': '+(b.free?'서비스':won(b.amount))));
-  const alertText='[푸드트럭 견적 신청]'
-    +'\n담당자/회사: '+cname
-    +'\n연락처: '+cphone
-    +'\n지역: '+region+(loc?(' / 장소 '+loc):'')
-    +'\n배식시간: '+startH+'시~'+endLabel+'시'
-    +'\n전기: '+(elec==='불가능'?'지원 불가 (자가발전기 사용)':'지원 가능')
-    +'\n\n[견적 내역]\n'+btxt.join('\n')
-    +(offMenu?('\n\n메뉴판외 요청: '+offMenu):'')
-    +(inquiry?('\n\n문의사항: '+inquiry):'')
-    +'\n\n■ 예상금액(VAT별도): '+amountText;
 
   const box=document.getElementById('result'); box.style.display='block';
   box.innerHTML=`<div class="quote">
@@ -881,34 +865,14 @@ document.getElementById('calc').onclick=()=>{
           addr=document.getElementById('oAddr').value.trim(), mail=document.getElementById('oMail').value.trim(), msg=document.getElementById('oMsg');
     if(!dt&&!pay&&!addr&&!mail){ msg.style.color='var(--tomato-deep)'; msg.textContent='하나 이상 적어 주세요'; return; }
     if(mail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)){ msg.style.color='var(--tomato-deep)'; msg.textContent='이메일 주소를 확인해 주세요'; document.getElementById('oMail').focus(); return; }
-    const t='[푸드트럭 견적 신청 · 추가 정보]\n담당자/회사: '+cname+'\n연락처: '+cphone
-      +(dt?'\n행사 날짜: '+dt:'')+(addr?'\n주소: '+addr:'')+(mail?'\n이메일: '+mail:'')+(pay?'\n결제: '+pay:'')+'\n\n(앞서 보낸 견적: '+amountText+' VAT별도)';
     const btn=this; btn.disabled=true; msg.style.color='var(--muted)'; msg.textContent='⏳ 보내는 중...';
-    fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:t, vars:null,
-      board:{ sid:qSid, reply:'간편 견적: 추가 정보', lead:{ contactName:cname, phone:cphone, eventDate:dt, address:addr, email:mail, payMethod:pay, isUpdate:true } } })})
-      .then(function(r){ if(r.ok){ msg.style.color='var(--ok)'; msg.textContent='✅ 전달했어요 — 담당자가 견적서를 준비해 연락드릴게요'; }
-                         else { btn.disabled=false; msg.style.color='var(--tomato-deep)'; msg.textContent='⚠️ 전송이 지연되고 있어요. 잠시 후 다시 눌러 주세요.'; } })
-      .catch(function(){ btn.disabled=false; msg.style.color='var(--tomato-deep)'; msg.textContent='⚠️ 전송 실패 — 네트워크 확인 후 다시 눌러 주세요.'; });
+    sendQuick({kind:'extra', sid:qSid, contact:{name:cname, phone:cphone}, eventDate:dt, payMethod:pay, address:addr, email:mail}).then(function(r){
+      if(r.ok){ msg.style.color='var(--ok)'; msg.textContent='✅ 전달했어요 — 담당자가 견적서를 준비해 연락드릴게요'; }
+      else if(r.busy){ return; }
+      else { btn.disabled=false; msg.style.color='var(--tomato-deep)'; msg.textContent=r.net?'⚠️ 전송 실패 — 네트워크 확인 후 다시 눌러 주세요.':'⚠️ 전송이 확인되지 않았어요. 잠시 후 다시 눌러 주세요.'; }
+    });
   };
-  sendOwnerAlert(alertText, {
-    '담당자': cname,
-    '연락처': cphone,
-    '지역': region + (loc ? (' / ' + loc) : ''),
-    '배식': startH + '시~' + endLabel + '시',
-    '전기': (elec === '불가능' ? '지원 불가 (자가발전기)' : '지원 가능'),
-    '내역': btxt.join('\n'),
-    '금액': amountText + ' (VAT별도)',
-    '문의': ((offMenu ? ('메뉴판외: ' + offMenu) : '') + (inquiry ? ((offMenu ? ' / ' : '') + inquiry) : '')) || '없음'
-  }, { sid: qSid, reply: '간편 견적 화면에서 안내한 금액: '+amountText+' (VAT 별도)',
-    lead: { contactName: cname, phone: cphone, region: region || '', venueStatus: loc || '', serveTime: String(startH).padStart(2,'0')+':00~'+String(endH).padStart(2,'0')+':00',
-            menu: items.map(m=>m.label+' '+m.qty+'인분').join(', '), quote: amountText+' (VAT 별도)', note: [offMenu?('메뉴판외: '+offMenu):'', inquiry].filter(Boolean).join(' / ') },
-    quote: { mode: 'fixed', subtotal, region,
-      items: items.map(m=>({ name: m.label, servings: m.qty, unitPrice: m.price, amount: m.amount })),
-      costs: { 출장비: travel, 자가발전기: gen, 추가시간: overFee, X배너: xb, 스티커: stk, 섹터이동: sector, 모니터: monitor, 실내부스: 0, 좌우현수막: R.bannerCost||0 },
-      banners: bannerRows,
-      input: { powerAvailable: elec!=='불가능', serviceHours: serveH, startTime: String(startH).padStart(2,'0')+':00',
-               sideBanners: faces.filter(f=>f==='좌'||f==='우'), venueStatus: loc||'',
-               extras: [].concat(xbannerOn?[{name:'X배너',qty:xbannerQty}]:[], stickerOn?[{name:'스티커',qty:stickerBundle}]:[], exMap['섹터이동']?[{name:'섹터이동',qty:exMap['섹터이동']}]:[], exMap['모니터']?[{name:'모니터',qty:exMap['모니터']}]:[]) } } });
+  sendOwnerAlert(Object.assign({kind:'quote', sid:qSid, claimedSubtotal:subtotal}, quickInput));
  }catch(err){
   const eb=document.getElementById('result'); eb.style.display='block';
   eb.innerHTML='<div class="flagcard"><h3>⚠️ 잠시 오류가 났어요</h3><p>'+(err&&err.message?err.message:String(err))+'</p><p style="margin-top:6px;font-size:12px;color:var(--muted)">이 메시지를 캡처해 알려주시면 바로 고쳐드릴게요.</p></div>';

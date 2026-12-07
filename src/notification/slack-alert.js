@@ -21,7 +21,8 @@ async function postAlert(text, url = process.env.SLACK_WEBHOOK_QUOTE, max = 1500
     return { ok: r.ok };
   } catch (e) {
     console.warn('slack alert failed:', (e && e.name) || 'error');
-    return { ok: false };
+    // 시간 초과는 실제로 갔는지 모름 — 성공으로도 실패로도 단정하지 않게 표시(#248)
+    return { ok: false, ...(e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? { timeout: true } : {}) };
   }
 }
 
@@ -31,6 +32,7 @@ const smsEnabled = () => process.env.LEAD_SMS_ENABLED === 'true';
 function alertFailure(kind, { where, reason, sessionId, summary } = {}) {
   const head = kind === 'sms'
     ? (smsEnabled() ? '🚨 [견적 챗봇] 접수 문자 발송 실패 — 구글 시트·보드 상담 기록을 확인해 주세요' : '🚨 [견적 챗봇] Slack 접수 알림 실패 — 구글 시트·보드 상담 기록의 저장 여부를 확인해 주세요')
+    : kind === 'store' ? '🚨 [간편 견적] 접수 알림은 갔지만 상담 기록 저장 실패 — 접수 채널 글로 보드·시트에 옮겨 주세요'   // #248
     : '🚨 [견적 챗봇] 손님에게 오류 답이 나감';
   const lines = [head, `경로: ${where || '-'}`, `이유: ${reason || '-'}`];
   if (sessionId) lines.push(`대화 id: ${sessionId}`);

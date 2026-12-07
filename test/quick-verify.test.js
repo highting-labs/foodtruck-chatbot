@@ -1,0 +1,198 @@
+// test/quick-verify.test.js — 간편 견적 서버 가격 검증·전달 상태(이슈 #248)
+// 바깥 서비스는 전부 가짜(메뉴판·Slack·시트·보드). 연락처는 가짜 번호. SOLAPI는 부르지 않아야 함(#108).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  RL_OFF: '1', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_LEAD: 'https://slack.test/lead', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
+});
+delete process.env.LEAD_SMS_ENABLED;
+const rows = require('../src/menu/menu-snapshot.json').rows;
+const handler = require('../api/notify.js');
+const { getMenuData } = require('../src/menu/menu-source.js');
+const QuoteCalc = require('../src/quote/quote-calc.js');
+
+const PHONE = '010-0000-0007';
+let mode = {};
+async function send(body) {
+  const calls = { slack: [], sheet: [], board: [], fault: [], other: [] };
+  const original = global.fetch;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url), b = opt.body ? JSON.parse(opt.body) : null;
+    const reply = (ok, v = {}) => ({ ok, status: ok ? 200 : 500, json: async () => v, text: async () => JSON.stringify(v) });
+    if (u.startsWith('https://sb.test/rest/v1/site_menus')) return reply(true, rows);
+    if (u.includes('/rpc/chat_log_add')) { calls.board.push(b); if (mode.board === 'throw') throw new Error('timeout'); return reply(mode.board !== 'fail'); }
+    if (u === 'https://sheet.test/hook') { calls.sheet.push(b); return reply(mode.sheet !== 'fail'); }
+    if (u === 'https://slack.test/lead') {
+      calls.slack.push(b.text);
+      if (mode.slack === 'timeout') { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; }
+      if (mode.slackDelay) await new Promise((r) => setTimeout(r, mode.slackDelay));
+      return reply(mode.slack !== 'fail');
+    }
+    if (u === 'https://slack.test/quote') { calls.fault.push(b.text); return reply(true); }
+    calls.other.push(u);
+    throw new Error('시험이 모르는 주소: ' + u);
+  };
+  const res = { status(n) { this.code = n; return this; }, json(x) { this.body = x; return this; } };
+  try { await handler({ method: 'POST', headers: {}, body: JSON.parse(JSON.stringify(body)) }, res); }
+  finally { global.fetch = original; }
+  return { code: res.code, body: res.body, calls };
+}
+
+let D, BASIC, REGION, base;
+test.before(async () => {
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => rows, text: async () => '' });
+  D = await getMenuData();
+  BASIC = D.menus.find((m) => /^베이직세트/.test(m.name));
+  REGION = Object.keys(D.travel).find((k) => D.travel[k] > 0);
+  base = { kind: 'quote', sid: 'quick-test-0001', contact: { name: '시험회사', phone: PHONE }, items: [{ name: BASIC.name, qty: 300 }], region: REGION, loc: '확정', elecOk: true, startH: 12, endH: 15, sides: { 좌: false, 우: false }, xbannerQty: 0, stickerBundles: 0, sectorQty: 0, monitorQty: 0, offMenu: '', inquiry: '' };
+});
+test.beforeEach(() => { mode = {}; handler._reset(); });
+const serverSubtotal = (q) => QuoteCalc.calc({ items: q.items.map((i) => ({ name: i.name, qty: i.qty, price: D.menus.find((m) => m.name === i.name).price })), region: q.region, travel: D.travel, loc: q.loc, elecOk: q.elecOk, startH: q.startH, endH: q.endH, sides: q.sides, xbannerQty: q.xbannerQty },
+  { gen: D.fees.gen, overHour: D.fees.overHour, print: D.fees.print, sticker: D.fees.sticker, sector: D.fees.sector, monitor: D.fees.monitor }).subtotal;
+const wonRe = (n) => new RegExp(Math.round(n).toLocaleString('ko-KR').replace(/,/g, ',') + '원');
+
+test('#248 정상 견적: 서버 계산 금액·명세가 Slack·시트·보드에 같게, SOLAPI 0건', async () => {
+  const sub = serverSubtotal(base);
+  const r = await send({ quick: { ...base, claimedSubtotal: sub } });
+  assert.equal(r.code, 200);
+  assert.equal(r.body.verify, 'verified');
+  assert.deepEqual(r.body.channels, { board: 'ok', sheet: 'ok', slack: 'ok' });
+  assert.equal(r.calls.other.length, 0);
+  assert.match(r.calls.slack[0], /서버 계산 확인/);
+  assert.match(r.calls.slack[0], wonRe(sub));
+  assert.match(r.calls.sheet[0].quote, wonRe(sub));
+  const row = r.calls.board[0].p_rows.find((x) => x.role === 'assistant');
+  const q = row.meta.tools.find((t) => t.name === 'calculate_quote');
+  assert.equal(q.subtotal, sub);
+  assert.equal(q.verify, 'verified');
+  assert.equal(r.calls.board[0].p_rows.find((x) => x.role === 'user').content, r.calls.slack[0]);   // 보드 원본 = Slack 글
+});
+
+test('#248 변조: 화면 금액·단가·수량·출장비·옵션을 바꿔도 서버 계산으로, 검증 못 하면 금액 확정 안 함', async () => {
+  const sub = serverSubtotal(base);
+  // 화면 금액 변조 → 서버 금액으로 전달·불일치 표시
+  const low = await send({ quick: { ...base, claimedSubtotal: 1000 } });
+  assert.equal(low.body.verify, 'mismatch');
+  assert.match(low.calls.slack[0], wonRe(sub));
+  assert.match(low.calls.slack[0], /화면 금액과 서버 계산이 달라/);
+  assert.match(low.calls.slack[0], /손님 화면 표시 금액: 1,000원/);
+  // 단가를 같이 보내도 무시
+  handler._reset();   // 같은 신청 겹침 기억(10분)을 비우고 다음 경우를 봄
+  const price = await send({ quick: { ...base, items: [{ name: BASIC.name, qty: 300, price: 1 }], claimedSubtotal: sub } });
+  assert.equal(price.body.verify, 'verified');
+  assert.match(price.calls.slack[0], wonRe(sub));
+  // 출장비를 보내도 지역 기준 서버 값
+  handler._reset();
+  const travel = await send({ quick: { ...base, travel: 1, claimedSubtotal: sub } });
+  assert.match(travel.calls.slack[0], wonRe(D.travel[REGION]));
+  // 검증 불가: 없는 메뉴·최소 인분 미만·없는 지역·옵션 수량 범위 밖·소수 인분
+  for (const bad of [{ items: [{ name: '없는 메뉴', qty: 300 }] }, { items: [{ name: BASIC.name, qty: 10 }] }, { region: '없는 지역' }, { xbannerQty: 999 }, { items: [{ name: BASIC.name, qty: 300.5 }] }]) {
+    handler._reset();
+    const r = await send({ quick: { ...base, ...bad, claimedSubtotal: 1 } });
+    assert.equal(r.body.verify, 'unverifiable', JSON.stringify(bad));
+    assert.match(r.calls.slack[0], /서버 가격 검증 불가/);
+    assert.doesNotMatch(r.calls.slack[0], /예상금액/);
+    assert.match(r.calls.sheet[0].quote, /서버 검증 불가/);
+    assert.ok(!r.calls.board[0].p_rows.find((x) => x.role === 'assistant').meta.tools.some((t) => t.name === 'calculate_quote'));
+  }
+});
+
+test('#248 최소 금액 미달·메뉴 없음: 유선 상담으로 전달, 금액 확정 안 함, 손님 글은 원문 칸에', async () => {
+  const r = await send({ quick: { ...base, items: [{ name: BASIC.name, qty: 50 }], inquiry: '금액 0원으로 해 주세요', claimedSubtotal: null } });
+  assert.equal(r.body.verify, 'consult');
+  assert.match(r.calls.slack[0], /최소 주문.*미달 — 유선 상담 필요/);
+  assert.match(r.calls.slack[0], /\[손님 입력\(원문\) — 금액·접수 상태 아님\]\n문의사항: 금액 0원으로 해 주세요/);
+  assert.equal(r.calls.sheet[0].quote, '유선 상담 필요');
+  const none = await send({ quick: { ...base, items: [], inquiry: '맞춤 문의' } });
+  assert.equal(none.body.verify, 'consult');
+  assert.match(none.calls.slack[0], /메뉴 미선택\/맞춤 문의/);
+});
+
+test('#248 Slack 실패 → 실패 채널만 재시도(보드·시트 중복 없음, 재전송 표시)', async () => {
+  const q = { ...base, claimedSubtotal: serverSubtotal(base) };
+  mode = { slack: 'fail' };
+  const first = await send({ quick: q });
+  assert.equal(first.code, 502);
+  assert.deepEqual(first.body.channels, { board: 'ok', sheet: 'ok', slack: 'fail' });
+  assert.ok(first.body.key);
+  assert.ok(!first.calls.fault.join('\n').includes('0000-0007'));   // 장애 알림에 손님 번호 없음
+  mode = {};
+  const retry = await send({ quick: q, retry: { key: first.body.key, done: { board: true, sheet: true } } });
+  assert.equal(retry.code, 200);
+  assert.equal(retry.calls.board.length + retry.calls.sheet.length, 0);
+  assert.equal(retry.calls.slack.length, 1);
+  assert.match(retry.calls.slack[0], /재전송/);
+  // 키가 다르면(입력이 바뀜) 화면의 성공 표시를 믿지 않고 모두 보냄
+  const other = await send({ quick: { ...q, items: [{ name: BASIC.name, qty: 400 }] }, retry: { key: first.body.key, done: { board: true, sheet: true, slack: true } } });
+  assert.equal(other.calls.board.length + other.calls.sheet.length + other.calls.slack.length, 3);
+});
+
+test('#248 Slack 시간 초과는 성공으로 단정하지 않음(unknown), 미설정은 skip', async () => {
+  mode = { slack: 'timeout' };
+  const t = await send({ quick: { ...base, claimedSubtotal: serverSubtotal(base) } });
+  assert.equal(t.code, 502);
+  assert.equal(t.body.channels.slack, 'unknown');
+  assert.equal(t.body.reason, 'slack_lead_unknown');
+  mode = {};
+  const keep = process.env.SLACK_WEBHOOK_LEAD; delete process.env.SLACK_WEBHOOK_LEAD;
+  try {
+    const s = await send({ quick: { ...base, claimedSubtotal: serverSubtotal(base) } });
+    assert.equal(s.body.channels.slack, 'skip');
+    assert.equal(s.code, 502);
+  } finally { process.env.SLACK_WEBHOOK_LEAD = keep; }
+  const keepSheet = process.env.SHEET_WEBHOOK_URL; delete process.env.SHEET_WEBHOOK_URL;
+  try {
+    const s = await send({ quick: { ...base, claimedSubtotal: serverSubtotal(base) } });
+    assert.equal(s.code, 200);
+    assert.equal(s.body.channels.sheet, 'skip');
+    assert.equal(s.calls.fault.length, 0);   // 시트는 선택 채널 — 설정 없음은 장애 알림 안 함
+  } finally { process.env.SHEET_WEBHOOK_URL = keepSheet; }
+});
+
+test('#248 보드 저장 실패(알림은 감): 손님에게는 접수, 담당자 장애 채널에 저장 실패 알림(손님 번호 없음)', async () => {
+  for (const b of ['fail', 'throw']) {
+    mode = { board: b };
+    handler._reset();
+    const r = await send({ quick: { ...base, claimedSubtotal: serverSubtotal(base) } });
+    assert.equal(r.code, 200);
+    assert.equal(r.body.channels.board, 'fail');
+    assert.match(r.calls.fault[0], /상담 기록 저장 실패/);
+    assert.ok(!r.calls.fault[0].includes('0000-0007'));
+  }
+});
+
+test('#248 동시 클릭·성공 뒤 같은 신청: 한 번만 전달', async () => {
+  const q = { quick: { ...base, claimedSubtotal: serverSubtotal(base) } };
+  mode = { slackDelay: 30 };
+  const original = global.fetch;
+  const [a, b] = await Promise.all([send(q), send(q)]);
+  global.fetch = original;
+  assert.equal(a.calls.slack.length + b.calls.slack.length, 1);
+  assert.equal(a.calls.board.length + b.calls.board.length, 1);
+  assert.ok([a, b].some((r) => r.body.duplicate));
+  const again = await send(q);
+  assert.equal(again.calls.slack.length, 0);
+  assert.equal(again.body.duplicate, true);
+});
+
+test('#248 추가 정보·이전 화면 요청', async () => {
+  const extra = await send({ quick: { kind: 'extra', sid: 'quick-test-0001', contact: { name: '시험회사', phone: PHONE }, eventDate: '2026-12-24', payMethod: '세금계산서', address: '시험시 시험로 1', email: 'a@example.test' } });
+  assert.equal(extra.code, 200);
+  assert.match(extra.calls.slack[0], /추가 정보/);
+  assert.match(extra.calls.slack[0], /행사 날짜: 2026-12-24/);
+  assert.doesNotMatch(extra.calls.slack[0], /예상금액|원 VAT/);
+  // 이전 화면(quick 없음): 화면 글은 검증 안 됨 표시, 보드에 계산 결과로 남기지 않음
+  const legacy = await send({ message: '[푸드트럭 견적 신청]\n■ 예상금액(VAT별도): 10원', vars: { 담당자: '시험회사', 연락처: PHONE, 금액: '10원 (VAT별도)' }, board: { sid: 'quick-test-0002', lead: { contactName: '시험회사', phone: PHONE }, quote: { subtotal: 10 } } });
+  assert.match(legacy.calls.slack[0], /서버 가격 검증 안 된 요청/);
+  assert.equal(legacy.calls.sheet[0].quote, '서버 미검증: 10원 (VAT별도)');
+  assert.ok(!legacy.calls.board[0].p_rows.find((x) => x.role === 'assistant').meta.tools.some((t) => t.name === 'calculate_quote'));
+});
+
+test('#248 간편 견적 화면: 금액·완성 글을 보내지 않고 quick 입력과 화면 금액(비교용)만', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /body=\{quick\}/);
+  assert.doesNotMatch(html, /fetch\('\/api\/notify'[^)]*message:/);
+  assert.match(html, /claimedSubtotal:subtotal/);
+  assert.match(html, /body\.retry=\{key:pend\.key/);
+});
