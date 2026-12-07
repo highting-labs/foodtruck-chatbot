@@ -49,7 +49,9 @@ module.exports = async function handler(req, res) {
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
     const hidden = hideManagers(body.reply);
-    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed: PHONE_ALLOWED(lastAsk), asked: PHONE_ASKED(lastAsk), english: !/[가-힣]/.test(hidden) }) }));
+    // 대표번호를 둘 수 있는 건 서버가 확인한 상황만: 손님 요청·급한 연락, 접수 실패, 호출 제한, 대화 길이 초과·급건 행사(res.phoneOk)
+    const allowed = PHONE_ALLOWED(lastAsk) || !!body.leadFailed || !!body.limited || res.phoneOk === true;
+    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed, asked: PHONE_ASKED(lastAsk), english: !/[가-힣]/.test(hidden + lastAsk) }) }));   // 번호만 있는 답도 손님 말로 언어 판단
   };
   try {
     const { messages: rawMessages, sessionId, page } = req.body || {};
@@ -71,6 +73,7 @@ module.exports = async function handler(req, res) {
     if (!rate.ok) return res.status(200).json({ reply: limitMessage(rate.why), limited: rate.why });
     const lastSaysPhone = (String(messages[messages.length - 1].content).match(/010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/g) || []).some((p) => !isCompanyPhone(p)) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
     if (messages.filter(m => m.role === 'user').length > MAX_USER_TURNS && !lastSaysPhone) {
+      res.phoneOk = true;   // 대화 길이 초과 안내의 대표번호는 서버 문구
       return res.status(200).json({ reply: `대화가 길어져서 여기부터는 담당자가 직접 도와드리는 게 정확해요. 대표번호 ${PHONE_TEXT}로 전화 주시거나, 성함과 연락처를 남겨 주시면 담당자가 연락드릴게요. 새로 상담하시려면 위의 ↺ 새로 시작을 눌러 주세요.`, limited: 'turns' });
     }
 
@@ -79,6 +82,7 @@ module.exports = async function handler(req, res) {
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
     const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
+    if (urgentDays !== null) res.phoneOk = true;   // 급건 행사(오늘~모레) 대표번호 안내는 서버가 날짜로 확인한 상황
     let { leadSent } = conv;
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음

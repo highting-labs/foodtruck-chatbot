@@ -193,3 +193,17 @@ test('#247 GPT 검수: 매니저 번호를 하이픈·공백·점·괄호·+82 �
   assert.doesNotMatch(r.reply, /0000.?000[12]/);
   assert.match(r.reply, /판매하실 제품은 어떤 건가요\?/);
 });
+
+// ── #247 GPT 최종 검수: 일반 팝업 상담(runInquiry)도 허용 조건이 없으면 대표번호를 남기지·만들지 않음 ──
+test('#247 팝업 일반 상담: 모델 답의 대표번호(이름표 있어도)는 빼고, 번호만 답하면 연락처 접수 안내, 직접 요청하면 한 번', async () => {
+  const q = '저희 회사 신제품 홍보 팝업으로 푸드트럭 렌탈해서 자사 제품을 판매하려고 해요';
+  const withNo = await run({ messages: [U(q)], script: [text('필요한 집기나 설비가 있으신가요? 대표번호 1877-6901로 문의하셔도 돼요.')] });
+  assert.equal(withNo.body.state.type, 'rental_event');
+  assert.doesNotMatch(withNo.reply, /1877|대표번호/);
+  assert.match(withNo.reply, /필요한 집기나 설비가 있으신가요\?/);
+  const only = await run({ messages: [U(q)], script: [text('1877-6901')] });
+  assert.doesNotMatch(only.reply, /1877|대표번호/);
+  assert.match(only.reply, /연락처/);
+  const ask = await run({ messages: [U(q), A('필요한 집기나 설비가 있으신가요?'), U('회사 대표번호 알려 주세요')], state: { type: 'rental_event' }, script: [text('대표번호는 1877-6901이에요.')] });
+  assert.equal((ask.reply.match(/1877-6901/g) || []).length, 1);
+});

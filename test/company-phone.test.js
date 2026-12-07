@@ -155,11 +155,51 @@ test('#247 영어 번호 요청: 모델이 쓴 대표번호를 지우지 않고 
   const no = await run({ messages: [{ role: 'user', content: 'Thanks, that is all for now.' }], script: [text('Thank you! You can also call 1877-6901.')] });
   assert.doesNotMatch(no.reply, /1877-6901/);   // 묻지 않은 영어 대화에는 붙이지 않음(기존 정책)
 });
-test('#247 기존 안내 유지: 접수 실패·호출 제한·급건 행사·급한 연락 안내 문구는 그대로 지나감', () => {
-  for (const t of [LEAD_FAIL.ko, LEAD_FAIL.en, limitMessage('min'), limitMessage('day'), withUrgentEventGuidance('견적 안내드려요.', false)])
-    assert.equal(cc.unifyPhone(t, { allowed: false }), t, t.slice(0, 30));
+test('#247 기존 안내 유지: 접수 실패·호출 제한·급건 행사·급한 연락 안내 문구는 서버 허용 표시가 있으면 그대로 지나감', () => {
+  for (const t of [LEAD_FAIL.ko, LEAD_FAIL.en, limitMessage('min'), limitMessage('day'), withUrgentEventGuidance('견적 안내드려요.', false)]) {
+    assert.equal(cc.unifyPhone(t, { allowed: true }), t, t.slice(0, 30));
+    assert.doesNotMatch(cc.unifyPhone(t, { allowed: false }), /1877-6901/, t.slice(0, 30));   // 문구 모양만으로 예외를 추정하지 않음
+  }
   const { fixNoLeadReply } = require('../src/chat/lead-marks.js');
   const fx = fixNoLeadReply('확인해 볼게요.', { urgent: true, hasContact: false });
   assert.match(fx.reply, /급하시면 대표번호 \*\*010-0000-6901 \/ 1877-6901\*\*로 전화 주세요\./);
   assert.equal(cc.unifyPhone(fx.reply, { allowed: true }), fx.reply);
+});
+
+// ── #247 GPT 최종 검수: 허용 조건이 false면 대표번호를 남기지도 새로 만들지도 않음 ──
+test('#247 허용 안 됨: 이름표 있는 대표번호 문장도 빼고, 번호만 있던 답은 연락처 접수 안내로(번호 새로 만들지 않음)', () => {
+  assert.equal(cc.unifyPhone('행사 날짜를 알려 주세요. 대표번호 1877-6901로 문의하세요.', { allowed: false, asked: false, env: {} }), '행사 날짜를 알려 주세요.');
+  const only = cc.unifyPhone('1877-6901', { allowed: false, asked: false, env: {} });
+  assert.doesNotMatch(only, /1877|대표번호/);
+  assert.match(only, /연락처.*남겨 주시면/);
+  assert.doesNotMatch(cc.unifyPhone('Call 1877-6901', { allowed: false, english: true, env: {} }), /1877/);
+  assert.equal(cc.unifyPhone('일정 알려 주세요.', { allowed: false, asked: true, env: {} }), '일정 알려 주세요.');   // 허용 없이 asked만으로는 붙이지 않음
+});
+test('#247 번호 모양: + 없는 82 국제 형식(가짜 번호)도 국내 숫자열로, 금액·긴 숫자는 번호로 보지 않음', () => {
+  for (const v of ['82-10-0000-0002', '82 10 0000 0002', '821000000002', '82.10.0000.0002'])
+    assert.deepEqual(cc.phoneDigits(`번호는 ${v}예요`), ['01000000002'], v);
+  assert.deepEqual(cc.phoneDigits('합계 8,210,000원, 1,821,000,000원'), []);
+  assert.deepEqual(cc.phoneDigits('주문번호 3821000000002'), []);
+  assert.equal(cc.isCompanyPhone('82-10-0000-6901'), true);
+});
+test('#247 서버가 확인한 예외만 대표번호 허용: 대화 길이 초과·급건 행사·호출 제한', async () => {
+  const many = [];
+  for (let i = 0; i < 41; i++) many.push({ role: 'user', content: `질문 ${i}` }, { role: 'assistant', content: '네.' });
+  many.pop();
+  const turns = await run({ messages: many, script: [] });
+  assert.match(turns.reply, /대화가 길어져서/);
+  assert.equal((turns.reply.match(/1877-6901/g) || []).length, 1);
+  // 급건 행사(내일): 서버 안내의 대표번호는 남음
+  const tmr = new Date(Date.now() + 9 * 3600e3 + 24 * 3600e3).toISOString().slice(5, 10).replace('-', '월 ').replace(/^0/, '').replace(/ 0/, ' ') + '일';
+  const urgent = await run({ messages: [{ role: 'user', content: `${tmr} 강남에서 커피차 200잔 견적 부탁드려요` }], script: [text('인원과 장소 확인했어요.')] });
+  assert.match(urgent.reply, /1877-6901/);
+  // 호출 제한: limitMessage의 대표번호는 남음
+  const rl = require('../src/utils/rate-limit.js');
+  const keep = { off: process.env.RL_OFF, min: rl.LIMITS.chat.perMin };
+  delete process.env.RL_OFF; rl.LIMITS.chat.perMin = -1;
+  try {
+    const lim = await run({ messages: [{ role: 'user', content: '커피차 견적 받고 싶어요' }], script: [] });
+    assert.match(lim.reply, /너무 빠르게/);
+    assert.match(lim.reply, /1877-6901/);
+  } finally { process.env.RL_OFF = keep.off; rl.LIMITS.chat.perMin = keep.min; }
 });
