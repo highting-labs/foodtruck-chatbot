@@ -42,7 +42,16 @@ function travelFollowUp(text, travel, prevBot) {
 }
 
 // 문의만 답하는 경로. 견적·접수 및 다른 상담 유형은 기존 흐름으로 처리한다.
-function cateringInfo({ text, travel, previousRegion, english, prevBot }) {
+// 출장뷔페 1인 가격 줄 — 보드 메뉴판의 "뷔페 하·우" 값(코드에 가격을 두지 않음). 메뉴판에 없으면 담당자 확인
+function buffetPriceLine(menus) {
+  const won = (v) => Number(v).toLocaleString('ko-KR') + '원';
+  const p = (n) => (menus || []).find((m) => m.name === n && m.price != null);
+  const one = p('뷔페 하'), two = p('뷔페 우');
+  if (!one && !two) return '출장뷔페 금액은 담당자가 확인해 드려요.';
+  return `**1인 가격**(부가세 별도, 200인분 이상) — ${[one && `메인 1개 구성 ${won(one.price)}`, two && `메인 2개 구성 ${won(two.price)}`].filter(Boolean).join(' · ')}`;
+}
+
+function cateringInfo({ text, travel, previousRegion, english, prevBot, menus }) {
   if (QUOTE_OR_ORDER.test(text)) return null;
   const named = text.match(TRAVEL), follow = !named && travelFollowUp(text, travel, prevBot);
   const travelAsked = named || follow;
@@ -53,8 +62,7 @@ function cateringInfo({ text, travel, previousRegion, english, prevBot }) {
   const blocks = [];
   if (travelAsked) blocks.push(travelInfo(text, travel, previousRegion, english));
   if (buffetAsked) {
-    blocks.push(`**출장뷔페 구성**\n${BUFFET_OVERVIEW}`);
-    if (/가격|얼마|비용|금액|단가/.test(text.replace(TRAVEL, ''))) blocks.push('출장뷔페 금액은 담당자가 확인해 드려요.');
+    blocks.push(`**출장뷔페 구성**\n${BUFFET_OVERVIEW}`, buffetPriceLine(menus));
   }
   return { reply: blocks.join('\n\n'), mixed: Boolean(named && !isTravelOnly(text, named)) };
 }

@@ -8,6 +8,9 @@ const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.j
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
+const { hideManagers } = require('../src/inquiry/popup-contacts.js');
+const { unifyPhone } = require('../src/config/company-contact.js');
+const { PHONE_ALLOWED, PHONE_ASKED } = require('../src/chat/contact-card.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
 const { handleLead } = require('../src/notification/lead.js');
@@ -39,6 +42,17 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'POST only' });
   }
+  // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
+  // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
+  const sendJson = res.json.bind(res);
+  const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
+  res.json = (body) => {
+    if (!body || typeof body.reply !== 'string') return sendJson(body);
+    const hidden = hideManagers(body.reply);
+    // 대표번호를 둘 수 있는 건 서버가 확인한 상황만: 손님 요청·급한 연락, 접수 실패, 호출 제한, 대화 길이 초과·급건 행사(res.phoneOk)
+    const allowed = PHONE_ALLOWED(lastAsk) || !!body.leadFailed || !!body.limited || res.phoneOk === true;
+    return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed, asked: PHONE_ASKED(lastAsk), english: !/[가-힣]/.test(hidden + lastAsk) }) }));   // 번호만 있는 답도 손님 말로 언어 판단
+  };
   try {
     const { messages: rawMessages, sessionId, page } = req.body || {};
     if (!Array.isArray(rawMessages)) {
@@ -50,7 +64,7 @@ module.exports = async function handler(req, res) {
       .slice(-MAX_MESSAGES)
       .map(m => ({ role: m.role, content: m.role === 'user' && m.content.length > MAX_USER_CHARS
         ? m.content.slice(0, MAX_USER_CHARS) + '\n\n(손님 말이 너무 길어 뒷부분이 잘렸어요. 놓친 내용이 있을 수 있으니 필요한 건 다시 여쭤보세요.)'   // 잘린 걸 챗봇이 알게
-        : m.content.slice(0, m.role === 'user' ? MAX_USER_CHARS : MAX_BOT_CHARS) }));
+        : m.role === 'assistant' ? hideManagers(m.content.slice(0, MAX_BOT_CHARS)) : m.content.slice(0, MAX_USER_CHARS) }));   // 앞 답에 남은 담당 매니저 번호를 모델이 다시 옮기지 않게(#246)
     while (messages.length && messages[0].role !== 'user') messages.shift();
     if (!messages.length) return res.status(400).json({ error: '메시지가 비어 있어요.' });
 
@@ -59,6 +73,7 @@ module.exports = async function handler(req, res) {
     if (!rate.ok) return res.status(200).json({ reply: limitMessage(rate.why), limited: rate.why });
     const lastSaysPhone = (String(messages[messages.length - 1].content).match(/010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/g) || []).some((p) => !isCompanyPhone(p)) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
     if (messages.filter(m => m.role === 'user').length > MAX_USER_TURNS && !lastSaysPhone) {
+      res.phoneOk = true;   // 대화 길이 초과 안내의 대표번호는 서버 문구
       return res.status(200).json({ reply: `대화가 길어져서 여기부터는 담당자가 직접 도와드리는 게 정확해요. 대표번호 ${PHONE_TEXT}로 전화 주시거나, 성함과 연락처를 남겨 주시면 담당자가 연락드릴게요. 새로 상담하시려면 위의 ↺ 새로 시작을 눌러 주세요.`, limited: 'turns' });
     }
 
@@ -67,6 +82,7 @@ module.exports = async function handler(req, res) {
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
     const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
+    if (urgentDays !== null) res.phoneOk = true;   // 급건 행사(오늘~모레) 대표번호 안내는 서버가 날짜로 확인한 상황
     let { leadSent } = conv;
 
     const preTexts = [];   // 도구를 부르기 전에 쓴 글(예: "네, 카드 결제 가능해요!") — 예전엔 마지막 답만 보내서 이 글이 빠졌음
@@ -137,7 +153,7 @@ module.exports = async function handler(req, res) {
     const unitReply = !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus);
     const mixedUnitReply = !unitReply && !lastSaysPhone && portionUnitInfo(allUserTexts, conv.menuData.menus, { includeOtherTopics: true });
     const info = lastUser && urgentDays === null && !lastSaysPhone && !alertPending && (!hasContact || leadBefore)
-      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
+      ? cateringInfo({ text: lastUser.content, travel: conv.menuData.travel, menus: conv.menuData.menus, previousRegion: inState.cond?.rg, english, prevBot: (messages.slice(0, -1).filter((m) => m.role === 'assistant').pop() || {}).content }) : null;
     if ((unitReply && !alertPending) || (info && !info.mixed && !mixedUnitReply && !(leadBefore && gasChanged(allUserTexts)))) {
       const reply = withGasNotice(unitReply || info.reply, allUserTexts, english);
       await logChat({ sessionId, page, userText: lastUser.content, reply, meta: { ...meta, usage, ...(unitReply ? { portionUnitInfo: true } : { cateringInfo: true }) } }).catch(() => {});
@@ -313,7 +329,7 @@ module.exports = async function handler(req, res) {
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
       const { outState } = await buildNextState({ askedNow, calcs, card, inState, meta, powerState, reply, sidesSaid, timeState });   // 다음 요청용 상담 상태 — src/chat/next-state.js
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? { card } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
