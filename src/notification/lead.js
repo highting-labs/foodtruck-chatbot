@@ -6,7 +6,7 @@ const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
-const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
@@ -34,7 +34,7 @@ async function handleLead(input, ctx = {}) {
   const pc = ctx.prevCond || {}, lastText = actual.eventText;
   const requestOnly = !!(followup && ((!followup.retry && !lastText) || (followup.retry && !ctx.calcs?.length)));
   const calcs = followup?.retry && quoteInquiry(lastText) ? [] : ctx.calcs || [];
-  if (receipt?.alert && receipt.sheet && receipt.board) {
+  if (receiptDone(receipt)) {
     return { status: 'submitted', fields: null, sameAsSent: true };
   }
   if (requestOnly) {
@@ -471,10 +471,10 @@ async function handleLead(input, ctx = {}) {
     return { status: 'submitted', message: '담당자에게 이미 같은 내용이 전달돼 있어요.', delivery: { alert: 'ok', sheet: 'skip', channel: 'already' }, fields: null, snap: prevSnap, sameAsSent: true };
   }
 
-  const res = receipt?.alert ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'));
+  const res = receiptOk(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'));
 
   // 구글시트에도 영구 기록(문자를 놓쳐도 리드를 잃지 않기 위함). 시트 칸은 Apps Script에 고정돼 있어 음료 구성은 note에 붙임
-  const sheet = receipt?.sheet ? { ok: true } : await logLead({
+  const sheet = receiptOk(receipt?.sheet) ? { ok: true } : await logLead({
     source: '대화형챗봇',
     contactName: sheetSafe(p.contactName),
     phone: sheetSafe(p.phone || (p.email ? `이메일 ${p.email}` : '')),
@@ -511,7 +511,11 @@ async function handleLead(input, ctx = {}) {
     ...(followup?.call ? { callTime: p.callTime } : {}),
   };
   const kind = p.isUpdate ? (isChange || change ? 'change' : 'update') : 'new';
-  const followupReceipt = followup && { key: followup.key, alert: res.ok, sheet: sheet.ok || !!sheet.skipped, board: receipt?.board || false };
+  // 채널별 성공·실패·설정 없음을 따로 남김(GPT 검수 #235: 설정 없음·건너뜀을 성공으로 보지 않음). 보드는 상담 기록 저장 결과로 api/chat.js가 채움
+  const followupReceipt = followup && { key: followup.key,
+    alert: channelState(res.ok, /not_configured|env_missing/.test(res.reason || '')),
+    sheet: channelState(sheet.ok, !!sheet.skipped),
+    board: receiptOk(receipt?.board) ? 'ok' : 'fail' };
   const tracked = followupReceipt ? { followupReceipt } : {};
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게

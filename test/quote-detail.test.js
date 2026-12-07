@@ -337,12 +337,74 @@ test('현수막 문구 변경은 요청 원문을 전달하고 실패한 채널�
     const other = await run(history, [lead({ changes: '현수막 변경' }), text('확인했어요.')], retry.state);
     assert.match(other.calls.slack[0], /“새로운 봄”/);
     assert.match(other.calls.sheet[0].note, /“새로운 봄”/);
-    const duplicate = await run([...history, bot(other.reply), request],
+    // A→B→A: 중간에 바뀐 뒤 처음 문구로 돌아온 건 새 변경 — 마지막 요청을 다시 전달(GPT 검수 #235)
+    const back = await run([...history, bot(other.reply), request],
       [lead({ changes: '현수막 변경' }), text('확인했어요.')], other.state);
+    assert.equal(back.calls.slack.length, 1);
+    assert.equal(back.calls.sheet.length, 1);
+    assert.match(back.calls.slack[0], /“함께 만드는 축제!”/);
+    // 같은 요청을 바로 다시 보내면 중복 전달하지 않음
+    const duplicate = await run([...history, bot(other.reply), request, bot(back.reply), request],
+      [lead({ changes: '현수막 변경' }), text('확인했어요.')], back.state);
     assert.equal(duplicate.calls.slack.length + duplicate.calls.sheet.length, 0);
     assert.doesNotMatch(duplicate.reply, /✅/);
     assert.equal(duplicate.tools.find((t) => t.name === 'submit_lead').duplicate, true);
   }
+});
+
+test('#235 GPT 검수: 통화 희망 시간 A→B→A는 마지막 요청을 전달하고, 바로 같은 요청은 중복 전달 안 함', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const A = user('내일 오후 3시에 전화 주세요.'), B = user('내일 오후 5시에 전화 주세요.');
+  const h = [v9Start, bot(first.reply), A];
+  const a = await run(h, [text('확인했어요.')], first.state);
+  assert.equal(a.calls.slack.length, 1);
+  h.push(bot(a.reply), B);
+  const b = await run(h, [text('확인했어요.')], a.state);
+  assert.equal(b.calls.slack.length, 1);
+  assert.match(b.calls.slack[0], /5시/);
+  h.push(bot(b.reply), A);
+  const back = await run(h, [text('확인했어요.')], b.state);
+  assert.equal(back.calls.slack.length, 1);
+  assert.match(back.calls.slack[0], /3시/);
+  h.push(bot(back.reply), A);
+  const again = await run(h, [text('확인했어요.')], back.state);
+  assert.equal(again.calls.slack.length + again.calls.sheet.length, 0);
+});
+
+test('#235 GPT 검수: 채널 상태는 성공·실패·설정 없음을 구분하고, 필수 채널 설정 누락은 복구 뒤 그 채널만 재시도', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const request = user('좌측 현수막 문구를 “함께 만드는 축제!”로 변경해 주세요.');
+  const h = [v9Start, bot(first.reply), request];
+  // 상담 기록(보드) 설정 없음: 성공으로 보지 않음
+  const keep = process.env.CHAT_LOG_KEY;
+  delete process.env.CHAT_LOG_KEY;
+  let noBoard;
+  try { noBoard = await run(h, [text('변경을 확인했어요.')], first.state); } finally { process.env.CHAT_LOG_KEY = keep; }
+  const r1 = noBoard.state.followupReceipts.at(-1);
+  assert.deepEqual([r1.alert, r1.sheet, r1.board], ['ok', 'ok', 'skip']);
+  assert.equal(noBoard.calls.slack.length, 1);
+  // 설정 복구 뒤 다음 턴: 알림·시트는 다시 보내지 않고 보드 기록만
+  h.push(bot(noBoard.reply), user('앞서 요청한 변경의 전달을 다시 확인해 주세요.'));
+  const fixed = await run(h, [text('확인했어요.')], noBoard.state);
+  assert.equal(fixed.calls.slack.length + fixed.calls.sheet.length, 0);
+  assert.match(fixed.tools.find((t) => t.name === 'submit_lead').fields.consultation.changes, /“함께 만드는 축제!”/);
+  assert.equal(fixed.state.followupReceipts.at(-1).board, 'ok');
+  // 시트 설정 없음(선택 채널): 'skip'으로 남기고 끝난 전달로 봄 — 다음 턴에 재전송 없음
+  const keepSheet = process.env.SHEET_WEBHOOK_URL;
+  delete process.env.SHEET_WEBHOOK_URL;
+  let noSheet, after;
+  try {
+    const h2 = [v9Start, bot(first.reply), request];
+    noSheet = await run(h2, [text('변경을 확인했어요.')], first.state);
+    const r2 = noSheet.state.followupReceipts.at(-1);
+    assert.deepEqual([r2.alert, r2.sheet, r2.board], ['ok', 'skip', 'ok']);
+    h2.push(bot(noSheet.reply), user('네 알겠어요. 고마워요.'));
+    after = await run(h2, [text('감사합니다.')], noSheet.state);
+  } finally { process.env.SHEET_WEBHOOK_URL = keepSheet; }
+  assert.equal(after.calls.slack.length, 0);
+  // 알림 실패는 'fail'
+  const failed = await run([v9Start, bot(first.reply), request], [text('변경을 확인했어요.')], first.state, { slackOK: false });
+  assert.equal(failed.state.followupReceipts.at(-1).alert, 'fail');
 });
 
 test('접수 뒤 취소 문의는 전달하지 않고 명시적 취소 요청은 한 번만 전달', async () => {

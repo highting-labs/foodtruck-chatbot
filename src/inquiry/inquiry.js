@@ -46,8 +46,10 @@ function cleanState(state) {
   if (Array.isArray(state.asked)) out.asked = state.asked.filter((a) => CONDITIONS.includes(a));
   if (Array.isArray(state.followupReceipts)) {
     const receipts = state.followupReceipts.slice(-100).filter((r) => r && typeof r.key === 'string' && /^[a-f0-9]{32}$/.test(r.key));
+    // 채널 상태: 'ok'·'fail'·'skip'(설정 없음). 예전 기록의 true/false는 ok/fail로(GPT 검수 #235)
+    const ch = (v) => (v === true || v === 'ok' ? 'ok' : v === 'skip' ? 'skip' : 'fail');
     if (receipts.length) out.followupReceipts = receipts.map(({ key, alert, sheet, board }) => ({
-      key, alert: alert === true, sheet: sheet === true, board: board === true,
+      key, alert: ch(alert), sheet: ch(sheet), board: ch(board),
     }));
   }
   // 마지막으로 '전달에 성공한' 정규화 상담 상태(PR #126 코드 검수) — 정해진 칸만, 글자 수 제한·줄바꿈 제거

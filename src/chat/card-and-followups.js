@@ -2,7 +2,7 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { stripCondAsk, CARD_LINE, COND_ASKED, COND_KW, RANGE_LINE, managerCheckAsked, managerLine } = require('./contact-card.js');
 const { gasChanged } = require('./gas-policy.js');
-const { endsWithLeadMark, looksLikeChange, optionDecided, quoteInquiry, proceedIntent, cancellationRequested } = require('./lead-marks.js');
+const { endsWithLeadMark, looksLikeChange, optionDecided, quoteInquiry, proceedIntent, cancellationRequested, receiptOk } = require('./lead-marks.js');
 const { baseName, eaCount, isPortionPriceQuestion, portionRequest } = require('../quote/portion-price.js');
 const { cleanLeadValue } = require('./text-fixes.js');
 const { handleLead } = require('../notification/lead.js');
@@ -175,7 +175,7 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     if (out.delivery) leadDeliveries.push(out.delivery);
     if (out.snap) meta.leadSnap = out.snap;
     if (out.followupReceipt) meta.followupReceipt = out.followupReceipt;
-    const boardHasFollowup = followup?.receipt?.board;
+    const boardHasFollowup = receiptOk(followup?.receipt?.board);
     meta.tools.push({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: out.status, auto: true, delivery: out.delivery, fields: boardHasFollowup ? null : out.fields, ...(out.sameAsSent || boardHasFollowup ? { duplicate: true } : {}) });
     meta.lead = true;
     if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (changeSaid ? 'change' : 'update');

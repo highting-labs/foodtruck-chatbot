@@ -23,7 +23,7 @@ const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js'
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry, resolveStaffFollowup } = require('../src/chat/lead-marks.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -96,7 +96,7 @@ module.exports = async function handler(req, res) {
       if (full.delivery) leadDeliveries.push(full.delivery);
       if (full.snap) meta.leadSnap = full.snap;
       if (full.followupReceipt) meta.followupReceipt = full.followupReceipt;
-      const boardHasFollowup = followup?.receipt?.board;
+      const boardHasFollowup = receiptOk(followup?.receipt?.board);
       meta.tools.push(Object.assign({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: full.status, delivery: full.delivery, fields: boardHasFollowup ? null : full.fields }, leadCapLevel ? { capacity: leadCapLevel } : {}, leadDraftCalls > 1 ? { merged: leadDraftCalls } : {}, full.sameAsSent || full.skippedQuestion || boardHasFollowup ? { duplicate: true, sameAsSent: !!full.sameAsSent } : {}));
       return full;
     };
@@ -313,10 +313,10 @@ module.exports = async function handler(req, res) {
       const vctx = globalThis[Symbol.for('@vercel/request-context')];
       const ctx = vctx && typeof vctx.get === 'function' ? vctx.get() : null;
       let followupReceipt = meta.followupReceipt;
-      if (lstate === 'pending' || followupReceipt && !followupReceipt.board) {
+      if (lstate === 'pending' || followupReceipt && !receiptOk(followupReceipt.board)) {
         // 알림도 시트도 안 된 접수: 상담 기록(보드)에 남았는지 기다려 보고, 그것도 실패면 접수됐다고 하지 않음
         const lg = await logP;
-        if (followupReceipt && (lg?.ok || lg?.skipped)) followupReceipt = { ...followupReceipt, board: true };
+        if (followupReceipt) followupReceipt = { ...followupReceipt, board: channelState(lg?.ok, !!lg?.skipped) };   // 상담 기록 설정 없음(skip)은 성공 아님
         if (lstate === 'pending' && !lg?.ok) {
           await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
           const state = followupReceipt && { type: 'catering', ...inState, followupReceipts: [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt] };

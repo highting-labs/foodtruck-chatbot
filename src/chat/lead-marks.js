@@ -105,17 +105,26 @@ function resolveStaffFollowup(texts, receipts = [], newContact = false) {
     const normalize = (s) => s.replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim();
     const key = createHash('sha256').update(JSON.stringify([normalize(call), normalize(banner), normalize(eventText)])).digest('hex').slice(0, 32);
     const bannerChange = /변경|수정|바꿔|바꾸|교체|change|replace|update/i.test(banner.replace(/“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'/g, ''));
-    return { key, call, banner, bannerChange, receipt: receipts.find((r) => r.key === key) };
+    // 같은 요청인지는 가장 최근 전달 기록과만 비교 — A→B→A처럼 중간에 바뀐 뒤 돌아온 요청은 새 변경으로 전달(GPT 검수 #235)
+    const latest = receipts.at(-1);
+    return { key, call, banner, bannerChange, receipt: latest && latest.key === key ? latest : undefined };
   };
   const current = read(texts.at(-1));
   if (current) return current;
   const lastText = texts.at(-1) || '';
   if (cancellationRequested(lastText) || looksLikeChange(lastText) || proceedIntent(lastText)
     || (optionDecided(lastText) && /현수막|배너|전기|발전기|가스/.test(lastText))) return null;
-  const pending = texts.slice(0, -1).map(read).findLast((r) => r && (r.receipt
-    ? !(r.receipt.alert && r.receipt.sheet && r.receipt.board) : newContact));
+  // 재시도는 가장 최근 요청만(그보다 앞선 요청은 이미 바뀐 것)
+  const last = texts.slice(0, -1).map(read).findLast(Boolean);
+  const pending = last && (last.receipt ? !receiptDone(last.receipt) : newContact) ? last : null;
   return pending && { ...pending, retry: true };
 }
+// 전달 기록의 채널 상태: 'ok'(실제 저장 성공) / 'fail'(실패) / 'skip'(설정 없음·건너뜀). 예전 기록의 true·false도 읽음
+const receiptOk = (v) => v === true || v === 'ok';
+// 끝난 전달: 필수 채널(담당자 알림·보드 상담 기록)은 실제 성공만, 선택 채널(시트)은 성공이거나 설정 없음.
+// 필수 채널이 설정 없음이면 끝난 것으로 보지 않음 — 설정을 고친 뒤 다음 턴에 그 채널만 다시 보냄
+const receiptDone = (r) => !!r && receiptOk(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
+const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
 // 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
@@ -136,3 +145,6 @@ module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;
 module.exports.resolveStaffFollowup = resolveStaffFollowup;
+module.exports.receiptOk = receiptOk;
+module.exports.receiptDone = receiptDone;
+module.exports.channelState = channelState;
