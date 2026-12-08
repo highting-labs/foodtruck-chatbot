@@ -155,13 +155,14 @@ function quickNotice(v, rec, sid) {
   const q = rec.board && rec.board.quote;
   const lead = (rec.board && rec.board.lead) || {};
   return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
-    items: q && Array.isArray(q.items) ? q.items : [], menu: (rec.sheet && rec.sheet.menu) || '', subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
+    items: q && v && v.status === 'ok' && Array.isArray(q.items) ? q.items : [], subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
     needsCheck: !(v && v.status === 'ok'), sessionId: sid });
 }
 
 // 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음
 async function deliver({ v, rec, key, done, sid }) {
   const channels = {};
+  let notice = null;   // 직원 알림 결과(accepted·unknown·failed) — 직원 알림 모드에서만
   const prior = Object.keys(done).filter((c) => done[c] === 'ok');
   // 1) 보드 상담 기록(원본 보존) — 필수 채널
   if (done.board) channels.board = 'ok';
@@ -180,14 +181,20 @@ async function deliver({ v, rec, key, done, sid }) {
   // 앞서 문자로 담당자 알림이 간 신청(문자 사용 설정)은 재시도 때 Slack을 다시 부르지 않음 — 문자가 Slack 대체 경로(아래 sms 분기와 같은 정책)
   if (done.slack) channels.slack = 'ok';
   // 직원 알림톡(또는 임시 짧은 문자)이 켜져 있으면 그것이 담당자 알림 — 영수증 칸 이름(slack)은 호환을 위해 그대로 둠(#263)
-  else if (!done.sms) channels.slack = chState(await (staffNoticeMode() ? sendStaffNotice(quickNotice(v, rec, sid)) : postLead(rec.text)));
+  else if (!done.sms && staffNoticeMode()) {
+    // 접수 여부 불명(시간 초과 등)은 다시 보내지 않도록 성공 칸에 넣고, 응답 notice에 unknown으로 남김(#264 검수)
+    const n = await sendStaffNotice(quickNotice(v, rec, sid));
+    notice = n.state;
+    channels.slack = n.state === 'accepted' || n.state === 'unknown' ? 'ok' : 'fail';
+  }
+  else if (!done.sms) channels.slack = chState(await postLead(rec.text));
   // 응답: 채널 상태 + 실제 성공한 채널만 담은 서버 서명 영수증(재시도 때 이것만 믿음)
   // complete: 필수 채널(담당자 알림·보드 상담 기록) 모두 성공 + 시트는 성공 또는 설정 없음
   const body = (extra) => {
     const receipt = key ? issueReceipt('quick', key, channels) : null;
     // already: 이번 요청에서 새로 보낸 채널 없이 서버 영수증·기록만으로 끝난 신청(화면: "이미 전달했어요")
     const already = isComplete() && Object.keys(channels).every((c) => done[c] === 'ok');
-    return { ...extra, verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(already ? { already: true } : {}), ...(receipt ? { receipt } : {}) };
+    return { ...extra, ...(notice ? { notice } : {}), verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(already ? { already: true } : {}), ...(receipt ? { receipt } : {}) };
   };
   const isComplete = () => (channels.slack === 'ok' || channels.sms === 'ok') && channels.board === 'ok' && (channels.sheet === 'ok' || channels.sheet === 'skip');
   const stored = async () => {
@@ -195,9 +202,16 @@ async function deliver({ v, rec, key, done, sid }) {
     if (channels.board !== 'ok' || channels.sheet === 'fail') await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 시트 ${channels.sheet}${key ? ` / 신청 키 ${key.slice(0, 8)}` : ''}`, sessionId: sid });
   };
   if (channels.slack === 'ok') { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: 'slack' }) }; }
+  // 직원 알림 모드: 예전 문자 경로(손님 정보가 든 알림톡·LMS)는 쓰지 않음. 보드에 저장됐으면 손님에겐 접수됨(담당자는 보드 미처리 목록에서 확인),
+  // 보드 저장도 실패했으면 실패 응답(손님이 다시 누르면 실패한 채널만 다시 보냄)
+  if (staffNoticeMode()) {
+    await smsFail('staff_notice_failed');
+    if (channels.board === 'ok') return { ok: true, complete: false, status: 200, body: body({ ok: true, channel: 'board', reason: 'staff_notice_failed' }) };
+    return { ok: false, complete: false, status: 502, body: body({ ok: false, reason: 'staff_notice_failed' }) };
+  }
   // 기본 Slack 전용: SOLAPI 알림톡/LMS 호출 및 실패 시 문자 대체발송도 하지 않는다.
   if (!smsEnabled()) {
-    const reason = staffNoticeMode() ? 'staff_notice_failed' : channels.slack === 'skip' ? 'slack_lead_not_configured' : channels.slack === 'unknown' ? 'slack_lead_unknown' : 'slack_lead_failed';
+    const reason = channels.slack === 'skip' ? 'slack_lead_not_configured' : channels.slack === 'unknown' ? 'slack_lead_unknown' : 'slack_lead_failed';
     await smsFail(reason);
     return { ok: false, complete: false, status: 502, body: body({ ok: false, reason }) };
   }

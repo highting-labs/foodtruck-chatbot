@@ -1,5 +1,9 @@
-// src/notification/solapi.js — 솔라피(SOLAPI) 메시지 발송 공통(HMAC 서명·성공 판정·실패 사유)
+// src/notification/solapi.js — 솔라피(SOLAPI) 메시지 발송 공통(HMAC 서명·결과 판정·상태 조회)
+// 상태 코드(https://solapi.com/developers/api/msgstatus): 2000 정상 접수, 3000 이통사 접수(리포트 대기), 4000 수신 완료,
+// 그 밖의 1xxx·2xxx·3xxx는 실패(1030·2230 잔액 부족). 2000은 "보냄"이지 "받음"이 아님 → 최종 결과는 lookupStatus로 확인
 const crypto = require('crypto');
+
+const API = 'https://api.solapi.com';
 
 function authHeader(apiKey, apiSecret) {
   const date = new Date().toISOString();
@@ -10,16 +14,17 @@ function authHeader(apiKey, apiSecret) {
 
 // 응답이 늦어도 접수 응답이 묶이지 않게 8초에서 끊음
 async function solapiSend(message, apiKey = process.env.SOLAPI_API_KEY, apiSecret = process.env.SOLAPI_API_SECRET) {
-  const r = await fetch('https://api.solapi.com/messages/v4/send', {
+  const r = await fetch(API + '/messages/v4/send', {
     method: 'POST',
     headers: { Authorization: authHeader(apiKey, apiSecret), 'Content-Type': 'application/json' },
     body: JSON.stringify({ message }),
     signal: AbortSignal.timeout(8000),
   });
-  const result = await r.json().catch(() => ({}));
+  const result = await r.json().catch(() => null);
   return { httpOk: r.ok, status: r.status, result };
 }
 
+// 예전 발송 경로(LEAD_SMS_ENABLED)용 — 그대로 둠
 function isOk(httpOk, result) {
   if (!httpOk) return false;
   const code = result && (result.statusCode || (result.groupInfo && result.groupInfo.status));
@@ -27,11 +32,47 @@ function isOk(httpOk, result) {
   return true;
 }
 
-// 잔액 부족은 따로 구분(충전하면 풀리는 실패 — 장애 알림에 그대로 적음)
-function failReason(result, status) {
-  const msg = String((result && (result.errorMessage || result.message || result.statusMessage)) || '');
-  if (/잔액|balance|point/i.test(msg)) return 'balance_low';
-  return msg ? msg.slice(0, 120) : 'HTTP ' + status;
+const BALANCE = /^(1030|2230)$|잔액|balance|NotEnoughBalance/i;
+const ACCEPTED = new Set(['2000', '3000', '4000']);
+
+/**
+ * 단건 발송 결과 → { state:'accepted'|'failed'|'unknown', messageId?, code?, reason }
+ * - accepted: 솔라피가 메시지 id와 정상 상태 코드(2000·3000·4000)로 받음
+ * - failed: 거절이 확실(오류 코드·다른 상태 코드) — 잔액 부족은 balance_low
+ * - unknown: 응답이 없거나 해석할 수 없음(시간 초과·서버 오류·빈 응답) — 실제로 나갔을 수 있으므로 자동으로 다시 보내지 않음
+ */
+function classify(sent) {
+  if (!sent || sent.error) return { state: 'unknown', reason: sent && sent.error ? 'no_response' : 'no_response' };
+  const { httpOk, status, result } = sent;
+  if (status >= 500 || !result || typeof result !== 'object') return { state: 'unknown', reason: 'HTTP ' + status };
+  const code = String(result.statusCode || result.errorCode || '');
+  const msg = String(result.statusMessage || result.errorMessage || result.message || '');
+  if (httpOk && ACCEPTED.has(code) && result.messageId) return { state: 'accepted', messageId: String(result.messageId), code };
+  if (BALANCE.test(code) || BALANCE.test(msg)) return { state: 'failed', code, reason: 'balance_low' };
+  return { state: 'failed', code, reason: (code ? code + ' ' : '') + (msg ? msg.slice(0, 100) : 'HTTP ' + status) };
 }
 
-module.exports = { solapiSend, isOk, failReason };
+async function sendOne(message) {
+  try { return classify(await solapiSend(message)); }
+  catch (e) { return { state: 'unknown', reason: String((e && e.name) || 'error') }; }
+}
+
+/** 보낸 메시지의 최종 결과 조회 → { [messageId]: 'delivered'|'pending'|'failed' } (조회 실패면 빈 객체) */
+async function lookupStatus(messageIds) {
+  const ids = (messageIds || []).filter(Boolean).slice(0, 100);
+  if (!ids.length) return {};
+  try {
+    const q = new URLSearchParams({ messageIds: JSON.stringify(ids), limit: String(ids.length) });
+    const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    const list = (j && j.messageList) || {};
+    const out = {};
+    for (const [id, m] of Object.entries(list)) {
+      const c = String((m && m.statusCode) || '');
+      out[id] = c === '4000' ? 'delivered' : c === '2000' || c === '3000' ? 'pending' : 'failed';
+    }
+    return out;
+  } catch { return {}; }
+}
+
+module.exports = { solapiSend, isOk, classify, sendOne, lookupStatus };

@@ -7,7 +7,7 @@ const { sendLeadAlert } = require('./lead-notify.js');
 const { buildNotice } = require('./staff-notice.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
-const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState, alertDone } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
@@ -474,9 +474,11 @@ async function handleLead(input, ctx = {}) {
 
   // 직원 알림톡용 짧은 내용(개인정보 없음, #263). 보낼지 말지는 위의 기존 전달 판단 그대로
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', region: p.region,
-    items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [], menu: p.menu,
+    items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
     subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId });
-  const res = receiptOk(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'), notice);
+  const res = alertDone(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'), notice);
+  // 직원 알림 접수 여부 불명(시간 초과 등): 실제로 나갔을 수 있어 다시 보내지 않음 — 손님에겐 "접수됨"까지만, 보드에 'unknown'으로 남김(#264 검수)
+  const unknownAlert = !res.ok && res.state === 'unknown';
 
   // 구글시트에도 영구 기록(문자를 놓쳐도 리드를 잃지 않기 위함). 시트 칸은 Apps Script에 고정돼 있어 음료 구성은 note에 붙임
   const sheet = receiptOk(receipt?.sheet) ? { ok: true } : await logLead({
@@ -489,7 +491,7 @@ async function handleLead(input, ctx = {}) {
     datetime: sheetSafe(when ? when + (ctx.dateNote || '') : p.datetime),
     note: sheetSafe([inqT && `[${inquiry.LABEL[inqT]} 문의] ${inquiry.slotLines(inqT, p.inquirySlots).join(' · ')}`, drinkWarn && '[음료 구성 확인 필요]', xSaid.length && `[추가 요청 메뉴] ${xSaid.join(', ')}`, isChange && `[변경 요청${nth ? ` ${nth}차` : ''}] ${p.changes}`, progress && '[진행 의사]', followup?.call && `손님이 말한 통화 시간: ${p.callTime}`, p.note, p.drinkChoice && `음료 구성: ${p.drinkChoice}`].filter(Boolean).join(' / ')),
   });
-  const delivery = { alert: res.ok ? 'ok' : 'fail', channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
+  const delivery = { alert: res.ok ? 'ok' : unknownAlert ? 'unknown' : 'fail', ...(res.messageIds?.length ? { messageIds: res.messageIds } : {}), channel: res.channel || (res.ok ? 'sms' : undefined), sheet: sheet.ok ? 'ok' : sheet.skipped ? 'skip' : 'fail' };
   if (delivery.sheet === 'fail') console.warn('sheet log failed:', sheet.status || sheet.error || 'error');
   // 문자·슬랙이 안 나가면 담당자가 접수를 모름 → 장애 채널로 바로 알림(손님 이름·번호는 빼고). 시트 기록 결과도 같이 적음
   if (!res.ok) await alertFailure('sms', { where: '챗봇 접수', reason: `${res.reason || '-'} / 구글 시트 기록: ${delivery.sheet === 'ok' ? '됨' : delivery.sheet === 'skip' ? '설정 없음' : '실패'}`, sessionId: ctx.sessionId, summary: [p.menu, p.region, isChange ? '변경 요청' : p.isUpdate ? '추가 정보' : '신규'].filter(Boolean).join(' · ') });
@@ -518,14 +520,15 @@ async function handleLead(input, ctx = {}) {
   const kind = p.isUpdate ? (isChange || change ? 'change' : 'update') : 'new';
   // 채널별 성공·실패·설정 없음을 따로 남김(GPT 검수 #235: 설정 없음·건너뜀을 성공으로 보지 않음). 보드는 상담 기록 저장 결과로 api/chat.js가 채움
   const followupReceipt = followup && { key: followup.key,
-    alert: channelState(res.ok, /not_configured|env_missing/.test(res.reason || '')),
+    alert: unknownAlert ? 'unknown' : channelState(res.ok, /not_configured|env_missing/.test(res.reason || '')),
     sheet: channelState(sheet.ok, !!sheet.skipped),
     board: receiptOk(receipt?.board) ? 'ok' : 'fail' };
   const tracked = followupReceipt ? { followupReceipt } : {};
 
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
-  return res.ok
-    ? { status: 'submitted', message: '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
+  // 접수 여부 불명은 장부상 '보낸 것'으로 둠(다시 보내지 않음). 손님에겐 접수까지만 말함
+  return res.ok || unknownAlert
+    ? { status: 'submitted', message: unknownAlert ? '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"고 하지 말고 "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.' : '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
     : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields, kind, ...tracked };   // 전달 실패: 성공한 견적 상태는 갱신하지 않음
 }
 

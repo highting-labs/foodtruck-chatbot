@@ -40,7 +40,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { calls.model++; calls.bodies.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
-    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text ?? body.message); return solapi === 'ok' ? json(200, { statusCode: '2000' }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text ?? body.message); if (solapi === 'timeout') throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); return solapi === 'ok' ? json(200, { statusCode: '2000', messageId: 'M' + calls.sms.length }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
     if (u === 'https://slack.test/lead') { calls.slackLead.push(body.text); return json(slackLead === 'ok' ? 200 : 500, {}); }
     if (u === 'https://slack.test/quote') { calls.slackQuote.push(body.text); return json(200, {}); }
     if (u === 'https://sheet.test/hook') { calls.sheet.push(body); return json(sheet === 'ok' ? 200 : 500, {}); }
@@ -1315,7 +1315,7 @@ test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 �
 });
 
 // ───────── #263 직원 알림톡: Slack 없이 담당자 알림·전달 상태·개인정보 제외·중복 방지 ─────────
-test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패', async () => {
+test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패, 응답 불명은 재발송 0, 예전 문자 설정이 켜져도 손님 정보 문자 없음', async () => {
   const keep = { ...process.env };
   Object.assign(process.env, { STAFF_NOTIFY: 'alimtalk', STAFF_ALERT_TO: '010-0000-0901', KAKAO_PFID: 'pf-test', STAFF_TPL_NEW: 'tpl-new', STAFF_TPL_CHANGE: 'tpl-change', STAFF_TPL_PROCEED: 'tpl-proceed', BOARD_URL: 'https://board.test' });
   try {
@@ -1325,11 +1325,11 @@ test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락�
     assert.equal(sent.calls.sms.length, 1, '알림톡 1건');
     const m = sent.calls.sms[0];
     assert.equal(m.kakaoOptions.templateId, 'tpl-new');
-    assert.equal(m.kakaoOptions.disableSms, true, '실패해도 문자 대체 발송 안 함');
+    assert.equal(m.kakaoOptions.disableSms, false, '알림톡 최종 실패 시 솔라피 문자 대체(제공자 한 곳)');
     assert.equal(m.to, '01000000901');
     const v = m.kakaoOptions.variables;
     assert.equal(v['#{상담}'], 'aaaaaaaa-1111-2222-3333-444444444444');
-    assert.equal(v['#{지역}'], '강남구');
+    assert.equal(v['#{지역}'], '강남', '지역 목록의 지명만');
     assert.equal(v["#{메뉴}"], "베이직세트(커피음료 7종) 200잔");
     assert.ok(v["#{금액}"].endsWith("원(부가세 별도)"), v["#{금액}"]);
     const all = JSON.stringify(m);
@@ -1345,5 +1345,21 @@ test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락�
     assert.equal(poor.calls.sms.length, 1);
     assert.ok(poor.calls.chatlog.length >= 1, '상담 기록 보존');
     assert.notEqual(poor.body.state?.dlv?.lead, 'sent', '실패는 전달 성공으로 남기지 않음');
+    // 응답 불명(시간 초과): 손님에겐 접수까지만, 같은 요청 반복에도 다시 보내지 않음(실제로 나갔을 수 있음)
+    const T = U('12월 22일 베이직세트 200잔 강남구 견적이요. 010-5555-0199');
+    const slow = await run({ messages: [T], solapi: 'timeout', sessionId: 'cccccccc-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(slow.calls.sms.length, 1);
+    assert.equal(slow.leads[0].delivery.alert, 'unknown', '보드 기록에 접수 불명으로 남김');
+    assert.match(lastLine(slow.reply), /접수/, '손님 답 표시는 접수');
+    const slow2 = await run({ messages: [T, A(slow.reply), T], state: slow.body.state, solapi: 'ok', sessionId: 'cccccccc-1111-2222-3333-444444444444',
+      script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구', isUpdate: true }), text('이미 접수됐어요.')] });
+    assert.equal(slow2.calls.sms.length, 0, '응답 불명 뒤 반복 요청에 재발송 없음');
+    // 예전 문자 설정(LEAD_SMS_ENABLED)이 켜져 있어도 직원 알림 모드에선 손님 정보 문자를 보내지 않음
+    process.env.LEAD_SMS_ENABLED = 'true';
+    const legacy = await run({ messages: [U('12월 23일 베이직세트 200잔 강남구 견적이요. 010-5555-0199')], solapi: 'fail', sessionId: 'dddddddd-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(legacy.calls.sms.length, 1, '직원 알림 1건만(예전 문자 경로 없음)');
+    assert.ok(!JSON.stringify(legacy.calls.sms).includes('5555') && !JSON.stringify(legacy.calls.sms).includes('홍길동'));
   } finally { for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k]; Object.assign(process.env, keep); }
 });
