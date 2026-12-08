@@ -110,7 +110,8 @@ function readMultiSite(texts,data) {
     if(actual && p.servingsPerSite!==null) {ctx.servingsPerSite=p.servingsPerSite;ctx.servingUnit=p.servingUnit;}
     const q=perSiteQuantity(t);
     if(q) {ctx.servingsPerSite=q.n;ctx.servingUnit=q.unit;}
-    else if(/(?:장소|지점|현장|곳|인분|잔|수량)[^.!?\n]{0,12}(?:미정|모르|몰라|확인\s*중)/.test(t)){ctx.servingsPerSite=null;ctx.servingUnit=null;}
+    // "총 45곳인지 확인 중"은 장소 수 확인이지 수량 확인이 아님 — 장소당 수량 유지(#222 GPT 재검수)
+    else if(!hypo&&/(?:장소|지점|현장|곳|인분|잔|수량)[^.!?\n]{0,12}(?:미정|모르|몰라|확인\s*중)/.test(t)){ctx.servingsPerSite=null;ctx.servingUnit=null;}
     // 한 권역이라 명시한 경우에만 공통 출장비를 적용한다. 지역별 섞인 조건은 담당자 확인.
     const reg=regionFrom(t,data);
     if(reg){ctx.region=reg.region;ctx.mixed=reg.mixed;}

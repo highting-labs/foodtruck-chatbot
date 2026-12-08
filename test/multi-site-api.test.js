@@ -308,6 +308,12 @@ test('#222 GPT 재검수 재현: 일부 조건의 "총 N곳"·부분 보유·가
   assert.ok(!ifReply.state.snap || ifReply.state.snap.total==='26600000');
   const checking=await (await setup('010-0000-0290'))('총 45곳인지 확인 중이에요.');
   assert.doesNotMatch(checking.reply,/45곳 기준/,'확인 중인 수는 확정하지 않음');
+  // 장소 수 확인 중이지 수량 확인 중이 아님 — 장소당 200잔·금액·전달 상태 그대로(GPT 재검수)
+  for(const r of [ifReply,checking]){
+    assert.doesNotMatch(r.reply,/24,500,000|최소 음식값|장소별 인분 미정/);
+    assert.ok(!r.state.snap||r.state.snap.total==='26600000',JSON.stringify(r.state.snap&&r.state.snap.total));
+    for(const c of r.calls.leads) assert.doesNotMatch(JSON.stringify(c),/24,500,000|24500000|장소별 인분 미정|45곳/,'가정·확인 중 수량이 실제 변경으로 전달되지 않음');
+  }
 });
 
 test('#222 v10 TC-06 변형: 전체 수와 일부 조건을 한 번에 말해도 전체 수, "늘어서 총 N곳"도 전체 수',async(t)=>{
