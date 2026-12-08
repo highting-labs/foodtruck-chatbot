@@ -726,14 +726,18 @@ const quickStore={ get(){ try{ return JSON.parse(sessionStorage.getItem('quickSe
   set(m){ try{ sessionStorage.setItem('quickSend2', JSON.stringify(m)); }catch(e){} } };
 try{ sessionStorage.removeItem('quickSend'); }catch(e){}   // 예전 형식(입력 원문을 키로 저장) 지움
 async function quickFp(quick){
-  try{ const b=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(Object.assign({},quick,{sid:''}))));
+  // 본견적은 상담 번호를 빼고 내용만(같은 내용 = 같은 신청), 추가 정보는 부모 견적의 상담 번호까지(다른 견적의 같은 추가 정보는 다른 신청)
+  try{ const b=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(Object.assign({},quick,quick.kind==='extra'?{}:{sid:''}))));
     return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,32); }catch(e){ return ''; }
 }
 function quickPrune(m, now){ const o={}; Object.keys(m||{}).filter(k=>m[k]&&now-m[k].at>=0&&now-m[k].at<QUICK_TTL).sort((a,b)=>m[b].at-m[a].at).slice(0,QUICK_MAX).forEach(k=>{ o[k]=m[k]; }); return o; }
-async function sendQuick(quick){
+// opt.fresh: 손님이 '새 견적으로 다시 신청'을 눌렀을 때 — 앞 기록을 쓰지 않고 새 상담 번호로 새 신청
+// 돌려주는 sid: 실제로 쓴 상담 번호(같은 신청 재시도면 처음 번호) — 추가 정보는 이 번호로 보내야 같은 상담에 붙음
+async function sendQuick(quick, opt){
+  const fresh=!!(opt&&opt.fresh);
   const fp=await quickFp(quick), now=Date.now(), lock=fp||quick.sid;
   if(quickBusy.has(lock)) return {ok:false, busy:true};   // 보내는 중 연속 클릭
-  const prev=fp?quickPrune(quickStore.get(), now)[fp]:null;
+  const prev=fp&&!fresh?quickPrune(quickStore.get(), now)[fp]:null;
   if(prev) quick.sid=prev.sid;
   const body={quick}; if(prev&&prev.receipt) body.retry={receipt:prev.receipt};
   const save=(x)=>{ if(!fp) return; const m=quickStore.get(); m[fp]=x; quickStore.set(quickPrune(m, Date.now())); };
@@ -743,25 +747,40 @@ async function sendQuick(quick){
   try{
     const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({}));
-    if(r.status===400&&d.reason==='invalid_contact') return {ok:false, contact:true};
+    if(r.status===400&&d.reason==='invalid_contact') return {ok:false, contact:true, sid:quick.sid};
     if(d.receipt) save({sid:quick.sid, receipt:d.receipt, at:first});
-    return r.ok&&d.ok ? {ok:true, d, again:!!d.already} : {ok:false, d};
-  }catch(e){ return {ok:false, net:true}; }
+    return r.ok&&d.ok ? {ok:true, d, again:!!(d.already||d.duplicate), sid:quick.sid} : {ok:false, d, sid:quick.sid};
+  }catch(e){ return {ok:false, net:true, sid:quick.sid}; }
   finally{ quickBusy.delete(lock); }
 }
-// [quick-send:end]
-async function sendOwnerAlert(quick){
+// onSid: 실제로 쓴 상담 번호를 화면(추가 정보 보내기)에 알려 줌. 이미 전달된 같은 신청이면 새 신청 버튼을 보여 줌(명시적 새 접수)
+async function sendOwnerAlert(quick, opt){
   const el=document.getElementById('sendStatus');
   if(el) el.innerHTML='⏳ 담당자에게 전달 중...';
-  const r=await sendQuick(quick);
-  if(!el) return;
-  if(r.again) el.innerHTML='✅ 담당자에게 이미 전달했어요';
+  const r=await sendQuick(quick, opt);
+  if(r.sid&&opt&&opt.onSid) opt.onSid(r.sid);
+  if(!el) return r;
+  if(r.again){
+    el.innerHTML='✅ 담당자에게 이미 전달했어요 <button type="button" class="qfresh" style="margin-left:6px;font-size:13px">새 견적으로 다시 신청</button>';
+    const b=el.querySelector('.qfresh');
+    if(b) b.onclick=function(){ this.disabled=true; sendOwnerAlert(Object.assign({},quick,{sid:quickSid()}), {fresh:true, onSid:opt&&opt.onSid}); };
+  }
   else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&(r.d.verify==='mismatch'||r.d.verify==='review')?'<br><span style="font-weight:400">담당자가 최신 메뉴판·행사 조건으로 금액을 다시 확인해 드려요.</span>':'');
   else if(r.busy) el.innerHTML='⏳ 담당자에게 전달 중...';
   else if(r.contact) el.innerHTML='⚠️ 담당자명과 연락처를 다시 확인해 주세요.';
   else if(r.net) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.';
   else el.innerHTML='⚠️ 전송이 확인되지 않았어요. 잠시 후 다시 누르시거나 전화('+COMPANY_PHONE+')로 문의해 주세요.';
+  return r;
 }
+// 견적 한 건의 전송 흐름: 본견적을 보내고, 추가 정보는 본견적 전송이 끝난 뒤 그 견적이 실제로 쓴 상담 번호로 보냄
+// (같은 내용 재계산·새로고침 뒤 재시도면 처음 상담 번호, '새 견적으로 다시 신청'이면 새 번호)
+function quickFlow(quote){
+  let sid=quote.sid;
+  const opt={onSid:function(x){ sid=x; }};
+  const sent=sendOwnerAlert(quote, opt);
+  return { sent, sid:function(){ return sid; }, sendExtra:function(extra){ return sent.then(function(){ return sendQuick(Object.assign({kind:'extra'}, extra, {sid:sid})); }); } };
+}
+// [quick-send:end]
 
 document.getElementById('calc').onclick=()=>{
  try{
@@ -875,20 +894,20 @@ document.getElementById('calc').onclick=()=>{
     <div class="omsg" id="oMsg"></div>
   </div>`;
   box.scrollIntoView({behavior:'smooth'});
-  const qSid=quickSid();   // 이 신청 한 건 — 아래 '추가 정보'도 같은 번호로 보드에 합쳐짐
   document.getElementById('oGo').onclick=function(){
     const dt=document.getElementById('oDate').value, pay=document.getElementById('oPay').value,
           addr=document.getElementById('oAddr').value.trim(), mail=document.getElementById('oMail').value.trim(), msg=document.getElementById('oMsg');
     if(!dt&&!pay&&!addr&&!mail){ msg.style.color='var(--tomato-deep)'; msg.textContent='하나 이상 적어 주세요'; return; }
     if(mail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)){ msg.style.color='var(--tomato-deep)'; msg.textContent='이메일 주소를 확인해 주세요'; document.getElementById('oMail').focus(); return; }
     const btn=this; btn.disabled=true; msg.style.color='var(--muted)'; msg.textContent='⏳ 보내는 중...';
-    sendQuick({kind:'extra', sid:qSid, contact:{name:cname, phone:cphone}, eventDate:dt, payMethod:pay, address:addr, email:mail}).then(function(r){
+    flow.sendExtra({contact:{name:cname, phone:cphone}, eventDate:dt, payMethod:pay, address:addr, email:mail}).then(function(r){
       if(r.ok){ msg.style.color='var(--ok)'; msg.textContent='✅ 전달했어요 — 담당자가 견적서를 준비해 연락드릴게요'; }
       else if(r.busy){ return; }
       else { btn.disabled=false; msg.style.color='var(--tomato-deep)'; msg.textContent=r.net?'⚠️ 전송 실패 — 네트워크 확인 후 다시 눌러 주세요.':'⚠️ 전송이 확인되지 않았어요. 잠시 후 다시 눌러 주세요.'; }
     });
   };
-  sendOwnerAlert(Object.assign({kind:'quote', sid:qSid, claimedSubtotal:subtotal}, quickInput));
+  // 이 신청 한 건 — 아래 '추가 정보'도 본견적이 실제로 쓴 상담 번호로 보드에 합쳐짐
+  const flow=quickFlow(Object.assign({kind:'quote', sid:quickSid(), claimedSubtotal:subtotal}, quickInput));
  }catch(err){
   const eb=document.getElementById('result'); eb.style.display='block';
   eb.innerHTML='<div class="flagcard"><h3>⚠️ 잠시 오류가 났어요</h3><p>'+(err&&err.message?err.message:String(err))+'</p><p style="margin-top:6px;font-size:12px;color:var(--muted)">이 메시지를 캡처해 알려주시면 바로 고쳐드릴게요.</p></div>';

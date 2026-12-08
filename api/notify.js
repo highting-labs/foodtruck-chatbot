@@ -167,7 +167,9 @@ async function deliver({ v, rec, key, done, sid }) {
   // 2) 구글 시트(선택 채널 — 설정 없으면 skip)
   channels.sheet = done.sheet ? 'ok' : chState(await logLead(rec.sheet).catch(() => ({ ok: false })));
   // 3) 담당자 알림(Slack) — 접수 성공 판단 기준
-  channels.slack = done.slack ? 'ok' : chState(await postLead(rec.text));
+  // 앞서 문자로 담당자 알림이 간 신청(문자 사용 설정)은 재시도 때 Slack을 다시 부르지 않음 — 문자가 Slack 대체 경로(아래 sms 분기와 같은 정책)
+  if (done.slack) channels.slack = 'ok';
+  else if (!done.sms) channels.slack = chState(await postLead(rec.text));
   // 응답: 채널 상태 + 실제 성공한 채널만 담은 서버 서명 영수증(재시도 때 이것만 믿음)
   // complete: 필수 채널(담당자 알림·보드 상담 기록) 모두 성공 + 시트는 성공 또는 설정 없음
   const body = (extra) => {

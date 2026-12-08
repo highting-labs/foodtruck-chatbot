@@ -106,9 +106,11 @@ function verifyQuick(q, data, now = Date.now()) {
 
 // 같은 신청인지(재시도·연속 클릭) — 상담 번호(sid)와 '실제로 전달할 서버 명세 전체'(Slack 글·시트 줄·보드 기록:
 // 검증 상태·사유·손님 원문·서버 계산 금액·단가 포함)로 만든 키. 내용이 하나라도 다르면 다른 키(GPT 재검수 #252)
+// 메뉴판 조회 시각(menuAt)은 감사용 기록일 뿐 — 5분 캐시가 다시 조회돼 시각만 바뀐 같은 신청은 같은 키(가격·검증 상태가 바뀌면 명세가 달라져 다른 키)
 function requestKey(v) {
   const rec = buildRecord(v, { retry: false });
-  return crypto.createHash('sha256').update(JSON.stringify([v.kind, v.sid, rec.text, rec.sheet, rec.board])).digest('hex').slice(0, 32);
+  const board = rec.board && rec.board.quote ? { ...rec.board, quote: { ...rec.board.quote, menuAt: undefined } } : rec.board;
+  return crypto.createHash('sha256').update(JSON.stringify([v.kind, v.sid, rec.text, rec.sheet, board])).digest('hex').slice(0, 32);
 }
 
 const hours = (v) => QuoteCalc.serveHours(v.input.startH, v.input.endH);

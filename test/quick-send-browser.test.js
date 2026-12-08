@@ -31,10 +31,15 @@ global.fetch = async (url, opt = {}) => {
 
 // 화면 한 탭: 저장소는 탭이 살아 있는 동안(새로고침 포함) 유지
 function tab(store = new Map()) {
-  let now = Date.now();
+  let now = Date.now(), n = 0;
+  // 화면의 전송 상태 칸(sendStatus)만 흉내 — 안내 글과 '새 견적으로 다시 신청' 버튼
+  const status = { innerHTML: '', btn: { disabled: false, onclick: null }, querySelector(sel) { return sel === '.qfresh' && this.innerHTML.includes('qfresh') ? this.btn : null; } };
   const ctx = {
     crypto: globalThis.crypto, TextEncoder, JSON, Object, Array, Uint8Array, Math, Promise,
     Date: { now: () => now },
+    document: { getElementById: (id) => (id === 'sendStatus' ? status : null) },
+    status, COMPANY_PHONE: '1877-6901',
+    quickSid: () => `quick-browser-n${String(++n).padStart(4, '0')}`,
     sessionStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
     sent: [],
     fetch: async (u, opt) => {
@@ -47,8 +52,8 @@ function tab(store = new Map()) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(block + '\nthis.sendQuick = sendQuick;', ctx);
-  return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), later: (ms) => { now += ms; }, reload: () => tab(store) };
+  vm.runInContext(block + '\nthis.sendQuick = sendQuick; this.quickFlow = quickFlow;', ctx);
+  return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), flow: (q) => ctx.quickFlow(JSON.parse(JSON.stringify(q))), later: (ms) => { now += ms; }, reload: () => tab(store) };
 }
 
 let base;
@@ -124,4 +129,53 @@ test('#252 화면: 10분이 지나면 같은 내용도 새 신청(새 상담 번
   assert.equal(t.ctx.sent[1].quick.sid, 'quick-browser-0009');
   for (let i = 0; i < 25; i++) await t.send({ ...base, items: [{ ...base.items[0], qty: 300 + i + 1 }], sid: `quick-browser-1${String(i).padStart(3, '0')}` });
   assert.ok(Object.keys(JSON.parse(t.store.get('quickSend2'))).length <= 20);
+});
+
+// ───────── #252 GPT·Codex 3차: 실제 화면 연결(본견적 → 새로고침·재계산 → 추가 정보) ─────────
+const boardSids = () => calls.board.map((b) => b.p_rows[0].session_id);
+const EXTRA = { contact: { name: '시험회사', phone: PHONE }, eventDate: '2026-12-24', payMethod: '세금계산서', address: '', email: '' };
+
+test('#252 화면 연결: 새로고침 뒤 같은 견적을 다시 계산해도 추가 정보는 처음 상담 번호로 — 본견적과 같은 상담에 붙음', async () => {
+  const t = tab();
+  const f1 = t.flow({ ...base, sid: 'quick-browser-c001' });
+  await f1.sent;
+  handler._reset();
+  const t2 = t.reload();
+  const f2 = t2.flow({ ...base, sid: 'quick-browser-c002' });   // 계산 버튼을 다시 눌러 새 번호가 만들어져도
+  const r = await f2.sendExtra(EXTRA);
+  assert.equal(f2.sid(), 'quick-browser-c001');
+  assert.equal(r.ok, true);
+  assert.equal(t2.ctx.sent[1].quick.kind, 'extra');
+  assert.equal(t2.ctx.sent[1].quick.sid, 'quick-browser-c001');
+  assert.deepEqual([...new Set(boardSids())], ['quick-browser-c001'], '본견적·추가 정보 모두 한 상담');
+  assert.equal(calls.slack.length, 2, '본견적 1 + 추가 정보 1');
+});
+
+test('#252 화면 연결: 서로 다른 견적 두 건에 같은 추가 정보를 보내도 각각의 상담으로 전달(앞 견적 기록으로 끝내지 않음)', async () => {
+  const t = tab();
+  const a = t.flow({ ...base, sid: 'quick-browser-d001' });
+  const ra = await a.sendExtra(EXTRA);
+  const b = t.flow({ ...base, items: [{ ...base.items[0], qty: 400 }], sid: 'quick-browser-d002' });
+  const rb = await b.sendExtra(EXTRA);
+  assert.equal(ra.ok && rb.ok, true);
+  assert.equal(rb.again, false);
+  assert.equal(t.ctx.sent[3].quick.sid, 'quick-browser-d002');
+  assert.equal(calls.slack.length, 4);
+  assert.deepEqual([...new Set(boardSids())].sort(), ['quick-browser-d001', 'quick-browser-d002']);
+});
+
+test('#252 화면 연결: 이미 전달된 같은 견적이면 "새 견적으로 다시 신청" 버튼 — 누르면 새 상담 번호로 새 신청, 추가 정보도 새 번호', async () => {
+  const t = tab();
+  await t.flow({ ...base, sid: 'quick-browser-e001' }).sent;
+  const again = t.flow({ ...base, sid: 'quick-browser-e002' });
+  const r = await again.sent;
+  assert.equal(r.again, true);
+  assert.match(t.ctx.status.innerHTML, /새 견적으로 다시 신청/);
+  assert.equal(calls.slack.length, 1);
+  t.ctx.status.btn.onclick.call(t.ctx.status.btn);
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(calls.slack.length, 2, '새 신청은 담당자에게 다시 전달');
+  const fresh = t.ctx.sent[t.ctx.sent.length - 1].quick;
+  assert.match(fresh.sid, /^quick-browser-n\d+$/);
+  assert.equal(fresh.sid, again.sid(), '추가 정보도 새 상담 번호로');
 });

@@ -346,3 +346,30 @@ test('#252 GPT 재검수: 보드만 실패 뒤 재시도로 보드 저장 — �
   assert.equal(c.body.already, true);
   assert.equal(c.calls.slack.length + c.calls.board.length + c.calls.sheet.length, 0);
 });
+
+test('#252 GPT·Codex 3차: 메뉴판이 다시 조회돼 시각만 바뀐 같은 신청은 같은 키 — 가격이 바뀌면 다른 키', () => {
+  const { verifyQuick, requestKey } = require('../src/quote/quick-verify.js');
+  const q = { ...base, claimedSubtotal: serverSubtotal(base) };
+  const t1 = new Date(Date.now() - 60000).toISOString(), t2 = new Date().toISOString();
+  const a = verifyQuick(q, { ...D, source: 'live', at: t1 }), b = verifyQuick(q, { ...D, source: 'live', at: t2 });
+  assert.equal(a.status, 'verified');
+  assert.equal(requestKey(a), requestKey(b));
+  const pricier = { ...D, source: 'live', at: t2, menus: D.menus.map((m) => (m.name === BASIC.name ? { ...m, price: m.price + 100 } : m)) };
+  assert.notEqual(requestKey(verifyQuick(q, pricier)), requestKey(a));
+});
+
+test('#252 GPT 3차: 문자 사용 설정에서 앞서 문자로 알림이 간 신청은 재시도 때 Slack을 다시 부르지 않음', async () => {
+  const { issueReceipt } = require('../src/notification/delivery-receipt.js');
+  const q = { ...base, claimedSubtotal: serverSubtotal(base) };
+  mode.board = 'fail';
+  const a = await send({ quick: q });
+  const receipt = issueReceipt('quick', a.body.key, { sms: 'ok', sheet: 'ok' });   // 앞 요청: 문자 성공·시트 성공·보드 실패(서버가 낸 영수증)
+  mode = {}; handler._reset();
+  process.env.LEAD_SMS_ENABLED = 'true';
+  try {
+    const b = await send({ quick: q, retry: { receipt } });
+    assert.equal(b.calls.slack.length, 0, '문자가 대체 경로 — Slack 재호출 없음');
+    assert.equal(b.calls.board.length, 1);
+    assert.equal(b.body.complete, true);
+  } finally { delete process.env.LEAD_SMS_ENABLED; }
+});
