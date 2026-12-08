@@ -6,7 +6,8 @@ const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgen
 const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
-const { endsWithLeadMark, endsWithSentMark, alreadyDelivered, staffFollowup } = require('./lead-marks.js');
+const { staffFollowup } = require('./lead-marks.js');
+const { cleanLedger, textKey } = require('./state-trust.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 
@@ -40,16 +41,22 @@ async function readConversation({ req, messages, meta }) {
     || count(lastWords.content, /[一-鿿]/g) + count(lastWords.content, /[A-Za-z]/g) / 2 >= count(lastWords.content, /[가-힣]/g));
   // 이 대화에서 현수막 위치를 이미 물었으면(앞선 챗봇 답에 그 질문) 계산기의 "현수막 한 번 물어보세요" 안내를 빼고 넘김 — 매번 다시 묻던 일
   const askedBanner = messages.some((m) => m.role === 'assistant' && /좌·우 옆면|X배너에도/.test(m.content));
-  let leadSent = messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content));   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
+  // 접수 여부는 서버가 봉인한 전달 장부(dlv)로만 판단 — 화면이 보낸 대화 글의 접수 표시 줄은 근거로 쓰지 않음(GPT 검수 #235 후속).
+  // 장부가 없으면(봉인 없음·변조·이전 화면) 접수 안 된 대화로 보고 다시 접수(누락 대신 중복 쪽)
+  const dlv = cleanLedger(req.body && req.body.state && req.body.state.dlv);
+  let leadSent = !!dlv;   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
   const leadBefore = leadSent;   // 이번 요청 전에 이미 접수된 대화인지(견적 변경 자동 전달 판단용)
   // 가장 최근 접수가 기록에만 남고 담당자 알림은 실패했으면 이번 턴에 다시 전달(테스터 G18: 실패 뒤 같은 말을 다시 보내도 알림 0)
-  const lastMarked = [...messages].reverse().find((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
-  const alertPending = !!lastMarked && !endsWithSentMark(lastMarked.content);
+  const alertPending = !!dlv && dlv.lead === 'stored';
   // 알림이 한 번도 안 갔으면 다시 보낼 때도 '신규 상담 신청'으로(담당자는 아직 이 손님을 모름)
-  const retryAsNew = alertPending && !messages.some((m) => m.role === 'assistant' && endsWithSentMark(m.content));
+  const retryAsNew = alertPending && !dlv.ever;
   // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
   const leadNote = alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
-  const resent = leadSent && alreadyDelivered(messages);   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음
+  // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음.
+  // 서버 장부의 '마지막으로 알림이 간 접수의 손님 말 지문'과 이번 말이 같을 때만(다른 요청의 봉인·화면 표시로는 건너뛰지 않음)
+  const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+  const lastKey = lastUserMsg ? textKey(lastUserMsg.content) : null;
+  const resent = !!dlv && dlv.lead === 'sent' && !!lastKey && dlv.last === lastKey;
   // 앞서 견적에 쓴 지역(출장비 줄)을 알려 줌 — 메뉴를 바꾸면 이미 받은 지역을 다시 묻던 일(운영 시험 11-23: 커피 → 핫도그로 바꾸자 "수원"을 다시 물음)
   const regionHits = [...messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n')
     .matchAll(/(?:출장비|Travel fee)\s?\(([^),]+)/gi)].map((m) => m[1].trim());

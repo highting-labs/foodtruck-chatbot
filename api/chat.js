@@ -36,6 +36,7 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
+const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -44,7 +45,22 @@ module.exports = async function handler(req, res) {
   }
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
-  const sendJson = res.json.bind(res);
+  // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
+  const sid0 = req.body && req.body.sessionId;
+  const opened = openChatState(req.body && req.body.state, sid0);
+  if (req.body && req.body.state !== undefined) req.body.state = opened;
+  const prevLedger = opened && opened.dlv;
+  const run = { tools: null };   // 이번 요청 도구 기록(meta.tools) — 접수 결과를 장부에 반영
+  const sendSealed = res.json.bind(res);
+  const sendJson = (body) => {
+    if (!body || typeof body !== 'object') return sendSealed(body);
+    // 전달 장부: 이번 요청에서 서버가 실제로 보낸 접수 결과로 갱신(답 글의 표시 줄은 보지 않음 — 번호 후처리 등이 글을 바꿔도 결과 기준),
+    // 어느 응답 경로든(최소 주문 안내처럼 상태 없이 끝나는 경로 포함) 잃지 않게 실어 보냄
+    const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk) : cleanLedger(prevLedger);
+    let state = body.state;
+    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
+    return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);
+  };
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
@@ -79,6 +95,7 @@ module.exports = async function handler(req, res) {
 
     const convo = [...messages];
     const meta = { tools: [] };   // 이번 답에서 쓴 도구 요약 → 대화 기록에 같이 남김
+    run.tools = meta.tools;
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
     const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;

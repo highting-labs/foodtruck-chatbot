@@ -127,20 +127,10 @@ const receiptDone = (r) => !!r && receiptOk(r.alert) && receiptOk(r.board) && (r
 const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
-// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
-// (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
+// 같은 말인지 비교용 정규화(공백·문장부호 제거). 같은 말 재전송 판단은 서버 전달 장부로(src/chat/state-trust.js, #235 후속)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
-function alreadyDelivered(messages) {
-  const lastIdx = messages.map((m) => m.role).lastIndexOf('user');
-  if (lastIdx < 0) return false;
-  const key = sameText(messages[lastIdx].content);
-  if (key.length < 10) return false;
-  const receipt = messages.slice(0, lastIdx).findLastIndex((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
-  if (receipt < 1 || !endsWithSentMark(messages[receipt].content)) return false;
-  return messages[receipt - 1].role === 'user' && sameText(messages[receipt - 1].content) === key;
-}
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;
