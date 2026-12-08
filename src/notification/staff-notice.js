@@ -70,7 +70,7 @@ function buildNotice(o = {}) {
     '#{확인}': o.needsCheck ? '필요' : '없음',
   };
   const link = boardLink(o.sessionId);
-  const text = [`[푸드트럭하우스] ${KIND[kind]} 1건`, `${at} 접수`, `행사일 ${vars['#{행사일}']} · 지역 ${vars['#{지역}']}`, `메뉴 ${vars['#{메뉴}']}`, `예상 공급가 ${vars['#{금액}']}`, `담당자 확인 ${vars['#{확인}']}`, link || '보드 챗봇 상담에서 확인'].join('\n');
+  const text = [`[푸드트럭하우스] ${KIND[kind]} 1건`, `${at} 접수`, `행사일 ${vars['#{행사일}']} · 지역 ${vars['#{지역}']}`, `메뉴 ${vars['#{메뉴}']}`, `예상 공급가 ${vars['#{금액}']}`, `추가 확인 ${vars['#{확인}']}`, link || '보드 챗봇 상담에서 확인'].join('\n');
   return { kind, vars, link, chat: chatParam(o.sessionId), text };
 }
 
