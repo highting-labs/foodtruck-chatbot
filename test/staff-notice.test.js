@@ -53,7 +53,7 @@ test('#264 최종 결과 조회: 4000 수신 완료 / 2000·3000 대기 / 그 �
   const real = global.fetch, log = [];
   try {
     global.fetch = fakeFetch(res(200, { messageList: { A: { statusCode: '4000' }, B: { statusCode: '3000' }, C: { statusCode: '3104' } } }), log);
-    assert.deepEqual(await lookupStatus(['A', 'B', 'C']), { A: 'delivered', B: 'pending', C: 'failed' });
+    { const st = await lookupStatus(['A', 'B', 'C']); assert.deepEqual([st.A.state, st.B.state, st.C.state], ['delivered', 'pending', 'failed']); }
     assert.match(log[0].url, /^https:\/\/api\.solapi\.com\/messages\/v4\/list\?messageIds=/);
     global.fetch = async () => { throw new Error('down'); };
     assert.deepEqual(await lookupStatus(['A']), {});
@@ -78,7 +78,28 @@ test('#264 발송: 꺼짐이면 0건, 알림톡은 종류별 템플릿·제공�
     // 임시 짧은 문자
     process.env.BOARD_URL = 'https://board.test'; process.env.STAFF_NOTIFY = 'lms'; log.length = 0;
     const s = await sendStaffNotice(n);
-    assert.equal(s.state, 'accepted'); assert.equal(log[0].body.message.type, 'LMS'); assert.match(log[0].body.message.text, /고객 진행 요청 1건/); assert.equal(log[0].body.message.kakaoOptions, undefined);
+    assert.equal(s.state, 'accepted'); assert.equal(s.channel, 'lms'); assert.equal(log[0].body.message.type, 'LMS'); assert.equal(log[0].body.message.kakaoOptions, undefined);
+    assert.equal(log[0].body.message.text, '[푸드트럭] 고객 진행 요청\n날짜 확인 강남\n베이직세트(커피음료 7종) 200잔\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222');
+  } finally { global.fetch = real; }
+}));
+
+test('#264 문자 바이트: 바로가기가 있으면 90바이트 초과 → LMS, 링크 없으면 SMS 가능(EUC-KR 기준 한글 2·영문 1)', withEnv({ BOARD_URL: 'https://foodtruck-board.vercel.app' }, () => {
+  const { smsBytes, textType } = require('../src/notification/staff-notice.js');
+  const n = buildNotice({ kind: 'new', eventDate: '2026-12-24', region: '강남구', items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], sessionId: 'aaaaaaaa-1111-2222-3333-444444444444' });
+  assert.equal(n.text, '[푸드트럭] 신규 상담\n12/24 강남\n베이직세트(커피음료 7종) 200잔\nhttps://foodtruck-board.vercel.app/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444');
+  assert.equal(smsBytes(n.text), 150); assert.equal(textType(n.text), 'LMS');
+  const noLink = n.text.split('\n').slice(0, 3).join('\n');
+  assert.equal(smsBytes(noLink), 62); assert.equal(textType(noLink), 'SMS');
+}));
+
+test('#264 여러 수신자: 같은 번호 1번, 일부 성공이면 접수(재발송 안 함)·실패 수 기록, 잘못된 번호는 제외', withEnv({ STAFF_NOTIFY: 'lms', STAFF_ALERT_TO: '010-0000-0901,010-0000-0902,01000000901,12345' }, async () => {
+  const real = global.fetch;
+  try {
+    const log = [];
+    global.fetch = fakeFetch(() => (log.length === 1 ? res(200, { statusCode: '2000', messageId: 'M1' }) : res(200, { statusCode: '3104', statusMessage: '카카오톡 미사용자', messageId: 'M2' })), log);
+    const r = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
+    assert.equal(log.length, 2, '중복 번호·잘못된 번호 제외');
+    assert.deepEqual([r.state, r.accepted, r.failed, r.ok], ['accepted', 1, 1, true]);
   } finally { global.fetch = real; }
 }));
 

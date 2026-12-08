@@ -57,7 +57,10 @@ async function sendOne(message) {
   catch (e) { return { state: 'unknown', reason: String((e && e.name) || 'error') }; }
 }
 
-/** 보낸 메시지의 최종 결과 조회 → { [messageId]: 'delivered'|'pending'|'failed' } (조회 실패면 빈 객체) */
+/**
+ * 보낸 메시지의 최종 결과 조회(GET /messages/v4/list) → { [messageId]: { state:'delivered'|'pending'|'failed', code, reason, replaced, replacedType } }
+ * 조회 실패면 빈 객체. replaced: 알림톡 실패로 솔라피가 문자로 대신 보냈는지(replacement·replacements — 실제 응답은 실발송 시험에서 확인)
+ */
 async function lookupStatus(messageIds) {
   const ids = (messageIds || []).filter(Boolean).slice(0, 100);
   if (!ids.length) return {};
@@ -69,7 +72,10 @@ async function lookupStatus(messageIds) {
     const out = {};
     for (const [id, m] of Object.entries(list)) {
       const c = String((m && m.statusCode) || '');
-      out[id] = c === '4000' ? 'delivered' : c === '2000' || c === '3000' ? 'pending' : 'failed';
+      const replaced = !!(m && (m.replacement === true || (Array.isArray(m.replacements) && m.replacements.length)));
+      out[id] = { state: c === '4000' ? 'delivered' : c === '2000' || c === '3000' ? 'pending' : 'failed', code: c,
+        ...(c !== '4000' && c !== '2000' && c !== '3000' ? { reason: (BALANCE.test(c) ? 'balance_low' : String((m && m.reason) || c).slice(0, 120)) } : {}),
+        replaced, ...(replaced && m.type ? { replacedType: String(m.type) } : {}) };
     }
     return out;
   } catch { return {}; }

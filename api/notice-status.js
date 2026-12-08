@@ -1,0 +1,28 @@
+// api/notice-status.js — 직원 알림 최종 결과 확인(Vercel Cron, 5분마다), #264
+// 솔라피가 접수(2000·3000)만 한 알림을 메시지 id로 다시 조회해 수신 완료·실패·문자 대체 여부를 보드 DB(staff_notices)에 반영.
+// 기록이 DB에 있어 서버 재시작·인스턴스가 바뀌어도 이어서 확인함. 4시간(48회) 안에 결과가 안 나오면 unknown(담당자 확인)으로 닫음.
+// 호출 조건: Authorization: Bearer <CRON_SECRET>(Vercel Cron이 자동으로 붙임). CRON_SECRET이 없으면 아무도 못 부름.
+// 응답에는 건수만(메시지 id·번호·상담 id 없음)
+const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js');
+const { lookupStatus } = require('../src/notification/solapi.js');
+
+const MAX_CHECKS = 48;
+
+module.exports = async function handler(req, res) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ ok: false });
+  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET) return res.status(200).json({ ok: true, checked: 0, skipped: 'solapi_not_configured' });
+  const due = await dueNotices(50);
+  if (!due.length) return res.status(200).json({ ok: true, checked: 0 });
+  const found = await lookupStatus(due.map((d) => d.message_id));
+  const rows = due.map((d) => {
+    const r = found[d.message_id];
+    const tries = (Number(d.check_count) || 0) + 1;
+    if (r && r.state !== 'pending') return { notice_key: d.notice_key, final_state: r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low', replaced: r.replaced, replaced_type: r.replacedType || null };
+    if (tries >= MAX_CHECKS) return { notice_key: d.notice_key, final_state: 'unknown', status_code: (r && r.code) || null, fail_reason: 'status_timeout' };
+    return { notice_key: d.notice_key, final_state: 'pending', status_code: (r && r.code) || null };
+  });
+  await updateNotices(rows);
+  const count = (s) => rows.filter((x) => x.final_state === s).length;
+  return res.status(200).json({ ok: true, checked: rows.length, delivered: count('delivered'), failed: count('failed'), pending: count('pending'), unknown: count('unknown') });
+};

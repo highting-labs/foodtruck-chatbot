@@ -128,6 +128,8 @@ const receiptOk = (v) => v === true || v === 'ok';
 // 필수 채널이 설정 없음이면 끝난 것으로 보지 않음 — 설정을 고친 뒤 다음 턴에 그 채널만 다시 보냄
 // 담당자 알림 'unknown'(접수 여부 불명)도 다시 보내지 않음 — 중복 발송 방지(#264 검수)
 const alertDone = (v) => receiptOk(v) || v === 'unknown';
+// 이번 접수가 보드 저장까지 확인돼야 하는지: 알림·시트 모두 실패(pending)했거나, 직원 알림 모드(짧은 알림이라 상세는 보드에만 있음)면 접수가 있을 때 항상(#264)
+const boardRequired = (lstate) => lstate === 'pending' || (!!lstate && require('../notification/staff-notice.js').staffNoticeMode());
 const receiptDone = (r) => !!r && alertDone(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
 const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
@@ -143,4 +145,5 @@ module.exports.resolveStaffFollowup = resolveStaffFollowup;
 module.exports.receiptOk = receiptOk;
 module.exports.receiptDone = receiptDone;
 module.exports.alertDone = alertDone;
+module.exports.boardRequired = boardRequired;
 module.exports.channelState = channelState;

@@ -7,7 +7,9 @@
 // 넣지 않는 것: 손님이 쓴 글 그대로(이름·전화·이메일·주소·메뉴 설명·대화). 검증 못 한 값은 "확인 필요"
 // 환경변수: SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, STAFF_ALERT_TO(담당자 번호 — 처음엔 1명),
 //   알림톡이면 KAKAO_PFID + STAFF_TPL_NEW / STAFF_TPL_CHANGE / STAFF_TPL_PROCEED, 바로가기 BOARD_URL(https 주소, 경로 없이)
+const crypto = require('crypto');
 const { sendOne } = require('./solapi.js');
+const { addNotices } = require('../integrations/notice-log.js');
 const { REGION_KEYWORDS } = require('../quote/quote-engine.js');
 
 const KIND = { new: '신규 상담', change: '상담 변경 요청', proceed: '고객 진행 요청' };
@@ -70,9 +72,16 @@ function buildNotice(o = {}) {
     '#{확인}': o.needsCheck ? '필요' : '없음',
   };
   const link = boardLink(o.sessionId);
-  const text = [`[푸드트럭하우스] ${KIND[kind]} 1건`, `${at} 접수`, `행사일 ${vars['#{행사일}']} · 지역 ${vars['#{지역}']}`, `메뉴 ${vars['#{메뉴}']}`, `예상 공급가 ${vars['#{금액}']}`, `추가 확인 ${vars['#{확인}']}`, link || '보드 챗봇 상담에서 확인'].join('\n');
-  return { kind, vars, link, chat: chatParam(o.sessionId), text };
+  // 임시 문자: 짧게(종류·날짜·지역·대표 메뉴·바로가기). 날짜는 M/D
+  const d = vars['#{행사일}'] === CHECK ? '날짜 확인' : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  const text = [`[푸드트럭] ${KIND[kind]}`, `${d} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'], link || '보드에서 확인'].join('\n');
+  const sid = String(o.sessionId || '');
+  return { kind, vars, link, chat: chatParam(sid), text, sessionId: /^[A-Za-z0-9_-]{8,64}$/.test(sid) ? sid : '', source: o.source === 'quick' ? 'quick' : 'chat' };
 }
+
+// 문자 바이트(솔라피·통신사 기준 EUC-KR: 영문·숫자·기호 1, 한글 등 2). 90바이트 이하면 SMS, 넘으면 LMS
+const smsBytes = (s) => [...String(s)].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 1 : 2), 0);
+const textType = (s) => (smsBytes(s) <= 90 ? 'SMS' : 'LMS');
 
 // 수신자: 쉼표로 여러 명 가능하지만 처음엔 1명. 같은 번호는 한 번만
 const recipients = () => [...new Set(String(process.env.STAFF_ALERT_TO || '').split(',').map((x) => x.replace(/\D/g, '')).filter((x) => /^01\d{8,9}$/.test(x)))];
@@ -84,27 +93,52 @@ const recipients = () => [...new Set(String(process.env.STAFF_ALERT_TO || '').sp
 async function sendStaffNotice(notice) {
   const mode = staffNoticeMode();
   if (!mode) return { ok: false, state: 'off', reason: 'staff_notify_off' };
+  // 발송 기록(보드 DB staff_notices) — 수신자별 1행. 보내기 전 설정 오류도 1행(recipient_no 0)으로 남겨 보드가 실패를 보게 함
+  const row = (i, r, channel) => ({ notice_key: crypto.randomUUID(), session_id: notice.sessionId || null, source: notice.source || 'chat', lead_kind: notice.kind, channel, recipient_no: i,
+    message_id: r.messageId || null, accept_state: r.state, final_state: r.state === 'accepted' ? (r.code === '4000' ? 'delivered' : 'pending') : r.state,
+    status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low' });
+  const stop = async (reason, channel) => { await addNotices([row(0, { state: 'failed', reason }, channel)]); return { ok: false, state: 'failed', channel: mode, reason }; };
   const from = String(process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
   const to = recipients();
-  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET || !from || !to.length) return { ok: false, state: 'failed', channel: mode, reason: 'env_missing' };
+  const type = textType(notice.text);
+  const channel = mode === 'alimtalk' ? 'alimtalk' : type.toLowerCase();
+  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET || !from || !to.length) return stop('env_missing', channel);
   let base;
   if (mode === 'alimtalk') {
     const pfId = String(process.env.KAKAO_PFID || '').trim();
     const templateId = String(process.env[TPL_ENV[notice.kind]] || '').trim();
-    if (!pfId || !templateId) return { ok: false, state: 'failed', channel: mode, reason: 'env_missing' };
+    if (!pfId || !templateId) return stop('env_missing', channel);
     // 버튼 주소의 상담 id는 변수(템플릿 버튼: https://<보드 주소>/index.html?chat=#{상담}). 보드 주소가 없으면 보내지 않음
-    if (!notice.link) return { ok: false, state: 'failed', channel: mode, reason: 'board_link_missing' };
+    if (!notice.link) return stop('board_link_missing', channel);
     // disableSms:false — 알림톡이 최종 실패하면 솔라피가 문자로 대신 보냄(대체 문자 비용은 실패 때만)
     base = { kakaoOptions: { pfId, templateId, variables: { ...notice.vars, '#{상담}': notice.chat }, disableSms: false } };
   } else {
-    base = { type: 'LMS', subject: '푸드트럭 상담 알림', text: notice.text };
+    base = type === 'SMS' ? { type, text: notice.text } : { type, subject: '푸드트럭 상담', text: notice.text };
   }
   const results = [];
   for (const n of to) results.push(await sendOne({ to: n, from, ...base }));
+  await addNotices(results.map((r, i) => row(i + 1, r, channel)));
   const acc = results.filter((r) => r.state === 'accepted'), unk = results.filter((r) => r.state === 'unknown'), fail = results.filter((r) => r.state === 'failed');
   const state = acc.length ? 'accepted' : unk.length ? 'unknown' : 'failed';
-  return { ok: state === 'accepted', state, channel: mode, messageIds: acc.map((r) => r.messageId), accepted: acc.length, failed: fail.length, unknown: unk.length,
+  return { ok: state === 'accepted', state, channel, messageIds: acc.map((r) => r.messageId), accepted: acc.length, failed: fail.length, unknown: unk.length,
     ...(state !== 'accepted' || fail.length || unk.length ? { reason: (fail[0] || unk[0] || {}).reason || 'send_failed' } : {}) };
 }
 
-module.exports = { buildNotice, sendStaffNotice, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu };
+// Slack 없는 운영 장애 알림(손님에게 오류 답·접수 저장 실패 등) — 직원 번호로 짧은 문자. 손님 정보 없음.
+// 같은 종류는 인스턴스당 10분에 1건만(장애가 이어져도 문자 폭주·비용 방지)
+const lastOps = new Map();
+async function sendOpsAlert(kind, where, now = Date.now()) {
+  if (!staffNoticeMode()) return { ok: false, state: 'off' };
+  if (now - (lastOps.get(kind) || 0) < 10 * 60 * 1000) return { ok: false, state: 'throttled' };
+  const from = String(process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
+  const to = recipients();
+  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET || !from || !to.length) return { ok: false, state: 'failed', reason: 'env_missing' };
+  lastOps.set(kind, now);
+  const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
+  const text = [`[푸드트럭 챗봇 장애] ${String(where || '-').slice(0, 30)}`, /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
+  const results = [];
+  for (const n of to) results.push(await sendOne({ to: n, from, type: textType(text), ...(textType(text) === 'LMS' ? { subject: '챗봇 장애' } : {}), text }));
+  return { ok: results.some((r) => r.state === 'accepted'), state: results.some((r) => r.state === 'accepted') ? 'accepted' : 'failed' };
+}
+
+module.exports = { buildNotice, sendStaffNotice, sendOpsAlert, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType };

@@ -518,6 +518,8 @@ async function handleLead(input, ctx = {}) {
     ...(followup?.call ? { callTime: p.callTime } : {}),
   };
   const kind = p.isUpdate ? (isChange || change ? 'change' : 'update') : 'new';
+  // 보드 연동 계약(docs/integrations/board-notice-contract.md): 접수 종류·직원 알림 종류를 전달 결과에 같이 남김(#264)
+  delivery.kind = kind; delivery.notice = notice.kind;
   // 채널별 성공·실패·설정 없음을 따로 남김(GPT 검수 #235: 설정 없음·건너뜀을 성공으로 보지 않음). 보드는 상담 기록 저장 결과로 api/chat.js가 채움
   const followupReceipt = followup && { key: followup.key,
     alert: unknownAlert ? 'unknown' : channelState(res.ok, /not_configured|env_missing/.test(res.reason || '')),

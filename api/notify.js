@@ -156,7 +156,7 @@ function quickNotice(v, rec, sid) {
   const lead = (rec.board && rec.board.lead) || {};
   return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
     items: q && v && v.status === 'ok' && Array.isArray(q.items) ? q.items : [], subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
-    needsCheck: !(v && v.status === 'ok'), sessionId: sid });
+    needsCheck: !(v && v.status === 'ok'), sessionId: sid, source: 'quick' });
 }
 
 // 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음

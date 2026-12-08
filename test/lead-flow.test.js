@@ -551,7 +551,7 @@ test('정상 번호로 접수: 문자 1건·시트 1건·"전달됐어요" 표�
   assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
   assert.match(r.calls.sms[0], /견적: 800,000원/);
   assert.equal(r.leads.length, 1);
-  assert.deepEqual(r.leads[0].delivery, { alert: 'ok', channel: 'sms', sheet: 'ok' });
+  assert.deepEqual(r.leads[0].delivery, { alert: 'ok', channel: 'sms', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'delivered');
   assert.equal(r.leads[0].fields.said.phone, '010-5555-0199');
   assert.equal(r.leads[0].fields.computed.subtotal, 800000);
@@ -1061,7 +1061,7 @@ test('문자 실패 + 슬랙 접수 채널 성공: 전달된 것으로 봄', asy
 test('문자·슬랙 알림 실패 + 시트 기록 성공: "전달됐어요" 대신 "확인 후 연락", 장애 알림에는 손님 번호 없음', async () => {
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail' });
   assert.equal(lastLine(r.reply), MARK_STORED);
-  assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok' });
+  assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'stored');
   assert.equal(r.calls.slackQuote.length, 1);
   assert.match(r.calls.slackQuote[0], /접수 문자 발송 실패/);

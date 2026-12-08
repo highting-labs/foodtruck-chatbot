@@ -30,7 +30,7 @@ const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js'
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState, boardRequired } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -387,11 +387,11 @@ module.exports = async function handler(req, res) {
       const vctx = globalThis[Symbol.for('@vercel/request-context')];
       const ctx = vctx && typeof vctx.get === 'function' ? vctx.get() : null;
       let followupReceipt = meta.followupReceipt;
-      if (lstate === 'pending' || followupReceipt && !receiptOk(followupReceipt.board)) {
+      if (boardRequired(lstate) || followupReceipt && !receiptOk(followupReceipt.board)) {
         // 알림도 시트도 안 된 접수: 상담 기록(보드)에 남았는지 기다려 보고, 그것도 실패면 접수됐다고 하지 않음
         const lg = await logP;
         if (followupReceipt) followupReceipt = { ...followupReceipt, board: channelState(lg?.ok, !!lg?.skipped) };   // 상담 기록 설정 없음(skip)은 성공 아님
-        if (lstate === 'pending' && !lg?.ok) {
+        if (boardRequired(lstate) && !lg?.ok) {
           await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
           const state = followupReceipt && { type: 'catering', ...inState, followupReceipts: [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt] };
           return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, ...(state ? { state } : {}) });
@@ -424,7 +424,7 @@ module.exports = async function handler(req, res) {
       const doneReply = done + '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
       // 이 경로는 상담 기록이 빠져 있었음 — 접수가 보드에 안 보이던 일. 기록하고, 알림·시트가 모두 실패했으면 기록 결과까지 보고 안내
       const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply: doneReply, meta: Object.assign(meta, { usage, fallback: true, leadState: lstate }) }).catch(() => ({ ok: false }));
-      if (lstate === 'pending' && (!lg || !lg.ok)) {
+      if (boardRequired(lstate) && (!lg || !lg.ok)) {
         await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
         return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, leadFailed: true });
       }
