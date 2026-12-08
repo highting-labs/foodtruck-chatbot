@@ -258,7 +258,7 @@ test('#222 v10 TC-06: "발전기가 있는 곳이 10곳"은 일부 조건(35곳 
   assert.equal(partial.state.snap.total,'28350000','일부 장소 자체 발전기 → 전체 대여 기준·담당자 조정(TC-05와 같음)');
   for(const c of partial.calls.leads) assert.doesNotMatch(String(c.text||c.menu||''),/(^|\s)10곳 ·|7,600,000/);
   assert.match(partial.calls.leads.find(c=>c.text).text,/메뉴\/인분: 35곳/);
-  assert.match(partial.calls.leads.find(c=>c.text).text,/10곳 고객 자체 발전기 준비/);
+  assert.match(partial.calls.leads.find(c=>c.text).text,/10곳 발전기 보유\(손님 말\)[^\n]*담당자 확인/,'보유는 고객 준비 확정이 아님 — 담당자 확인');
   const grown=await turn('장소가 10곳 늘어서 45곳이에요.');
   assert.match(grown.reply,/45곳 기준 \*\*약 36,450,000원/);
   assert.equal(grown.state.snap.total,'36450000');
@@ -276,6 +276,38 @@ test('#222 v10 TC-06: "발전기가 있는 곳이 10곳"은 일부 조건(35곳 
   assert.match(gas.calls.leads.find(c=>c.text).text,/가스 사용 불가[^\n]*확인 필요/);
   // 시트도 같은 장소 수
   for(const r of [partial,grown,power,gas]) assert.ok(r.calls.leads.some(c=>!c.text&&/\d+곳/.test(JSON.stringify(c))),'시트 전달');
+});
+
+test('#222 GPT 재검수 재현: 일부 조건의 "총 N곳"·부분 보유·가정 수는 전체 장소 수를 바꾸지 않음',async(t)=>{
+  // 35곳 · 모든 장소 전기 불가 · 모두 발전기 직접 준비(26,600,000)에서 시작
+  const setup=async(phone)=>{
+    const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: '+phone)];
+    let current=await run(t,history);
+    for(const say of ['모든 장소 전기 사용 불가입니다','모두 발전기 직접 준비할게요']){
+      history.push({role:'assistant',content:current.reply},user(say));
+      current=await run(t,history,{state:current.state});
+    }
+    assert.equal(current.state.snap.total,'26600000');
+    return async(say)=>{ history.push({role:'assistant',content:current.reply},user(say)); return run(t,history,{state:current.state}); };
+  };
+  const held=await (await setup('010-0000-0295'))('발전기가 있는 곳이 총 10곳이에요.');
+  assert.match(held.reply,/35곳 기준 \*\*약 28,350,000원/,'"총 10곳"은 일부 조건 — 35곳 유지, 대여 기준');
+  assert.doesNotMatch(held.reply,/10곳 기준|8,100,000/);
+  const power=await (await setup('010-0000-0294'))('총 10곳만 전기 사용이 가능해요.');
+  assert.match(power.reply,/35곳 기준/,'"총 10곳만 전기 가능"은 일부 조건');
+  assert.doesNotMatch(power.reply,/10곳 기준|7,600,000/);
+  const both=await (await setup('010-0000-0293'))('전체 45곳 중 총 10곳만 전기 가능해요.');
+  assert.match(both.reply,/45곳 기준/,'"전체 45곳 중"은 전체 수');
+  const part=await (await setup('010-0000-0292'))('전체 35곳 중 10곳만 발전기가 있어요.');
+  assert.match(part.reply,/35곳 기준 \*\*약 28,350,000원/,'부분 보유 → 전체 자체 준비 해제, 대여 기준');
+  assert.match(part.reply,/사용 가능 여부/);
+  assert.match(part.calls.leads.find(c=>c.text).text,/10곳 발전기 보유\(손님 말\)[^\n]*담당자 확인/);
+  const askIf=await setup('010-0000-0291');
+  const ifReply=await askIf('45곳이면 얼마예요?');
+  assert.doesNotMatch(ifReply.reply,/45곳 기준/,'가정 수는 확정하지 않음');
+  assert.ok(!ifReply.state.snap || ifReply.state.snap.total==='26600000');
+  const checking=await (await setup('010-0000-0290'))('총 45곳인지 확인 중이에요.');
+  assert.doesNotMatch(checking.reply,/45곳 기준/,'확인 중인 수는 확정하지 않음');
 });
 
 test('#222 v10 TC-06 변형: 전체 수와 일부 조건을 한 번에 말해도 전체 수, "늘어서 총 N곳"도 전체 수',async(t)=>{
