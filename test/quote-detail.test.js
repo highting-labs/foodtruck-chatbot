@@ -790,3 +790,23 @@ test('v9: 같은 턴의 최종 계산이 최소 미달이면 앞선 가격을 �
   const logged = turn.tools.find((t) => t.name === 'submit_lead');
   assert.equal(logged.fields.computed.status, 'below_minimum');
 });
+
+test('#113 v10 TC-04b 재현: 비교 계산이 실패한 뒤 "이 견적으로 진행"은 확인 없이 이전 견적으로 진행 전달하지 않음', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const ask = [v9Start, bot(first.reply), user('프리미엄세트 300잔으로 계산한 견적도 보여주세요.')];
+  const cmp = await run(ask, [calculate({ items: [MENU('없는메뉴세트', 300)], region: '용인', startTime: '12:00' }), text('프리미엄세트는 메뉴판에서 확인이 필요해요. 어떤 메뉴를 말씀하신 건지 알려 주시겠어요?')], first.state);
+  assert.equal(cmp.calls.slack.length + cmp.calls.sheet.length, 0, '실패한 비교는 전달 안 함');
+  const h = [...ask, bot(cmp.reply), user('이 견적으로 진행해 주세요.')];
+  for (const script of [[v9Coffee(400), lead({ isUpdate: true }), text('기존 400잔 견적으로 진행할게요.')], [lead({ isUpdate: true, note: '진행 의사' }), text('진행할게요.')], [text('네, 진행할게요.')]]) {
+    const go = await run(h, script, cmp.state);
+    assert.equal(go.calls.slack.length + go.calls.sheet.length, 0, '손님이 어느 견적인지 확인하기 전에는 진행 전달 0건: ' + (go.calls.slack[0] || '').slice(0, 300));
+    assert.match(go.reply, /메뉴와 수량을 한 번 더/);
+  }
+  // 확인 질문 뒤 손님이 메뉴·수량을 말하고 그대로 계산되면 한 번 전달
+  const hold = await run(h, [text('진행할게요.')], cmp.state);
+  const h2 = [...h, bot(hold.reply), user('간편세트 커피 300잔으로 진행해 주세요.')];
+  const ok = await run(h2, [v9Coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], hold.state);
+  assert.equal(ok.calls.slack.length, 1);
+  assert.match(ok.calls.slack[0], /300잔/);
+  assert.match(ok.calls.slack[0], /1,090,000/);
+});

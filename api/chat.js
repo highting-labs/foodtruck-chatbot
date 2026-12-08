@@ -406,6 +406,7 @@ module.exports = async function handler(req, res) {
       { const lastText = (lastUser && lastUser.content) || '';
         const okIn = previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
         if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); if (sealed) outState.cmp = sealed; }
+        else if (previewOnly && calcs.length) outState.cmp = { bad: true };   // 비교 계산이 실패한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 재검수 TC-04b)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
