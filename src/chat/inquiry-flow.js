@@ -14,6 +14,7 @@ const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
+const { stripCasePhotos, wrapCaseFor } = require('./case-photos.js');
 const menuSource = require('../menu/menu-source.js');   // 시험에서 바꿔 끼울 수 있게 모듈째로
 
 // 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
@@ -165,6 +166,14 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
         if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }   // 연락처 칸 안내는 맨 끝 그대로
         reply = [body, PROCESS_BLOCK[lang], tail].filter(Boolean).join('\n\n');
         meta.popupProcess = true;
+      }
+      // 랩핑 차량 사례 사진(이슈 #135): 손님이 사례·사진을 보고 싶어 하거나 랩핑을 처음 말하면. 모델이 쓴 사진 줄은 뺌. 한국어 손님만
+      { const st = stripCasePhotos(reply); if (st !== reply) { reply = st; meta.casePhotoStrip = true; } }
+      const wc = lang === 'ko' ? wrapCaseFor({ lastText, prevBot }) : '';
+      if (wc) {
+        let body = reply, tail = '';
+        if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }
+        reply = [body, wc, tail].filter(Boolean).join('\n\n'); meta.wrapCase = true;
       }
       // 담당 매니저 연락처·소개서 링크(운영 설정에 있을 때만) — 한 대화에 한 번
       const pb = popupBlock(lang);

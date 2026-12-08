@@ -50,7 +50,7 @@ test('#134: 실내(강당) 행사면 모델이 옵션을 빠뜨려도 실내부�
   assert.match(r.sys, /실내 진행이에요/);
   assert.match(r.sys, /엘리베이터·카트\(구르마\)/);
   assert.match(r.sys, /확약하지 말고/);
-  assert.match(r.sys, /사례 사진은 준비돼 있지 않으니/);
+  assert.match(r.sys, /실내부스 사례 사진은 서버가 붙이니/);   // 12-08 사례 사진 받음(#134)
   const sms = r.calls.sms[0];
   assert.match(sms, /- 실내부스 1회: 150,000원/);
   assert.match(sms, /⚠ 실내 행사 — 진행 가능 여부 담당자 확인/);

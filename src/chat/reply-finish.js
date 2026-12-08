@@ -10,6 +10,7 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
+const { stripCasePhotos, indoorCaseFor } = require('./case-photos.js');
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
@@ -143,6 +144,16 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
     if (!english && /\*\*(합계|Total)/.test(reply) && !reply.includes(SITE_MARK) && !messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(SITE_MARK))) {
       reply += '\n\n' + SITE_LINE; meta.siteLine = true;
     }
+  }
+  // 실내부스 진행 사례 사진(이슈 #134): 실내부스 비용이 들어간 견적을 처음 보여 줄 때 한 번, 손님이 실내 사례·사진을 보여 달라고 할 때. 모델이 쓴 사진 줄은 뺌
+  {
+    const stripped = stripCasePhotos(reply);
+    if (stripped !== reply) { reply = stripped; meta.casePhotoStrip = true; }
+    const ok = (calcs || []).filter((c) => c && c.status === 'ok').pop();
+    const booth = !!(ok && Number((ok.costs || {}).실내부스) > 0);
+    const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+    const block = inqType === 'catering' && !english ? indoorCaseFor({ lastText: lastUserText, prevBot, indoorSaid: booth }) : '';
+    if (block) { reply += '\n\n' + block; meta.indoorCase = true; }
   }
   // 현수막 적용 예시 사진(이슈 #88): 서버가 붙이는 시점을 정함 — 처음 항목별 견적을 보여 줄 때 한 번, 손님이 현수막 디자인·종류를 물을 때.
   // 이미 보여 준 대화에서 수량·시간만 바꾸면 다시 붙이지 않음(모델이 붙였어도 뺌). 케이터링 상담만, 한국어 손님만
