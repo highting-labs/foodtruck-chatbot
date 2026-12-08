@@ -40,7 +40,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { calls.model++; calls.bodies.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
-    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return solapi === 'ok' ? json(200, { statusCode: '2000' }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text ?? body.message); return solapi === 'ok' ? json(200, { statusCode: '2000' }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
     if (u === 'https://slack.test/lead') { calls.slackLead.push(body.text); return json(slackLead === 'ok' ? 200 : 500, {}); }
     if (u === 'https://slack.test/quote') { calls.slackQuote.push(body.text); return json(200, {}); }
     if (u === 'https://sheet.test/hook') { calls.sheet.push(body); return json(sheet === 'ok' ? 200 : 500, {}); }
@@ -1312,4 +1312,38 @@ test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 �
   // 다음 요청: 기록만 남은 접수 → 다시 보냄(유실 방지)
   const next = await run({ messages: [...msgs, A(fail.reply), U('연락처는 010-5555-0199예요')], state: fail.body.state, script: [text('확인했어요.')] });
   assert.equal(next.calls.sms.length, 1);
+});
+
+// ───────── #263 직원 알림톡: Slack 없이 담당자 알림·전달 상태·개인정보 제외·중복 방지 ─────────
+test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패', async () => {
+  const keep = { ...process.env };
+  Object.assign(process.env, { STAFF_NOTIFY: 'alimtalk', STAFF_ALERT_TO: '010-0000-0901', KAKAO_PFID: 'pf-test', STAFF_TPL_NEW: 'tpl-new', STAFF_TPL_CHANGE: 'tpl-change', STAFF_TPL_PROCEED: 'tpl-proceed', BOARD_URL: 'https://board.test' });
+  try {
+    const sent = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], slackLead: 'ok', sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', email: 'a@b.co', address: '강남구 역삼로 123', region: '강남구', eventDate: '2026-12-20', menu: '베이직세트 200잔' }), text('전달했어요.')] });
+    assert.equal(sent.calls.slackLead.length, 0, 'Slack을 부르지 않음');
+    assert.equal(sent.calls.sms.length, 1, '알림톡 1건');
+    const m = sent.calls.sms[0];
+    assert.equal(m.kakaoOptions.templateId, 'tpl-new');
+    assert.equal(m.kakaoOptions.disableSms, true, '실패해도 문자 대체 발송 안 함');
+    assert.equal(m.to, '01000000901');
+    const v = m.kakaoOptions.variables;
+    assert.equal(v['#{상담}'], 'aaaaaaaa-1111-2222-3333-444444444444');
+    assert.equal(v['#{지역}'], '강남구');
+    assert.equal(v["#{메뉴}"], "베이직세트(커피음료 7종) 200잔");
+    assert.ok(v["#{금액}"].endsWith("원(부가세 별도)"), v["#{금액}"]);
+    const all = JSON.stringify(m);
+    for (const pii of ['5555', '0199', '홍길동', 'a@b.co', '역삼로']) assert.ok(!all.includes(pii), '알림에 개인정보 없음: ' + pii);
+    assert.equal(sent.body.state.dlv.lead, 'sent', '알림톡 성공 = 전달 성공');
+    // 바로 같은 요청을 다시 보내면 중복 발송 없음(기존 전달 장부)
+    const again = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199'), A(sent.reply), U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], state: sent.body.state, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
+      script: [tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', isUpdate: true }), text('이미 전달됐어요.')] });
+    assert.equal(again.calls.sms.length, 0, '같은 요청 반복은 재발송 안 함');
+    // 잔액 부족: 알림 실패여도 상담 기록은 저장, 손님에게 "전달됨"이라 하지 않음
+    const poor = await run({ messages: [U('12월 21일 베이직세트 200잔 강남구 견적이요. 010-5555-0199')], solapi: 'fail', sessionId: 'bbbbbbbb-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(poor.calls.sms.length, 1);
+    assert.ok(poor.calls.chatlog.length >= 1, '상담 기록 보존');
+    assert.notEqual(poor.body.state?.dlv?.lead, 'sent', '실패는 전달 성공으로 남기지 않음');
+  } finally { for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k]; Object.assign(process.env, keep); }
 });

@@ -5,6 +5,7 @@
 
 const crypto = require('crypto');
 const { postLead, smsEnabled } = require('./slack-alert.js');
+const { sendStaffNotice, staffNoticeMode } = require('./staff-notice.js');
 
 // 솔라피 HMAC-SHA256 서명
 function authHeader(apiKey, apiSecret) {
@@ -36,7 +37,9 @@ function isOk(httpOk, result) {
  * @param {string} text  담당자에게 보낼 요약 텍스트
  * @returns {Promise<{ok:boolean, reason?:string}>}
  */
-async function sendLeadAlert(text) {
+async function sendLeadAlert(text, notice) {
+  // 직원 알림톡(또는 임시 짧은 문자)이 켜져 있으면 그것이 담당자 알림 — Slack을 부르지 않음(#263)
+  if (staffNoticeMode() && notice) return sendStaffNotice(notice);
   // 슬랙 접수 채널이 설정돼 있으면 같은 내용을 먼저 보냄 — 슬랙이 갔으면 문자가 실패해도 담당자는 접수를 받은 것
   const slack = await postLead(String(text || '새 상담 리드가 접수되었습니다.'));
   if (!smsEnabled()) return slack.ok ? { ok: true, channel: 'slack' } : { ok: false, reason: slack.skipped ? 'slack_lead_not_configured' : 'slack_lead_failed' };

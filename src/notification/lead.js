@@ -4,6 +4,7 @@ const { getMenuData } = require('../menu/menu-source.js');
 const { createHash } = require('node:crypto');
 const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
+const { buildNotice } = require('./staff-notice.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState } = require('../chat/lead-marks.js');
@@ -471,7 +472,11 @@ async function handleLead(input, ctx = {}) {
     return { status: 'submitted', message: '담당자에게 이미 같은 내용이 전달돼 있어요.', delivery: { alert: 'ok', sheet: 'skip', channel: 'already' }, fields: null, snap: prevSnap, sameAsSent: true };
   }
 
-  const res = receiptOk(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'));
+  // 직원 알림톡용 짧은 내용(개인정보 없음, #263). 보낼지 말지는 위의 기존 전달 판단 그대로
+  const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', region: p.region,
+    items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [], menu: p.menu,
+    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId });
+  const res = receiptOk(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'), notice);
 
   // 구글시트에도 영구 기록(문자를 놓쳐도 리드를 잃지 않기 위함). 시트 칸은 Apps Script에 고정돼 있어 음료 구성은 note에 붙임
   const sheet = receiptOk(receipt?.sheet) ? { ok: true } : await logLead({
