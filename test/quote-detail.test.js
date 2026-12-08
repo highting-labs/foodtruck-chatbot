@@ -331,14 +331,16 @@ test('#113 v10 TC-04: "300잔으로 계산한 견적도 보여주세요"는 비�
   assert.equal(cmp.calls.slack.length + cmp.calls.sheet.length, 0, '비교 요청은 전달 안 함');
   assert.doesNotMatch(cmp.reply, /전달 완료/);
   assert.deepEqual(cmp.state.snap, first.state.snap, '전달된 견적(400잔)은 그대로');
-  assert.ok(cmp.state.cmp && cmp.state.cmp.items[0].servings === 300, '비교 견적 입력은 따로 남김(금액 없음)');
+  assert.ok(cmp.state.cmp && cmp.state.cmp.in.items[0].servings === 300 && cmp.state.cmp.seal, '비교 견적 입력은 봉인해 따로 남김');
   const alt = await run([v9Start, bot(first.reply), user('300잔 기준 견적도 한번 알려 주세요')], [v9Coffee(300), lead({ isUpdate: true }), text('300잔 견적이에요.')], first.state);
   assert.equal(alt.calls.slack.length + alt.calls.sheet.length, 0, '표현이 달라도 비교');
   h.push(bot(cmp.reply), user('이 견적으로 진행해 주세요.'));
-  // 모델이 다시 계산·접수를 부른 경우와 글만 쓴 경우 모두, 비교했던 300잔 견적을 실제 변경으로 한 번 전달
-  for (const script of [[v9Coffee(300), lead({ isUpdate: true }), text('진행할게요.')], [text('네, 이 견적으로 진행할게요.')]]) {
+  // 모델이 다시 계산·접수를 부른 경우, 계산 없이 접수만 부른 경우(GPT 재검수 P0), 글만 쓴 경우 모두 비교했던 300잔 견적을 실제 변경으로 한 번 전달
+  for (const script of [[v9Coffee(300), lead({ isUpdate: true }), text('진행할게요.')], [lead({ isUpdate: true, note: '진행 의사' }), text('진행할게요.')], [text('네, 이 견적으로 진행할게요.')]]) {
     const go = await run(h, script, cmp.state);
     assert.equal(go.calls.slack.length, 1, '진행 의사는 한 번 전달');
+    assert.match(go.calls.slack[0], /메뉴\/인분: [^\n]*300잔/, '직전 400잔 견적으로 전달하지 않음');
+    assert.match(go.calls.slack[0], /\n견적: 1,090,000원/);
     assert.match(go.calls.slack[0], /300잔/);
     assert.match(go.calls.slack[0], /1,090,000/);
     assert.match(go.reply, /1,090,000/, '고객 답도 같은 견적');
@@ -349,6 +351,38 @@ test('#113 v10 TC-04: "300잔으로 계산한 견적도 보여주세요"는 비�
     const again = await run([...h, bot(go.reply), user('이 견적으로 진행해 주세요.')], [text('네.')], go.state);
     assert.equal(again.calls.slack.length + again.calls.sheet.length, 0, '같은 진행 요청 반복은 중복 전달 안 함');
   }
+});
+
+test('#113 v10 TC-04 비교 상태 신뢰: 옵션 유지·변조·비교 뒤 조건 변경은 이전 금액으로 진행 전달하지 않음', async () => {
+  // 옵션(X배너)이 있는 접수에서 비교 → 계산 없이 접수만 → 비교 견적 그대로(옵션 포함) 고객·Slack·시트·보드 일치
+  const start = user('용인에서 간편세트 커피 400잔, 12월 24일 12시~15시, 전기 가능해요. X배너 1개 추가해 주세요. ' + PHONE);
+  const cx = (n) => calculate({ items: [MENU(V9_MENU, n)], region: '용인', startTime: '12:00', extras: [{ name: 'X배너', qty: 1 }] });
+  const first = await run([start], [cx(400), lead(), text('예상 견적이에요.')]);
+  const h = [start, bot(first.reply), user('300잔으로 계산한 견적도 보여주세요.')];
+  const cmp = await run(h, [cx(300), text('300잔 견적이에요.')], first.state);
+  assert.match(cmp.reply, /1,110,000/);
+  h.push(bot(cmp.reply), user('이 견적으로 진행해 주세요.'));
+  const go = await run(h, [lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
+  assert.equal(go.calls.slack.length, 1);
+  assert.match(go.calls.slack[0], /300잔/);
+  assert.match(go.calls.slack[0], /X배너/);
+  assert.match(go.calls.slack[0], /1,110,000/);
+  assert.match(go.reply, /1,110,000/);
+  assert.equal(go.calls.sheet.length, 1);
+  assert.equal(go.tools.find((t) => t.name === 'submit_lead').fields.computed.subtotal, 1110000);
+  // 화면이 비교 입력을 바꿔 보내면(봉인 불일치) 이전 금액으로 진행 전달하지 않고 확인 질문
+  const forged = { ...cmp.state, cmp: { ...cmp.state.cmp, in: { ...cmp.state.cmp.in, items: [{ name: cmp.state.cmp.in.items[0].name, servings: 50 }] } } };
+  for (const script of [[lead({ isUpdate: true }), text('진행할게요.')], [text('진행할게요.')]]) {
+    const bad = await run(h, script, forged);
+    assert.equal(bad.calls.slack.length + bad.calls.sheet.length, 0, '확인할 수 없는 비교 견적으로는 전달 안 함');
+    assert.match(bad.reply, /메뉴와 수량을 한 번 더/);
+  }
+  // 비교 뒤 실제 조건 변경(배식 시간)으로 새 전달이 있으면 비교 입력은 버림 → 이후 진행 요청은 전달된 최신 견적 기준
+  const h2 = [start, bot(first.reply), user('300잔으로 계산한 견적도 보여주세요.'), bot(cmp.reply), user('배식 시간은 13시부터로 바꿔 주세요.')];
+  const chg = await run(h2, [calculate({ items: [MENU(V9_MENU, 400)], region: '용인', startTime: '13:00', extras: [{ name: 'X배너', qty: 1 }] }), lead({ isUpdate: true, changes: '배식 13시' }), text('바꿨어요.')], cmp.state);
+  assert.ok(!chg.state.cmp, '조건 변경 뒤 비교 입력 버림');
+  const after = await run([...h2, bot(chg.reply), user('이 견적으로 진행해 주세요.')], [text('진행할게요.')], chg.state);
+  for (const s of after.calls.slack) assert.doesNotMatch(s, /300잔/, '버린 비교 견적으로 전달하지 않음');
 });
 
 test('#113 v10 TC-03 변형: 통화 요청 표현이 달라도 배식 일정·견적은 그대로, 통화 시간만 전달', async () => {

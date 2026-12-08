@@ -102,21 +102,11 @@ function cleanState(state) {
     }
     if (Object.keys(cond).length) out.cond = cond;
   }
-  // 접수 뒤 비교로만 보여 준 견적의 계산 입력(#113 v10 TC-04) — 금액 없이 입력만. "이 견적으로 진행"이면 서버가 다시 계산해 전달
+  // 접수 뒤 비교로만 보여 준 견적의 계산 입력(#113 v10 TC-04) — 서버 봉인(state-trust openCompare)이 맞을 때만 씀. 여기서는 모양·크기만
   const m = state.cmp;
-  if (m && typeof m === 'object' && Array.isArray(m.items) && m.items.length && m.items.length <= 10
-    && m.items.every((i) => i && typeof i.name === 'string' && i.name.trim() && i.name.length <= 60 && !/[\r\n<>]/.test(i.name) && Number.isInteger(Number(i.servings)) && Number(i.servings) > 0 && Number(i.servings) <= 1e5)) {
-    const s = (v, n) => typeof v === 'string' && v.length <= n && !/[\r\n<>]/.test(v);
-    const cmp = { items: m.items.map((i) => ({ name: i.name.trim(), servings: Number(i.servings) })) };
-    if (s(m.region, 80)) cmp.region = m.region;
-    for (const k of ['startTime', 'endTime']) if (typeof m[k] === 'string' && /^(?:[01]\d|2[0-4]):[0-5]\d$/.test(m[k])) cmp[k] = m[k];
-    if (typeof m.eventDate === 'string' && /^20\d{2}-[01]\d-[0-3]\d$/.test(m.eventDate)) cmp.eventDate = m.eventDate;
-    if (typeof m.powerAvailable === 'boolean') cmp.powerAvailable = m.powerAvailable;
-    if (typeof m.ownGenerator === 'boolean') cmp.ownGenerator = m.ownGenerator;
-    if (['확정', '미정', '허가필요'].includes(m.venueStatus)) cmp.venueStatus = m.venueStatus;
-    if (Array.isArray(m.sideBanners) && m.sideBanners.length <= 2 && m.sideBanners.every((x) => x === '좌' || x === '우')) cmp.sideBanners = [...new Set(m.sideBanners)];
-    if (Array.isArray(m.extras)) { const ex = m.extras.filter((e) => e && s(String(e.name || ''), 30) && Number.isInteger(Number(e.qty ?? 1)) && Number(e.qty ?? 1) > 0 && Number(e.qty ?? 1) < 1000).slice(0, 6).map((e) => ({ name: String(e.name).trim(), qty: Number(e.qty ?? 1) })); if (ex.length) cmp.extras = ex; }
-    out.cmp = cmp;
+  if (m && typeof m === 'object' && m.in && typeof m.in === 'object' && !Array.isArray(m.in) && JSON.stringify(m.in).length <= 4000
+    && (m.base == null || (typeof m.base === 'string' && /^[a-f0-9]{32}$/.test(m.base))) && m.seal && typeof m.seal === 'object') {
+    out.cmp = { in: m.in, base: m.base || null, seal: m.seal };
   }
   return out;
 }

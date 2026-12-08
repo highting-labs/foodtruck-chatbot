@@ -27,7 +27,7 @@ const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js'
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -37,7 +37,7 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
-const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger } = require('../src/chat/state-trust.js');
+const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -123,7 +123,9 @@ module.exports = async function handler(req, res) {
     };
     const flushLead = async () => {
       if (!leadDraft) return null;
+      await applyCompare();   // 모델이 계산 없이 접수만 불러도 비교 견적을 먼저 반영(모델 오류로 끝나는 경로 포함)
       const input = leadDraft, ctxFn = leadDraftCtx; leadDraft = null; leadDraftCtx = null;
+      if (cmpHold) return null;   // 비교 견적을 확인할 수 없으면 이전 견적으로 진행 전달하지 않음
       const full = await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
         prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, alertPending,
         previousQuoteStatus: inState.quote, followup }, ctxFn ? ctxFn() : {}));
@@ -150,6 +152,18 @@ module.exports = async function handler(req, res) {
     const stateType0 = inquiry.stateType(req.body && req.body.state);
     // 화면이 돌려준 상담 상태 중 견적 상태(최근 계산 결과)와 이미 물은 행사 조건 — 허용된 값만 받음(리뷰 #107-2·4)
     const inState = inquiry.cleanState(req.body && req.body.state);
+    // 비교 견적 뒤 진행 요청(#113 v10 TC-04, GPT 재검수): 이번 요청에 계산이 하나도 없으면 첫 접수 전달 전에 봉인된 비교 입력으로 다시 계산해 그 견적으로 전달.
+    // 비교 입력을 확인할 수 없으면(봉인 틀림·그 뒤 전달 견적 바뀜·다시 계산 실패) 이전 견적으로 진행 전달하지 않고 확인 질문(cmpHold)
+    const cmpOpen = openCompare(inState.cmp, sid0, inState.snap && inState.snap.quoteKey);
+    const proceedNow = leadBefore && !!inState.cmp && proceedIntent((lastUser && lastUser.content) || '');
+    let cmpDone = false, cmpHold = false;
+    const applyCompare = async () => {
+      if (!proceedNow || cmpDone || calcs.length) return;
+      cmpDone = true;
+      const out = cmpOpen.input ? await calculateQuote({ ...cmpOpen.input, userTexts: allUserTexts }) : null;
+      if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: cmpOpen.input }));
+      else cmpHold = true;
+    };
     let followup;
     {
       const pl = inquiry.plan(allUserTexts, req.body && req.body.state);
@@ -325,12 +339,8 @@ module.exports = async function handler(req, res) {
       const flushed = await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
       if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
       else if (flushed?.kind) leadKind = flushed.kind;
-      // 비교 견적 뒤 "이 견적으로 진행해 주세요"인데 모델이 다시 계산하지 않았으면, 앞서 비교로 보여 준 견적(state.cmp)을 서버가 다시 계산해
-      // 그 견적으로 전달(#113 v10 TC-04 — 직전 전달 견적으로 진행 의사가 가던 일)
-      if (leadBefore && inState.cmp && !calcs.some((c) => c && c.status === 'ok') && proceedIntent(lastUser?.content || '')) {
-        const out = await calculateQuote({ ...inState.cmp, userTexts: allUserTexts });
-        if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: inState.cmp }));
-      }
+      await applyCompare();   // 접수 없이 글만 쓴 진행 요청도 비교 견적으로(자동 진행 전달 경로가 이 계산을 씀)
+      if (cmpHold) { meta.lead = true; meta.compareHold = true; }   // 확인 못 한 비교 견적이면 자동 진행 전달도 막음
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
@@ -343,6 +353,7 @@ module.exports = async function handler(req, res) {
       const finished = await finishReply({ allUserTexts, calcs, english, followup, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays, previousQuote: !gate && inState.quote === 'ok' ? inState.cond : null });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
       const { lstate } = finished;
       reply = finished.reply;
+      if (cmpHold) reply = [reply, english ? 'To be safe, could you tell me once more which quote (menu and quantity) you would like to proceed with? I will pass that exact quote to our manager.' : '확인을 위해 진행할 견적의 메뉴와 수량을 한 번 더 말씀해 주시겠어요? 말씀하신 견적 그대로 담당자에게 전달해 드릴게요.'].join('\n\n');
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게
@@ -368,10 +379,11 @@ module.exports = async function handler(req, res) {
       const picker = drinkPicker(reply);
       const previewOnly = leadBefore && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
       const { outState } = await buildNextState({ askedNow, calcs: previewOnly ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
-      // 비교 견적 입력: 비교만 한 턴이면 그 견적 입력을 남기고, 실제 계산(변경·진행)이 있으면 버림, 계산 없는 턴은 그대로 이어 줌(#113 v10 TC-04)
-      { const okIn = [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input;
-        const cmp = previewOnly ? okIn : (calcs.some((c) => c && c.status === 'ok') ? null : inState.cmp);
-        if (cmp) outState.cmp = inquiry.cleanState({ cmp }).cmp; }
+      // 비교 견적 입력: 비교만 한 턴이면 서버가 실제로 계산한 입력 전체를 봉인해 남김. 계산·접수·변경·취소가 있었던 턴이면 버리고, 아무 일 없는 턴만 그대로 이어 줌(#113 v10 TC-04)
+      { const lastText = (lastUser && lastUser.content) || '';
+        const okIn = previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
+        if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); if (sealed) outState.cmp = sealed; }
+        else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 

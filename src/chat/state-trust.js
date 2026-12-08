@@ -70,4 +70,17 @@ function openChatState(state, sessionId) {
   return safe;
 }
 
-module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey };
+// 비교로만 보여 준 견적의 계산 입력(#113 v10 TC-04, GPT 재검수): 서버가 실제로 계산한 입력 전체를 세션과 그때 전달돼 있던 견적(snap.quoteKey)에 묶어 따로 봉인.
+// 전달 근거 봉인(dseal)과 따로 둬서 기존 봉인과 호환. 봉인이 틀리거나 그 뒤 전달 견적이 바뀌었으면 쓰지 않음(bad → 진행 전달 대신 확인 질문)
+const CMP_SCOPE = 'chat-compare-input';
+function sealCompare(input, base, sessionId) {
+  const seal = sealState(CMP_SCOPE, String(sessionId || ''), [input, base || null]);
+  return seal ? { in: input, base: base || null, seal } : null;
+}
+function openCompare(c, sessionId, base) {
+  if (!c) return { input: null, bad: false };
+  const ok = openState(CMP_SCOPE, String(sessionId || ''), [c.in, c.base || null], c.seal, TTL_MS) && (c.base || null) === (base || null);
+  return ok ? { input: c.in, bad: false } : { input: null, bad: true };
+}
+
+module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare };
