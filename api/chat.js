@@ -163,8 +163,14 @@ module.exports = async function handler(req, res) {
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
     const proceedNow = leadBefore && (!!inState.cmp || holdAsked) && proceedIntent((lastUser && lastUser.content) || '');
     let cmpDone = false, cmpHold = false;
+    // 비교 견적을 확인할 수 없는 보류 상태(봉인 틀림·직전 확인 질문)에서는 손님이 이번 말에 메뉴·수량을 직접 말해야만 계산을 인정 —
+    // 모델이 혼자 옛 견적(400잔)을 다시 계산·접수해도 전달하지 않음(GPT 최종 재검수 #255)
+    const cmpUnverified = cmpOpen.bad || holdAsked;
+    const qtySaid = /\d+\s*(?:잔|인분|개|명|servings?|cups?|portions?)/i.test((lastUser && lastUser.content) || '');
     const applyCompare = async () => {
-      if (!proceedNow || cmpDone || calcs.length) return;
+      if (!proceedNow || cmpDone) return;
+      if (cmpUnverified && !qtySaid) { cmpDone = true; cmpHold = true; return; }
+      if (calcs.length) return;
       cmpDone = true;
       const out = cmpOpen.input ? await calculateQuote({ ...cmpOpen.input, userTexts: allUserTexts }) : null;
       if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: cmpOpen.input }));
@@ -384,7 +390,7 @@ module.exports = async function handler(req, res) {
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
       const previewOnly = leadBefore && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
-      const { outState } = await buildNextState({ askedNow, calcs: previewOnly ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
+      const { outState } = await buildNextState({ askedNow, calcs: previewOnly || cmpHold ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
       // 비교 견적 입력: 비교만 한 턴이면 서버가 실제로 계산한 입력 전체를 봉인해 남김. 계산·접수·변경·취소가 있었던 턴이면 버리고, 아무 일 없는 턴만 그대로 이어 줌(#113 v10 TC-04)
       { const lastText = (lastUser && lastUser.content) || '';
         const okIn = previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
@@ -395,6 +401,9 @@ module.exports = async function handler(req, res) {
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
     const flushed = await flushLead();   // 모아 둔 접수가 있으면 보냄
+    await applyCompare();
+    // 비교 견적 확인 보류면 정상 종료와 같은 확인 질문만(접수됐다고 안내하지 않음)
+    if (cmpHold) return res.status(200).json(Object.assign({ reply: english ? CMP_HOLD_EN : CMP_HOLD_KO }, req.body && req.body.state ? { state: req.body.state } : {}));
     if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
     else if (flushed?.kind) leadKind = flushed.kind;
     if (leadKind) {

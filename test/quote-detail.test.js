@@ -400,10 +400,13 @@ test('#113 v10 TC-04 보류 유지: 비교 견적을 확인 못 하면 계산 �
     assert.match(hold.reply, /메뉴와 수량을 한 번 더/, label);
     assert.doesNotMatch(hold.reply, /1,420,000|접수했어요|전달 완료/, label + ': 이전 금액·접수 안내 없이 확인 질문만');
     h.push(bot(hold.reply), user('네, 이 견적으로 진행해 주세요.'));
-    for (const script of [[text('진행할게요.')], [lead({ isUpdate: true }), text('진행할게요.')]]) {
+    // 계산 없는 반복, 모델이 혼자 옛 400잔을 다시 계산·접수한 반복(GPT 최종 재검수), 도구 반복 한도로 끝난 경우 모두 0건·확인 질문만
+    for (const script of [[text('진행할게요.')], [lead({ isUpdate: true }), text('진행할게요.')], [v9Coffee(400), lead({ isUpdate: true }), text('400잔 견적으로 진행했어요.')],
+      [lead({ isUpdate: true }), v9Coffee(400), lead({ isUpdate: true }), v9Coffee(400), lead({ isUpdate: true })]]) {
       const again = await run(h, script, hold.state);
-      assert.equal(again.calls.slack.length + again.calls.sheet.length, 0, label + ': 계산 없는 반복 진행 0건');
+      assert.equal(again.calls.slack.length + again.calls.sheet.length, 0, label + ': 손님 확인 없는 반복 진행 0건');
       assert.match(again.reply, /메뉴와 수량을 한 번 더/, label);
+      assert.doesNotMatch(again.reply, /접수는 됐어요|진행했어요|1,420,000|전달 완료/, label + ': 거짓 접수 안내 없음');
     }
     h.push(bot(hold.reply), user('간편세트 커피 300잔으로 진행해 주세요.'));
     const go = await run(h, [v9Coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], hold.state);
