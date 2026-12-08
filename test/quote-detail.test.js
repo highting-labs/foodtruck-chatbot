@@ -385,6 +385,34 @@ test('#113 v10 TC-04 비교 상태 신뢰: 옵션 유지·변조·비교 뒤 조
   for (const s of after.calls.slack) assert.doesNotMatch(s, /300잔/, '버린 비교 견적으로 전달하지 않음');
 });
 
+test('#113 v10 TC-04 보류 유지: 비교 견적을 확인 못 하면 계산 없는 진행 반복도 0건, 메뉴·수량을 말해 계산하면 1건', async () => {
+  const { sealCompare } = require('../src/chat/state-trust.js');
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const ask = [v9Start, bot(first.reply), user('300잔으로 계산한 견적도 보여주세요.')];
+  const cmp = await run(ask, [v9Coffee(300), text('300잔 견적이에요.')], first.state);
+  // 봉인은 맞지만 다시 계산이 실패하는 비교 입력(메뉴판에 없는 이름), 모양이 틀린 비교 입력(봉인 빠짐)
+  const failing = { ...cmp.state, cmp: sealCompare({ ...cmp.state.cmp.in, items: [{ name: '없는메뉴세트', servings: 300 }] }, first.state.snap.quoteKey, 'test-184-details') };
+  const malformed = { ...cmp.state, cmp: { in: cmp.state.cmp.in, base: cmp.state.cmp.base } };
+  for (const [label, state] of [['재계산 실패', failing], ['봉인 빠짐', malformed]]) {
+    const h = [...ask, bot(cmp.reply), user('이 견적으로 진행해 주세요.')];
+    const hold = await run(h, [lead({ isUpdate: true }), text('진행할게요. 1,420,000원 견적으로 접수했어요.')], state);
+    assert.equal(hold.calls.slack.length + hold.calls.sheet.length, 0, label);
+    assert.match(hold.reply, /메뉴와 수량을 한 번 더/, label);
+    assert.doesNotMatch(hold.reply, /1,420,000|접수했어요|전달 완료/, label + ': 이전 금액·접수 안내 없이 확인 질문만');
+    h.push(bot(hold.reply), user('네, 이 견적으로 진행해 주세요.'));
+    for (const script of [[text('진행할게요.')], [lead({ isUpdate: true }), text('진행할게요.')]]) {
+      const again = await run(h, script, hold.state);
+      assert.equal(again.calls.slack.length + again.calls.sheet.length, 0, label + ': 계산 없는 반복 진행 0건');
+      assert.match(again.reply, /메뉴와 수량을 한 번 더/, label);
+    }
+    h.push(bot(hold.reply), user('간편세트 커피 300잔으로 진행해 주세요.'));
+    const go = await run(h, [v9Coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], hold.state);
+    assert.equal(go.calls.slack.length, 1, label + ': 메뉴·수량을 말해 계산하면 한 번 전달');
+    assert.match(go.calls.slack[0], /메뉴\/인분: [^\n]*300잔/, label);
+    assert.match(go.calls.slack[0], /\n견적: 1,090,000원/, label);
+  }
+});
+
 test('#113 v10 TC-03 변형: 통화 요청 표현이 달라도 배식 일정·견적은 그대로, 통화 시간만 전달', async () => {
   const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
   for (const say of ['내일 오후 4시쯤 담당자와 통화 원해요.', '12월 9일 16시에 담당자 연락 부탁드려요.', '내일 오후 4시에 전화 받았으면 해요.']) {

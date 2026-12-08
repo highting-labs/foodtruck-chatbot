@@ -79,6 +79,7 @@ function sealCompare(input, base, sessionId) {
 }
 function openCompare(c, sessionId, base) {
   if (!c) return { input: null, bad: false };
+  if (c.bad) return { input: null, bad: true };
   const ok = openState(CMP_SCOPE, String(sessionId || ''), [c.in, c.base || null], c.seal, TTL_MS) && (c.base || null) === (base || null);
   return ok ? { input: c.in, bad: false } : { input: null, bad: true };
 }

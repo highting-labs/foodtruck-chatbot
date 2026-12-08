@@ -23,6 +23,9 @@ const { portionUnitInfo } = require('../src/quote/portion-price.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
 const { calculateQuote } = require('../src/quote/quote-engine.js');
+// 비교 견적을 확인할 수 없을 때 묻는 말(다음 턴에도 이 말을 근거로 보류 유지)
+const CMP_HOLD_KO = '확인을 위해 진행할 견적의 메뉴와 수량을 한 번 더 말씀해 주시겠어요? 말씀하신 견적 그대로 담당자에게 전달해 드릴게요.';
+const CMP_HOLD_EN = 'To be safe, could you tell me once more which quote (menu and quantity) you would like to proceed with? I will pass that exact quote to our manager.';
 const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
@@ -155,7 +158,10 @@ module.exports = async function handler(req, res) {
     // 비교 견적 뒤 진행 요청(#113 v10 TC-04, GPT 재검수): 이번 요청에 계산이 하나도 없으면 첫 접수 전달 전에 봉인된 비교 입력으로 다시 계산해 그 견적으로 전달.
     // 비교 입력을 확인할 수 없으면(봉인 틀림·그 뒤 전달 견적 바뀜·다시 계산 실패) 이전 견적으로 진행 전달하지 않고 확인 질문(cmpHold)
     const cmpOpen = openCompare(inState.cmp, sid0, inState.snap && inState.snap.quoteKey);
-    const proceedNow = leadBefore && !!inState.cmp && proceedIntent((lastUser && lastUser.content) || '');
+    // 직전 답이 비교 견적 확인 질문이었으면(보류 중) 이번에도 계산 없는 진행 요청은 보류 — 메뉴·수량을 말해 실제 계산이 있어야 전달(GPT 재검수 #255)
+    const prevBotText = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i] && messages[i].role === 'assistant') return String(messages[i].content || ''); return ''; })();
+    const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
+    const proceedNow = leadBefore && (!!inState.cmp || holdAsked) && proceedIntent((lastUser && lastUser.content) || '');
     let cmpDone = false, cmpHold = false;
     const applyCompare = async () => {
       if (!proceedNow || cmpDone || calcs.length) return;
@@ -353,7 +359,7 @@ module.exports = async function handler(req, res) {
       const finished = await finishReply({ allUserTexts, calcs, english, followup, hasPhone, inqType, lastUser, lastUserText, leadDeliveries, leadKind, messages, meta, powerUnknownSaid, reply, urgentDays, previousQuote: !gate && inState.quote === 'ok' ? inState.cond : null });   // 답 마무리 보정·접수 표시 — src/chat/reply-finish.js
       const { lstate } = finished;
       reply = finished.reply;
-      if (cmpHold) reply = [reply, english ? 'To be safe, could you tell me once more which quote (menu and quantity) you would like to proceed with? I will pass that exact quote to our manager.' : '확인을 위해 진행할 견적의 메뉴와 수량을 한 번 더 말씀해 주시겠어요? 말씀하신 견적 그대로 담당자에게 전달해 드릴게요.'].join('\n\n');
+      if (cmpHold) reply = english ? CMP_HOLD_EN : CMP_HOLD_KO;   // 확인 질문만 — 이전 금액·접수 안내를 같이 내보내지 않음
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게
