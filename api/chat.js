@@ -22,11 +22,12 @@ const { cateringInfo, withTravelBlock } = require('../src/chat/catering-info.js'
 const { portionUnitInfo } = require('../src/quote/portion-price.js');
 const { runInquiry } = require('../src/chat/inquiry-flow.js');
 const { runCalculate } = require('../src/chat/quote-tool.js');
+const { calculateQuote } = require('../src/quote/quote-engine.js');
 const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js');
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
+const { LEAD_FAIL, leadMark, leadState, looksLikeChange, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -324,6 +325,12 @@ module.exports = async function handler(req, res) {
       const flushed = await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
       if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
       else if (flushed?.kind) leadKind = flushed.kind;
+      // 비교 견적 뒤 "이 견적으로 진행해 주세요"인데 모델이 다시 계산하지 않았으면, 앞서 비교로 보여 준 견적(state.cmp)을 서버가 다시 계산해
+      // 그 견적으로 전달(#113 v10 TC-04 — 직전 전달 견적으로 진행 의사가 가던 일)
+      if (leadBefore && inState.cmp && !calcs.some((c) => c && c.status === 'ok') && proceedIntent(lastUser?.content || '')) {
+        const out = await calculateQuote({ ...inState.cmp, userTexts: allUserTexts });
+        if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: inState.cmp }));
+      }
       const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
@@ -361,6 +368,10 @@ module.exports = async function handler(req, res) {
       const picker = drinkPicker(reply);
       const previewOnly = leadBefore && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
       const { outState } = await buildNextState({ askedNow, calcs: previewOnly ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
+      // 비교 견적 입력: 비교만 한 턴이면 그 견적 입력을 남기고, 실제 계산(변경·진행)이 있으면 버림, 계산 없는 턴은 그대로 이어 줌(#113 v10 TC-04)
+      { const okIn = [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input;
+        const cmp = previewOnly ? okIn : (calcs.some((c) => c && c.status === 'ok') ? null : inState.cmp);
+        if (cmp) outState.cmp = inquiry.cleanState({ cmp }).cmp; }
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
