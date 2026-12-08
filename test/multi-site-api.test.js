@@ -241,3 +241,30 @@ test('combined generator arrangement and gas restriction preserves customer warn
   assert.equal(current.state.snap.gas,'no');
   assert.match(current.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
 });
+test('#222 v10 TC-06: "발전기가 있는 곳이 10곳"은 일부 조건(35곳 유지), "10곳 늘어서 45곳"·"전체 45곳 중 10곳만"은 전체 45곳',async(t)=>{
+  const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: 010-0000-0298')];
+  let current=await run(t,history);
+  const turn=async(content)=>{
+    history.push({role:'assistant',content:current.reply},user(content));
+    current=await run(t,history,{state:current.state});
+    return current;
+  };
+  await turn('모든 장소 전기 사용 불가입니다');
+  await turn('모두 발전기 직접 준비할게요');
+  assert.equal(current.state.snap.total,'26600000');
+  const partial=await turn('발전기가 있는 곳이 10곳이에요.');
+  assert.match(partial.reply,/35곳/);
+  assert.doesNotMatch(partial.reply,/10곳 기준|7,600,000/);
+  assert.equal(partial.state.snap.total,'28350000','일부 장소 자체 발전기 → 전체 대여 기준·담당자 조정(TC-05와 같음)');
+  for(const c of partial.calls.leads) assert.doesNotMatch(String(c.text||c.menu||''),/(^|\s)10곳 ·|7,600,000/);
+  const grown=await turn('장소가 10곳 늘어서 45곳이에요.');
+  assert.match(grown.reply,/45곳/);
+  assert.doesNotMatch(grown.reply,/장소 수 미정|몇 곳/);
+  const power=await turn('전체 45곳 중 10곳만 전기 사용이 가능해요.');
+  assert.match(power.reply,/45곳/);
+  assert.doesNotMatch(power.reply,/장소 수 미정|몇 곳/);
+  assert.match(power.calls.leads.find(c=>c.text).text,/10곳 전기 사용 가능/);
+  const gas=await turn('가스는 모든 장소에서 사용 불가예요.');
+  assert.match(gas.reply,/45곳/);
+  assert.equal(gas.state.snap.gas,'no');
+});

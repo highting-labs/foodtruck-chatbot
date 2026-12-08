@@ -21,7 +21,7 @@ const SINGLE = /(?:^|[^\d,])1\s*(?:곳|군데|개\s*(?:장소|지점|사업장|�
 const UNKNOWN = /미정|모르|몰라|확인\s*중|아직\s*확인|정해지지/;
 // 장소별 제약에 포함된 숫자는 행사 총 장소 수로 읽지 않는다.
 // "10곳만 저희가 발전기를 준비할게요"처럼 "N곳만"과 조건 사이에 말이 끼어도 일부 장소(총 장소 수를 10으로 바꾸지 않게)
-const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기)|\d+\s*(?:곳|군데)\s*만\s*[^.!?\n]{0,15}?(?:전기|가스|발전기))/;
+const SITE_SUBSET = /(?:일부\s*(?:곳|장소|지점|현장|지역)|(?:전기|가스|발전기|콘센트)[^.!?\n]{0,15}?(?:곳|장소|지점|현장)\s*(?:이|은|는|가)\s*\d+\s*(?:곳|군데)|(?:중|중에서)\s*\d+|\d+\s*(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))\s*(?:만|은|는|이|가)?\s*(?:전기|가스|발전기)|\d+\s*(?:곳|군데)\s*만\s*[^.!?\n]{0,15}?(?:전기|가스|발전기))/;
 const GAS_MIXED = /일부|지역별|장소별|지점별|현장별|곳마다|장소마다|지점마다|지역마다|각각|서로\s*다르|중(?:에서)?\s*\d+|\d+\s*(?:곳|군데)\s*(?:은|는|만)/;
 const GAS_UNIFORM = /모두|전부|전체|모든\s*(?:곳|장소|지점)|전\s*지점/;
 // "모든 장소에 발전기를 각각 직접 준비"의 각각·각자는 장소별 차이가 아니라 전체 장소에 나눠 하는 말(#236 Codex P2).
@@ -32,7 +32,7 @@ function multiGasTurn(t) {
   return gasTurn(t.replace(/(가스(?:통)?\s*(?:도|는|은|를|가|이)?)\s*((?:모든\s*(?:곳|장소|지점|현장)|전체\s*(?:곳|장소|지점|현장)|전\s*지점|모두|전부)(?:에서|에는|에|는|은)?)(?=\s|$)/g,'$2 $1'));
 }
 const GENERATOR_QUESTION = /[?？]|가능한가요|가능할까요|되나요|될까요|해야\s*하나요|준비하면|준비한다면|경우|필요한가요/;
-const GENERATOR_OWN = /직접\s*준비|자체\s*발전기\s*(?:있|사용)|(?:저희|우리|고객사)[^.!?\n]{0,30}준비/;
+const GENERATOR_OWN = /직접\s*준비|자체\s*발전기\s*(?:있|사용)|(?:저희|우리|고객사)[^.!?\n]{0,30}준비|발전기(?:가|를)?\s*(?:있는|보유한)\s*(?:곳|장소|지점|현장)/;
 const GENERATOR_NOT_OWN = /준비\s*(?:못|안|불가)|준비할\s*수\s*없|발전기(?:가|는|도)?\s*(?:없|미보유)|준비(?:는|도)?\s*(?:취소|안\s*하)/;
 const GENERATOR_RENTAL = /(?:발전기[^.!?\n]{0,20})?(?:대여|지원)[^.!?\n]{0,12}(?:필요|부탁|요청|해\s*주)|발전기(?:가|는)?\s*필요/;
 const GENERATOR_NO_RENTAL = /(?:대여|지원)[^.!?\n]{0,12}(?:필요\s*없|안\s*해도|하지\s*않|원하지\s*않)/;
@@ -93,7 +93,10 @@ function readMultiSite(texts,data) {
     const hadContext=!!ctx;
     if(actual && !ctx) ctx={siteCount:null,servingsPerSite:null,servingUnit:null,region:null,mixed:false,power:'unknown',ownGenerator:undefined,partialGenerator:null,menu:null,menuUnconfirmed:false,gas:null,gasDetail:null,powerDetail:null,callback:false,active:true};
     if(!ctx) continue;
-    if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))){
+    // "10곳 늘어서 45곳"·"전체 45곳 중 10곳만"처럼 전체 수를 분명히 말하면 그 수(#222 v10 TC-06 — 숫자가 둘이라 미정이 되던 일)
+    const total=/(?:전체|총|모두)\s*(\d+)\s*(?:곳|군데)|(?:늘어|늘어나|추가돼|추가되어|추가해|더해져|줄어|줄어들어)서?\s*(?:총\s*)?(\d+)\s*(?:곳|군데)/.exec(t);
+    if(actual && hadContext && total && Number(total[1]||total[2])>1) ctx.siteCount=Number(total[1]||total[2]);
+    else if(actual && (p.siteCount!==null || SITE.test(t)) && (!hadContext || !SITE_SUBSET.test(t))){
       // 첫 발화에 전체/일부 수가 함께 있으면 명시된 전체 숫자만 사용한다.
       const subset=SUBSET_CONDITION.exec(t);
       const total=subset?parseMultiSite(t.slice(0,subset.index)):null;
