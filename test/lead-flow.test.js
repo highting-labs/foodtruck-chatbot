@@ -1274,3 +1274,37 @@ test('대략 금액 답: "안팎"으로 바꾼 금액은 정해진 표기로, �
     script: [tool('calculate_quote', BASIC200), text('배식 시간은 14:00~17:00로 잡았어요. 대략 80만 원(확정 전)이에요.')] });
   assert.equal(line.reply.split('\n')[0], '대략 80만 원(확정 전)이에요.');   // 계산기에 없는 "180만 원" 문장은 기존 보정이 빼고, 숫자가 "1대략 80만"으로 깨지지 않음
 });
+
+// ───────── #254 GPT 재검수: 장부는 서버의 실제 접수 결과로, 같은 문장이라도 중간에 다른 답이 끼면 새 요청 ─────────
+test('#254 GPT 재검수: 같은 문장을 다시 보내도 중간에 다른 답(비교 견적)이 있었으면 이전 성공으로 건너뛰지 않고 다시 전달', async () => {
+  const GO = '이 견적으로 진행해 주세요 부탁드립니다';
+  const sent = await run({ messages: [...FIRST, U(GO)], state: { type: 'catering' }, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('전달했어요.')] });
+  assert.equal(sent.calls.sms.length, 1);
+  assert.equal(sent.body.state.dlv.lead, 'sent');
+  assert.ok(sent.body.state.dlv.last);
+  // 바로 같은 말을 다시 보내면 같은 요청(재전송 안 함)
+  const again = await run({ messages: [...FIRST, U(GO), A(sent.reply), U(GO)], state: sent.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('이미 전달됐어요.')] });
+  assert.equal(again.calls.sms.length, 0);
+  // 중간에 비교 견적만 보여 준 답이 끼면 지문을 버림 → 같은 문장도 새 요청으로 다시 전달
+  const compare = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?')], state: sent.body.state, script: [text('클래식세트 200잔이면 대략 90만 원이에요.')] });
+  assert.equal(compare.calls.sms.length, 0);
+  assert.equal(compare.body.state.dlv.last, undefined);
+  const go2 = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?'), A(compare.reply), U(GO)], state: compare.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '클래식세트로 진행 요청' }), text('전달했어요.')] });
+  assert.equal(go2.calls.sms.length, 1, '애매하면 다시 전달');
+});
+
+test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 없음)도 실제 알림 결과로 장부 갱신 — 실패면 다음 요청에서 다시 보냄', async () => {
+  const asked = '최소 주문은 음식값 600,000원부터라, 이 금액에 못 미치면 행사 진행이 어려워요. 말씀하신 메뉴는 150,000원이라 450,000원이 모자라요. ① 모자란 금액을 더해 진행하거나 ② 메뉴나 수량을 늘려 맞추실 수 있어요. 어떻게 할까요?';
+  const msgs = [U('실속세트 50잔 강남구 견적 주세요. 010-5555-0199'), A('견적이에요.\n\n' + MARK), U('실속세트 50잔으로 할게요'), A(asked), U('그럼 안 할게요')];
+  const ok = await run({ messages: msgs, script: [] });
+  assert.equal(ok.meta.minDeclineClose, true);
+  assert.equal(ok.calls.sms.length, 1);
+  assert.doesNotMatch(lastLine(ok.reply), /전달됐어요|접수 완료/);   // 손님 안내 문구는 그대로(표시 줄 없음)
+  assert.ok(!ok.body.state || ok.body.state.dlv.lead === 'sent', '알림 성공이면 장부는 그대로 sent(바뀐 게 없으면 상태를 다시 보내지 않음)');
+  const fail = await run({ messages: msgs, solapi: 'fail', script: [] });
+  assert.equal(fail.calls.sms.length, 1);
+  assert.equal(fail.body.state.dlv.lead, 'stored', '알림 실패는 표시 줄이 없어도 장부에 기록만 남은 접수로');
+  // 다음 요청: 기록만 남은 접수 → 다시 보냄(유실 방지)
+  const next = await run({ messages: [...msgs, A(fail.reply), U('연락처는 010-5555-0199예요')], state: fail.body.state, script: [text('확인했어요.')] });
+  assert.equal(next.calls.sms.length, 1);
+});

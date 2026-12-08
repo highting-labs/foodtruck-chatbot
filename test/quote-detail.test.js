@@ -12,6 +12,8 @@ const BASIC = '베이직세트(커피음료 7종)';
 const MENU = (name, servings) => ({ name, servings });
 const user = (content) => ({ role: 'user', content });
 const bot = (content) => ({ role: 'assistant', content });
+// 접수 없는 답이 끼면 장부의 '같은 말 재전송' 지문(last)은 버림(#254 GPT 재검수) — 상태 비교는 그 지문·봉인을 빼고 함
+const sameState = (s) => { const { dseal, dlv, ...rest } = s || {}; return dlv ? { ...rest, dlv: { lead: dlv.lead, ever: dlv.ever } } : rest; };
 const tool = (name, input) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: name, name, input }] });
 const text = (value) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: value }] });
 const calculate = (input = {}) => tool('calculate_quote', { items: [MENU(BASIC, 200)], region: '부산 중구', startTime: '14:00', eventDate: '2026-12-24', powerAvailable: true, ...input });
@@ -171,7 +173,7 @@ test('#220: 인분 없는 제공 개수 단가 문의는 접수 또는 견적 �
   const inquiry = await run(messages, [], quoted.state);
   assert.match(inquiry.reply, /미니붕어빵\(3ea\).*2,100원.*부가세 별도/);
   assert.doesNotMatch(inquiry.reply, /합계|최소 주문|출장비|접수/);
-  assert.deepEqual(inquiry.state, quoted.state);
+  assert.deepEqual(sameState(inquiry.state), sameState(quoted.state));
   assert.equal(inquiry.calls.sheet.length, 0);
   assert.equal(inquiry.calls.slack.length, 0);
   messages.push(bot(inquiry.reply), user('시작 시간을 15시로 바꿔 주세요.'));
@@ -516,7 +518,7 @@ test('v9: 142만 원 무료 현수막은 실제 선택만 좌측부터 알림에
   const info = await run(history, [v9Coffee(400, ['좌']), lead({ isUpdate: true, changes: '좌측 추가' }), text('추가 비용은 없어요.')], first.state);
   assert.equal(info.calls.slack.length, 0);
   assert.equal(info.calls.sheet.length, 0);
-  assert.deepEqual(info.state, first.state);
+  assert.deepEqual(sameState(info.state), sameState(first.state));
   history.push(bot(info.reply), user('좌측 맞춤 현수막을 추가해 주세요.'));
   const left = await run(history, [v9Coffee(400, ['좌']), text('좌측 맞춤 견적이에요.')], info.state);
   assert.equal(left.calls.slack.length, 1);
