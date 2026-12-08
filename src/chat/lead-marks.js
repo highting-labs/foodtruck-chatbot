@@ -70,6 +70,7 @@ const priceComparison = (s = '') => (isQuestion(s) || /얼마|알려\s*주/.test
   && !DECISION.test(s);
 const quoteInquiry = (s = '') => !DECISION.test(s) && (priceComparison(s)
   || /비교\s*(?:해|하면|할|견적)|차이[^.!?\n]*(?:얼마|무엇|뭐|알려|있나)/.test(s)
+  || /견적도\s*(?:한\s*번\s*)?(?:보여|알려|뽑아|계산해)/.test(s)   // "300잔으로 계산한 견적도 보여주세요" — 기존 견적 옆에 하나 더 보는 비교(#113 v10 TC-04)
   || (isQuestion(s) && /현수막|배너/.test(s) && !/해\s*주실|변경\s*가능/.test(s)));
 const cancellationRequested = (s = '') => /취소\s*(?:해\s*(?:주세|줘|주실|주시기)|부탁|요청\s*(?:드|합)|할게)|\b(?:please cancel|cancel (?:my|our|the) (?:booking|event))\b/i.test(s)
   && !/취소[^.!?\n]*(?:하지\s*말|안\s*해|하면|한다면|할\s*경우|수수료만|방법만)|(?:don't|do not) cancel/i.test(s);
@@ -87,7 +88,8 @@ function staffFollowup(text = '') {
   parts.push(text.slice(start).trim());
   const calls = [], banners = [], event = [];
   for (const part of parts.filter(Boolean)) {
-    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁)|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
+    // "담당자에게 전화 받고 싶어요"·"통화 원해요"도 통화 요청(#113 v10 TC-03 — 통화 시각이 배식 일정으로 바뀌던 일)
+    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁|받고\s*싶|받았으면|받을\s*수\s*있|원(?:해|합))|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
         && !/(?:전화|통화|연락)[^.!?]{0,12}(?:하지\s*말|주시지\s*말|주지\s*말)|\b(?:don't|do not) call\b/i.test(part)) calls.push(part);
     else if (/현수막|배너|출력물|\bbanner\b/i.test(part)
       && /문구|글자|글귀|텍스트|카피|\b(?:text|wording|copy)\b/i.test(part)

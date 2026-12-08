@@ -283,6 +283,48 @@ test('통화 요청 시각과 날짜는 배식 일정이나 견적 상태를 바
   }
 });
 
+test('#113 v10 TC-03: "담당자에게 전화 받고 싶어요"도 통화 요청 — 배식 12~15 유지, 이어서 종료 17시 변경은 12~17·1,170,000', async () => {
+  const start = user('용인에서 간편세트 커피 300잔, 12월 24일 12시~15시, 전기 가능해요. X배너 1개 추가해 주세요. ' + PHONE);
+  const c300 = (input = {}) => calculate({ items: [MENU(V9_MENU, 300)], region: '용인', startTime: '12:00', extras: [{ name: 'X배너', qty: 1 }], ...input });
+  const first = await run([start], [c300(), lead(), text('예상 견적이에요.')]);
+  assert.equal(first.state.cond.sub, 1110000);
+  const call = user('내일 오후 4시에 담당자에게 전화 받고 싶어요.');
+  const h = [start, bot(first.reply), call];
+  const a = await run(h, [c300({ startTime: '16:00', eventDate: '2026-12-04' }),
+    lead({ eventDate: '2026-12-04', serveTime: '16:00~19:00', changes: '배식 시간 변경' }), text('배식 시간을 16:00~19:00로 변경했어요.')], first.state);
+  assert.doesNotMatch(a.reply, /16:00~19:00|가까운 일정|급건/, '통화 날짜를 행사 급건으로 보지 않음');
+  assert.equal(a.state.cond.range, '12:00~15:00');
+  assert.equal(a.state.cond.sub, 1110000);
+  assert.equal(a.state.snap.time, '12:00~15:00');
+  assert.equal(a.calls.slack.length, 1);
+  assert.match(a.calls.slack[0], /통화 시간[^\n]*오후 4시/);
+  assert.doesNotMatch(a.calls.slack[0], /16:00~19:00|배식 시간: .* →/);
+  h.push(bot(a.reply), user('행사 배식 종료 시간은 오후 5시로 변경해 주세요.'));
+  const b = await run(h, [c300({ startTime: undefined, endTime: '17:00' }), lead({ serveTime: '12:00~17:00', changes: '배식 종료 17시' }), text('변경했어요.')], a.state);
+  assert.equal(b.state.cond.range, '12:00~17:00');
+  assert.equal(b.state.cond.sub, 1170000);
+  assert.match(b.reply, /1,170,000/);
+  assert.match(b.calls.slack[0], /12:00~15:00 → 12:00~17:00/);
+});
+
+test('#113 v10 TC-04: "300잔으로 계산한 견적도 보여주세요"는 비교만(알림 0·400잔 유지), "이 견적으로 진행"이면 300잔으로 한 번 전달', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  assert.equal(first.state.cond.sub, 1420000);
+  const h = [v9Start, bot(first.reply), user('300잔으로 계산한 견적도 보여주세요.')];
+  const cmp = await run(h, [v9Coffee(300), lead({ isUpdate: true, changes: '400잔 → 300잔' }), text('300잔 견적이에요.')], first.state);
+  assert.match(cmp.reply, /1,090,000/);
+  assert.equal(cmp.calls.slack.length + cmp.calls.sheet.length, 0, '비교 요청은 전달 안 함');
+  assert.doesNotMatch(cmp.reply, /전달 완료/);
+  assert.deepEqual(cmp.state.snap, first.state.snap, '전달된 견적(400잔)은 그대로');
+  const alt = await run([v9Start, bot(first.reply), user('300잔 기준 견적도 한번 알려 주세요')], [v9Coffee(300), lead({ isUpdate: true }), text('300잔 견적이에요.')], first.state);
+  assert.equal(alt.calls.slack.length + alt.calls.sheet.length, 0, '표현이 달라도 비교');
+  h.push(bot(cmp.reply), user('이 견적으로 진행해 주세요.'));
+  const go = await run(h, [v9Coffee(300), lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
+  assert.equal(go.calls.slack.length, 1, '진행 의사는 한 번 전달');
+  assert.match(go.calls.slack[0], /300잔/);
+  assert.match(go.calls.slack[0], /1,090,000/);
+});
+
 test('배식 시작 변경과 통화 요청을 함께 받으면 각각의 시각을 전달', async () => {
   const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
   const next = await run([v9Start, bot(first.reply), user('배식 시작을 13시로 변경해 주세요. 내일 16시에 전화 주세요.')], [
