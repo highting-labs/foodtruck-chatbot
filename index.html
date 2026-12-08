@@ -763,7 +763,8 @@ async function sendOwnerAlert(quick, opt){
   if(r.again){
     el.innerHTML='✅ 담당자에게 이미 전달했어요 <button type="button" class="qfresh" style="margin-left:6px;font-size:13px">새 견적으로 다시 신청</button>';
     const b=el.querySelector('.qfresh');
-    if(b) b.onclick=function(){ this.disabled=true; sendOwnerAlert(Object.assign({},quick,{sid:quickSid()}), {fresh:true, onSid:opt&&opt.onSid}); };
+    if(b) b.onclick=function(){ this.disabled=true; const q=Object.assign({},quick,{sid:quickSid()});
+      const p=sendOwnerAlert(q, {fresh:true, onSid:opt&&opt.onSid, onFresh:opt&&opt.onFresh}); if(opt&&opt.onFresh) opt.onFresh(q, p); return p; };
   }
   else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&(r.d.verify==='mismatch'||r.d.verify==='review')?'<br><span style="font-weight:400">담당자가 최신 메뉴판·행사 조건으로 금액을 다시 확인해 드려요.</span>':'');
   else if(r.busy) el.innerHTML='⏳ 담당자에게 전달 중...';
@@ -774,11 +775,23 @@ async function sendOwnerAlert(quick, opt){
 }
 // 견적 한 건의 전송 흐름: 본견적을 보내고, 추가 정보는 본견적 전송이 끝난 뒤 그 견적이 실제로 쓴 상담 번호로 보냄
 // (같은 내용 재계산·새로고침 뒤 재시도면 처음 상담 번호, '새 견적으로 다시 신청'이면 새 번호)
-function quickFlow(quote){
-  let sid=quote.sid;
-  const opt={onSid:function(x){ sid=x; }};
-  const sent=sendOwnerAlert(quote, opt);
-  return { sent, sid:function(){ return sid; }, sendExtra:function(extra){ return sent.then(function(){ return sendQuick(Object.assign({kind:'extra'}, extra, {sid:sid})); }); } };
+// 새 신청을 누르면 그 본견적이 이 흐름의 최신 본견적 — 추가 정보는 최신 본견적의 상담 번호가 확정될 때까지 기다림.
+// 최신 본견적 전달이 확인되지 않았으면 같은 번호로 한 번 다시 보낸 뒤에만 추가 정보(본견적 없는 추가 정보만 남는 일 방지)
+function quickFlow(quote, hooks){
+  let sid=quote.sid, cur=quote, pending;
+  const opt={onSid:function(x){ sid=x; }, onFresh:function(q, p){ cur=q; pending=p; if(hooks&&hooks.onReset) hooks.onReset(); }};
+  const sent=pending=sendOwnerAlert(quote, opt);
+  const extraTo=function(extra){ return sendQuick(Object.assign({kind:'extra'}, extra, {sid:sid})); };
+  const flow={ sent, sid:function(){ return sid; }, sendExtra:function(extra){
+    const p=pending;
+    return p.then(function(r){
+      if(p!==pending) return flow.sendExtra(extra);   // 기다리는 사이 새 신청 → 새 본견적 확정까지
+      if(r&&r.ok) return extraTo(extra);
+      const q=pending=sendOwnerAlert(cur, opt);
+      return q.then(function(r2){ return q!==pending ? flow.sendExtra(extra) : r2&&r2.ok ? extraTo(extra) : {ok:false, parent:true}; });
+    });
+  } };
+  return flow;
 }
 // [quick-send:end]
 
@@ -907,7 +920,10 @@ document.getElementById('calc').onclick=()=>{
     });
   };
   // 이 신청 한 건 — 아래 '추가 정보'도 본견적이 실제로 쓴 상담 번호로 보드에 합쳐짐
-  const flow=quickFlow(Object.assign({kind:'quote', sid:quickSid(), claimedSubtotal:subtotal}, quickInput));
+  const flow=quickFlow(Object.assign({kind:'quote', sid:quickSid(), claimedSubtotal:subtotal}, quickInput), {onReset:function(){
+    // 새 신청: 앞 신청으로 보낸 추가 정보 완료 표시를 지우고 다시 보낼 수 있게
+    const b=document.getElementById('oGo'), m=document.getElementById('oMsg'); if(b) b.disabled=false; if(m) m.textContent='';
+  }});
  }catch(err){
   const eb=document.getElementById('result'); eb.style.display='block';
   eb.innerHTML='<div class="flagcard"><h3>⚠️ 잠시 오류가 났어요</h3><p>'+(err&&err.message?err.message:String(err))+'</p><p style="margin-top:6px;font-size:12px;color:var(--muted)">이 메시지를 캡처해 알려주시면 바로 고쳐드릴게요.</p></div>';

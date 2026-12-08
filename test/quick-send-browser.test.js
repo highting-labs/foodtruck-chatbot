@@ -42,8 +42,12 @@ function tab(store = new Map()) {
     quickSid: () => `quick-browser-n${String(++n).padStart(4, '0')}`,
     sessionStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
     sent: [],
+    holdNext: null,   // 다음 요청 하나를 이 Promise가 끝날 때까지 잡아 둠(응답 지연)
     fetch: async (u, opt) => {
       const body = JSON.parse(opt.body);
+      const hold = ctx.holdNext; ctx.holdNext = null;
+      if (hold) await hold;
+      if (mode.down) throw new TypeError('Failed to fetch');   // 서버에 닿지 않음
       ctx.sent.push(body);
       const res = { status(n) { this.code = n; return this; }, json(x) { this.body = x; return this; } };
       await handler({ method: 'POST', headers: {}, body }, res);
@@ -53,7 +57,7 @@ function tab(store = new Map()) {
   };
   vm.createContext(ctx);
   vm.runInContext(block + '\nthis.sendQuick = sendQuick; this.quickFlow = quickFlow;', ctx);
-  return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), flow: (q) => ctx.quickFlow(JSON.parse(JSON.stringify(q))), later: (ms) => { now += ms; }, reload: () => tab(store) };
+  return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), flow: (q, hooks) => ctx.quickFlow(JSON.parse(JSON.stringify(q)), hooks), later: (ms) => { now += ms; }, reload: () => tab(store) };
 }
 
 let base;
@@ -172,10 +176,60 @@ test('#252 화면 연결: 이미 전달된 같은 견적이면 "새 견적으로
   assert.equal(r.again, true);
   assert.match(t.ctx.status.innerHTML, /새 견적으로 다시 신청/);
   assert.equal(calls.slack.length, 1);
-  t.ctx.status.btn.onclick.call(t.ctx.status.btn);
-  await new Promise((ok) => setTimeout(ok, 300));
+  await t.ctx.status.btn.onclick.call(t.ctx.status.btn);
   assert.equal(calls.slack.length, 2, '새 신청은 담당자에게 다시 전달');
   const fresh = t.ctx.sent[t.ctx.sent.length - 1].quick;
   assert.match(fresh.sid, /^quick-browser-n\d+$/);
   assert.equal(fresh.sid, again.sid(), '추가 정보도 새 상담 번호로');
+});
+
+// ───────── #252 GPT 최종: 새 신청 응답 지연 중 추가 정보 · 본견적 실패 뒤 추가 정보 · 추가 정보 완료 뒤 새 신청 ─────────
+test('#252 GPT 최종: 새 신청 응답이 늦는 사이 추가 정보를 눌러도 새 본견적이 확정된 뒤 새 상담 번호로', async () => {
+  const t = tab();
+  await t.flow({ ...base, sid: 'quick-browser-f001' }).sent;
+  const again = t.flow({ ...base, sid: 'quick-browser-f002' });
+  await again.sent;
+  let release; t.ctx.holdNext = new Promise((ok) => { release = ok; });
+  const freshDone = t.ctx.status.btn.onclick.call(t.ctx.status.btn);   // 새 신청 — 응답 지연
+  const extra = again.sendExtra(EXTRA);                                 // 그 사이 추가 정보 클릭
+  release();
+  await freshDone;
+  const r = await extra;
+  assert.equal(r.ok, true);
+  const kinds = t.ctx.sent.map((b) => `${b.quick.kind}:${b.quick.sid}`);
+  const freshSid = again.sid();
+  assert.notEqual(freshSid, 'quick-browser-f001');
+  assert.deepEqual(kinds.slice(-2), [`quote:${freshSid}`, `extra:${freshSid}`], '새 본견적 다음에 같은 새 번호로 추가 정보');
+  assert.ok(!kinds.includes('extra:quick-browser-f001'), '이전 상담에 추가 정보가 붙지 않음');
+});
+
+test('#252 GPT 최종: 본견적 전달이 확인되지 않으면 같은 번호로 다시 보낸 뒤에만 추가 정보, 또 실패면 추가 정보 안 보냄', async () => {
+  const t = tab();
+  mode.down = true;
+  const f = t.flow({ ...base, sid: 'quick-browser-g001' });
+  assert.equal((await f.sent).net, true);
+  const stuck = await f.sendExtra(EXTRA);                // 다시 실패 → 추가 정보만 남는 상담 없음
+  assert.deepEqual([stuck.ok, stuck.parent], [false, true]);
+  assert.equal(t.ctx.sent.length, 0);
+  mode.down = false;
+  const r = await f.sendExtra(EXTRA);                    // 복구 → 본견적을 같은 번호로 다시, 그 뒤 추가 정보
+  assert.equal(r.ok, true);
+  assert.deepEqual(t.ctx.sent.map((b) => `${b.quick.kind}:${b.quick.sid}`), ['quote:quick-browser-g001', 'extra:quick-browser-g001']);
+  assert.deepEqual([...new Set(boardSids())], ['quick-browser-g001']);
+});
+
+test('#252 GPT 최종: 추가 정보를 보낸 뒤 새 신청하면 추가 정보 완료 표시를 초기화하고, 다시 보낸 추가 정보는 새 번호로', async () => {
+  const t = tab();
+  await t.flow({ ...base, sid: 'quick-browser-h001' }).sent;
+  let resets = 0;
+  const again = t.flow({ ...base, sid: 'quick-browser-h002' }, { onReset: () => { resets++; } });
+  assert.equal((await again.sendExtra(EXTRA)).ok, true);
+  assert.equal(t.ctx.sent.at(-1).quick.sid, 'quick-browser-h001');
+  await t.ctx.status.btn.onclick.call(t.ctx.status.btn);
+  assert.equal(resets, 1, '새 신청 → 추가 정보 칸 초기화');
+  assert.equal((await again.sendExtra(EXTRA)).ok, true);
+  const last = t.ctx.sent.at(-1).quick;
+  assert.equal(last.kind, 'extra');
+  assert.notEqual(last.sid, 'quick-browser-h001');
+  assert.equal(last.sid, again.sid());
 });
