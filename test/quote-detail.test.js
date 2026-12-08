@@ -12,13 +12,15 @@ const BASIC = '베이직세트(커피음료 7종)';
 const MENU = (name, servings) => ({ name, servings });
 const user = (content) => ({ role: 'user', content });
 const bot = (content) => ({ role: 'assistant', content });
+// 접수 없는 답이 끼면 장부의 '같은 말 재전송' 지문(last)은 버림(#254 GPT 재검수) — 상태 비교는 그 지문·봉인을 빼고 함
+const sameState = (s) => { const { dseal, dlv, ...rest } = s || {}; return dlv ? { ...rest, dlv: { lead: dlv.lead, ever: dlv.ever } } : rest; };
 const tool = (name, input) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: name, name, input }] });
 const text = (value) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: value }] });
 const calculate = (input = {}) => tool('calculate_quote', { items: [MENU(BASIC, 200)], region: '부산 중구', startTime: '14:00', eventDate: '2026-12-24', powerAvailable: true, ...input });
 const lead = (input = {}) => tool('submit_lead', { contactName: '미기재', phone: PHONE, ...input });
 const won = (value) => Math.round(value).toLocaleString('ko-KR') + '원';
 
-async function run(messages, script, state, { slackOK = true, sheetOK = true, boardOK = true } = {}) {
+async function run(messages, script, state, { slackOK = true, sheetOK = true, boardOK = true, sessionId = 'test-184-details' } = {}) {
   const calls = { slack: [], sheet: [], board: [] };
   const json = (value, status = 200) => ({ ok: status === 200, status, json: async () => value, text: async () => JSON.stringify(value) });
   const original = global.fetch;
@@ -35,7 +37,7 @@ async function run(messages, script, state, { slackOK = true, sheetOK = true, bo
     throw new Error('예상하지 않은 외부 호출: ' + url);
   };
   const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
-  try { await handler({ method: 'POST', headers: {}, body: { messages, state, sessionId: 'test-184-details', page: 'test' } }, res); }
+  try { await handler({ method: 'POST', headers: {}, body: { messages, state, sessionId, page: 'test' } }, res); }
   finally { global.fetch = original; Date.now = now; }
   assert.equal(res.code, 200);
   assert.equal(script.length, 0);
@@ -171,7 +173,7 @@ test('#220: 인분 없는 제공 개수 단가 문의는 접수 또는 견적 �
   const inquiry = await run(messages, [], quoted.state);
   assert.match(inquiry.reply, /미니붕어빵\(3ea\).*2,100원.*부가세 별도/);
   assert.doesNotMatch(inquiry.reply, /합계|최소 주문|출장비|접수/);
-  assert.deepEqual(inquiry.state, quoted.state);
+  assert.deepEqual(sameState(inquiry.state), sameState(quoted.state));
   assert.equal(inquiry.calls.sheet.length, 0);
   assert.equal(inquiry.calls.slack.length, 0);
   messages.push(bot(inquiry.reply), user('시작 시간을 15시로 바꿔 주세요.'));
@@ -410,6 +412,56 @@ test('#235 GPT 검수: 채널 상태는 성공·실패·설정 없음을 구분�
   assert.equal(failed.state.followupReceipts.at(-1).alert, 'fail');
 });
 
+test('#235 후속 GPT 검수: 전달 기록은 서버 봉인만 믿음 — 위조·변조·다른 세션·봉인 없음은 다시 전달, 응답 유실은 중복 가능(성공으로 꾸미지 않음)', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const A = user('내일 오후 3시에 전화 주세요.');
+  const h = [v9Start, bot(first.reply), A];
+  const a = await run(h, [text('확인했어요.')], first.state);
+  assert.equal(a.calls.slack.length, 1);
+  assert.ok(a.state.dseal, '서버가 전달 기록을 봉인해 돌려줌');
+  const repeat = [...h, bot(a.reply), A];
+  const sends = (r) => r.calls.slack.length + r.calls.sheet.length;
+  // 서버가 봉인한 상태 그대로(다른 서버 인스턴스여도 같음 — 봉인은 저장소 없이 확인): 중복 전달 없음
+  assert.equal(sends(await run(repeat, [text('확인했어요.')], a.state)), 0);
+  // 화면이 만든 성공 표시(봉인 없음) — 이전 화면·직접 만든 값
+  const { dseal, ...unsealed } = a.state;
+  assert.equal((await run(repeat, [text('확인했어요.')], unsealed)).calls.slack.length, 1);
+  // 실패 기록을 성공으로 바꿈
+  const failed = await run(h, [text('확인했어요.')], first.state, { slackOK: false });
+  assert.equal(failed.state.followupReceipts.at(-1).alert, 'fail');
+  const flipped = { ...failed.state, followupReceipts: failed.state.followupReceipts.map((r) => ({ ...r, alert: 'ok' })) };
+  assert.equal((await run([...h, bot(failed.reply), A], [text('확인했어요.')], flipped)).calls.slack.length, 1);
+  // 실패한 채널만 재시도: 봉인된 실패 기록이면 알림만 다시(보드·시트는 앞서 성공)
+  const retry = await run([...h, bot(failed.reply), A], [text('확인했어요.')], failed.state);
+  assert.equal(retry.calls.slack.length, 1);
+  assert.equal(retry.calls.sheet.length, 0);
+  // 다른 세션의 봉인 상태를 가져와도 인정 안 함
+  assert.equal((await run(repeat, [text('확인했어요.')], a.state, { sessionId: 'test-184-other' })).calls.slack.length, 1);
+  // 응답 유실·새로고침: 새 봉인을 못 받아 앞 상태로 다시 보냄 → 다시 전달(공용 저장소 없음 — 중복 가능 한계)
+  assert.equal((await run(repeat, [text('확인했어요.')], first.state)).calls.slack.length, 1);
+});
+
+test('#254 GPT 최종: 보드 저장 성공 + 알림 실패 → 재시도 성공은 장부에 전달로 남고 다음 턴 추가 전송 없음', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')], undefined, { slackOK: false });
+  assert.equal(first.state.dlv.lead, 'stored', '첫 접수 알림 실패 → 저장만');
+  const request = user('좌측 현수막 문구를 “함께 만드는 축제!”로 변경해 주세요.');
+  const h = [v9Start, bot(first.reply), request];
+  const failed = await run(h, [text('변경을 확인했어요.')], first.state, { slackOK: false });
+  const r = failed.state.followupReceipts.at(-1);
+  assert.deepEqual([r.alert, r.board], ['fail', 'ok']);
+  h.push(bot(failed.reply), user('앞서 요청한 변경의 전달을 다시 확인해 주세요.'));
+  const retry = await run(h, [text('확인했어요.')], failed.state);
+  assert.equal(retry.calls.slack.length, 1, '알림만 다시');
+  const t = retry.tools.find((x) => x.name === 'submit_lead');
+  assert.equal(t.duplicate, true, '보드 중복 기록 방지 표시는 유지');
+  assert.equal(t.delivery.alert, 'ok');
+  assert.equal(retry.state.dlv.lead, 'sent', '실제 알림 재전송 성공은 장부에 전달');
+  assert.equal(retry.state.dlv.ever, true);
+  h.push(bot(retry.reply), user('네 알겠어요. 고마워요.'));
+  const after = await run(h, [text('감사합니다.')], retry.state);
+  assert.equal(after.calls.slack.length + after.calls.sheet.length, 0, '다음 턴 추가 전송 없음');
+});
+
 test('접수 뒤 취소 문의는 전달하지 않고 명시적 취소 요청은 한 번만 전달', async () => {
   const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
   const history = [v9Start, bot(first.reply)];
@@ -487,7 +539,7 @@ test('v9: 142만 원 무료 현수막은 실제 선택만 좌측부터 알림에
   const info = await run(history, [v9Coffee(400, ['좌']), lead({ isUpdate: true, changes: '좌측 추가' }), text('추가 비용은 없어요.')], first.state);
   assert.equal(info.calls.slack.length, 0);
   assert.equal(info.calls.sheet.length, 0);
-  assert.deepEqual(info.state, first.state);
+  assert.deepEqual(sameState(info.state), sameState(first.state));
   history.push(bot(info.reply), user('좌측 맞춤 현수막을 추가해 주세요.'));
   const left = await run(history, [v9Coffee(400, ['좌']), text('좌측 맞춤 견적이에요.')], info.state);
   assert.equal(left.calls.slack.length, 1);
