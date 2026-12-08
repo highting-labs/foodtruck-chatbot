@@ -241,3 +241,91 @@ test('combined generator arrangement and gas restriction preserves customer warn
   assert.equal(current.state.snap.gas,'no');
   assert.match(current.calls.leads.find(c=>c.text).text,/가스 사용 불가/);
 });
+test('#222 v10 TC-06: "발전기가 있는 곳이 10곳"은 일부 조건(35곳 유지), "10곳 늘어서 45곳"·"전체 45곳 중 10곳만"은 전체 45곳',async(t)=>{
+  const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: 010-0000-0298')];
+  let current=await run(t,history);
+  const turn=async(content)=>{
+    history.push({role:'assistant',content:current.reply},user(content));
+    current=await run(t,history,{state:current.state});
+    return current;
+  };
+  await turn('모든 장소 전기 사용 불가입니다');
+  await turn('모두 발전기 직접 준비할게요');
+  assert.equal(current.state.snap.total,'26600000');
+  const partial=await turn('발전기가 있는 곳이 10곳이에요.');
+  assert.match(partial.reply,/35곳/);
+  assert.doesNotMatch(partial.reply,/10곳 기준|7,600,000/);
+  assert.equal(partial.state.snap.total,'28350000','일부 장소 자체 발전기 → 전체 대여 기준·담당자 조정(TC-05와 같음)');
+  for(const c of partial.calls.leads) assert.doesNotMatch(String(c.text||c.menu||''),/(^|\s)10곳 ·|7,600,000/);
+  assert.match(partial.calls.leads.find(c=>c.text).text,/메뉴\/인분: 35곳/);
+  assert.match(partial.calls.leads.find(c=>c.text).text,/10곳 발전기 보유\(손님 말\)[^\n]*담당자 확인/,'보유는 고객 준비 확정이 아님 — 담당자 확인');
+  const grown=await turn('장소가 10곳 늘어서 45곳이에요.');
+  assert.match(grown.reply,/45곳 기준 \*\*약 36,450,000원/);
+  assert.equal(grown.state.snap.total,'36450000');
+  assert.match(grown.calls.leads.find(c=>c.text).text,/메뉴\/인분: 45곳/);
+  const power=await turn('전체 45곳 중 10곳만 전기 사용이 가능해요.');
+  assert.match(power.reply,/45곳 기준/);
+  assert.match(power.reply,/발전기 비용이 추가될 수/,'나머지 장소 발전기는 확정 금액에 넣지 않고 안내');
+  assert.doesNotMatch(power.reply,/장소 수 미정|몇 곳/);
+  const powerLead=power.calls.leads.find(c=>c.text).text;
+  assert.match(powerLead,/메뉴\/인분: 45곳/);
+  assert.match(powerLead,/10곳 전기 사용 가능 · 나머지 장소 별도 확인/);
+  const gas=await turn('가스는 모든 장소에서 사용 불가예요.');
+  assert.match(gas.reply,/45곳/);
+  assert.equal(gas.state.snap.gas,'no');
+  assert.match(gas.calls.leads.find(c=>c.text).text,/가스 사용 불가[^\n]*확인 필요/);
+  // 시트도 같은 장소 수
+  for(const r of [partial,grown,power,gas]) assert.ok(r.calls.leads.some(c=>!c.text&&/\d+곳/.test(JSON.stringify(c))),'시트 전달');
+});
+
+test('#222 GPT 재검수 재현: 일부 조건의 "총 N곳"·부분 보유·가정 수는 전체 장소 수를 바꾸지 않음',async(t)=>{
+  // 35곳 · 모든 장소 전기 불가 · 모두 발전기 직접 준비(26,600,000)에서 시작
+  const setup=async(phone)=>{
+    const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: '+phone)];
+    let current=await run(t,history);
+    for(const say of ['모든 장소 전기 사용 불가입니다','모두 발전기 직접 준비할게요']){
+      history.push({role:'assistant',content:current.reply},user(say));
+      current=await run(t,history,{state:current.state});
+    }
+    assert.equal(current.state.snap.total,'26600000');
+    return async(say)=>{ history.push({role:'assistant',content:current.reply},user(say)); return run(t,history,{state:current.state}); };
+  };
+  const held=await (await setup('010-0000-0295'))('발전기가 있는 곳이 총 10곳이에요.');
+  assert.match(held.reply,/35곳 기준 \*\*약 28,350,000원/,'"총 10곳"은 일부 조건 — 35곳 유지, 대여 기준');
+  assert.doesNotMatch(held.reply,/10곳 기준|8,100,000/);
+  const power=await (await setup('010-0000-0294'))('총 10곳만 전기 사용이 가능해요.');
+  assert.match(power.reply,/35곳 기준/,'"총 10곳만 전기 가능"은 일부 조건');
+  assert.doesNotMatch(power.reply,/10곳 기준|7,600,000/);
+  const both=await (await setup('010-0000-0293'))('전체 45곳 중 총 10곳만 전기 가능해요.');
+  assert.match(both.reply,/45곳 기준/,'"전체 45곳 중"은 전체 수');
+  const part=await (await setup('010-0000-0292'))('전체 35곳 중 10곳만 발전기가 있어요.');
+  assert.match(part.reply,/35곳 기준 \*\*약 28,350,000원/,'부분 보유 → 전체 자체 준비 해제, 대여 기준');
+  assert.match(part.reply,/사용 가능 여부/);
+  assert.match(part.calls.leads.find(c=>c.text).text,/10곳 발전기 보유\(손님 말\)[^\n]*담당자 확인/);
+  const askIf=await setup('010-0000-0291');
+  const ifReply=await askIf('45곳이면 얼마예요?');
+  assert.doesNotMatch(ifReply.reply,/45곳 기준/,'가정 수는 확정하지 않음');
+  assert.ok(!ifReply.state.snap || ifReply.state.snap.total==='26600000');
+  const checking=await (await setup('010-0000-0290'))('총 45곳인지 확인 중이에요.');
+  assert.doesNotMatch(checking.reply,/45곳 기준/,'확인 중인 수는 확정하지 않음');
+  // 장소 수 확인 중이지 수량 확인 중이 아님 — 장소당 200잔·금액·전달 상태 그대로(GPT 재검수)
+  for(const r of [ifReply,checking]){
+    assert.doesNotMatch(r.reply,/24,500,000|최소 음식값|장소별 인분 미정/);
+    assert.ok(!r.state.snap||r.state.snap.total==='26600000',JSON.stringify(r.state.snap&&r.state.snap.total));
+    for(const c of r.calls.leads) assert.doesNotMatch(JSON.stringify(c),/24,500,000|24500000|장소별 인분 미정|45곳/,'가정·확인 중 수량이 실제 변경으로 전달되지 않음');
+  }
+});
+
+test('#222 v10 TC-06 변형: 전체 수와 일부 조건을 한 번에 말해도 전체 수, "늘어서 총 N곳"도 전체 수',async(t)=>{
+  const one=await run(t,[user('경기권 45곳 간편세트 200잔씩 견적 요청합니다. 전체 45곳 중 10곳만 전기 사용이 가능해요.'),user('연락받을 곳: 010-0000-0297')]);
+  assert.match(one.reply,/45곳 기준/);
+  assert.match(one.calls.leads.find(c=>c.text).text,/메뉴\/인분: 45곳[\s\S]*10곳 전기 사용 가능/);
+  const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: 010-0000-0296')];
+  const first=await run(t,history);
+  history.push({role:'assistant',content:first.reply},user('장소가 늘어서 총 45곳이에요.'));
+  const grown=await run(t,history,{state:first.state});
+  assert.match(grown.reply,/45곳 기준/);
+  history.push({role:'assistant',content:grown.reply},user('가스 사용이 안 되는 곳이 10곳이에요.'));
+  const gas=await run(t,history,{state:grown.state});
+  assert.match(gas.reply,/45곳 기준/,'일부 장소 가스 조건이 전체 수를 덮지 않음');
+});
