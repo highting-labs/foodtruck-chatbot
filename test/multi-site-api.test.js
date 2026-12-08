@@ -257,14 +257,37 @@ test('#222 v10 TC-06: "발전기가 있는 곳이 10곳"은 일부 조건(35곳 
   assert.doesNotMatch(partial.reply,/10곳 기준|7,600,000/);
   assert.equal(partial.state.snap.total,'28350000','일부 장소 자체 발전기 → 전체 대여 기준·담당자 조정(TC-05와 같음)');
   for(const c of partial.calls.leads) assert.doesNotMatch(String(c.text||c.menu||''),/(^|\s)10곳 ·|7,600,000/);
+  assert.match(partial.calls.leads.find(c=>c.text).text,/메뉴\/인분: 35곳/);
+  assert.match(partial.calls.leads.find(c=>c.text).text,/10곳 고객 자체 발전기 준비/);
   const grown=await turn('장소가 10곳 늘어서 45곳이에요.');
-  assert.match(grown.reply,/45곳/);
-  assert.doesNotMatch(grown.reply,/장소 수 미정|몇 곳/);
+  assert.match(grown.reply,/45곳 기준 \*\*약 36,450,000원/);
+  assert.equal(grown.state.snap.total,'36450000');
+  assert.match(grown.calls.leads.find(c=>c.text).text,/메뉴\/인분: 45곳/);
   const power=await turn('전체 45곳 중 10곳만 전기 사용이 가능해요.');
-  assert.match(power.reply,/45곳/);
+  assert.match(power.reply,/45곳 기준/);
+  assert.match(power.reply,/발전기 비용이 추가될 수/,'나머지 장소 발전기는 확정 금액에 넣지 않고 안내');
   assert.doesNotMatch(power.reply,/장소 수 미정|몇 곳/);
-  assert.match(power.calls.leads.find(c=>c.text).text,/10곳 전기 사용 가능/);
+  const powerLead=power.calls.leads.find(c=>c.text).text;
+  assert.match(powerLead,/메뉴\/인분: 45곳/);
+  assert.match(powerLead,/10곳 전기 사용 가능 · 나머지 장소 별도 확인/);
   const gas=await turn('가스는 모든 장소에서 사용 불가예요.');
   assert.match(gas.reply,/45곳/);
   assert.equal(gas.state.snap.gas,'no');
+  assert.match(gas.calls.leads.find(c=>c.text).text,/가스 사용 불가[^\n]*확인 필요/);
+  // 시트도 같은 장소 수
+  for(const r of [partial,grown,power,gas]) assert.ok(r.calls.leads.some(c=>!c.text&&/\d+곳/.test(JSON.stringify(c))),'시트 전달');
+});
+
+test('#222 v10 TC-06 변형: 전체 수와 일부 조건을 한 번에 말해도 전체 수, "늘어서 총 N곳"도 전체 수',async(t)=>{
+  const one=await run(t,[user('경기권 45곳 간편세트 200잔씩 견적 요청합니다. 전체 45곳 중 10곳만 전기 사용이 가능해요.'),user('연락받을 곳: 010-0000-0297')]);
+  assert.match(one.reply,/45곳 기준/);
+  assert.match(one.calls.leads.find(c=>c.text).text,/메뉴\/인분: 45곳[\s\S]*10곳 전기 사용 가능/);
+  const history=[user('경기권 35곳 간편세트 200잔씩 견적 요청합니다'),user('연락받을 곳: 010-0000-0296')];
+  const first=await run(t,history);
+  history.push({role:'assistant',content:first.reply},user('장소가 늘어서 총 45곳이에요.'));
+  const grown=await run(t,history,{state:first.state});
+  assert.match(grown.reply,/45곳 기준/);
+  history.push({role:'assistant',content:grown.reply},user('가스 사용이 안 되는 곳이 10곳이에요.'));
+  const gas=await run(t,history,{state:grown.state});
+  assert.match(gas.reply,/45곳 기준/,'일부 장소 가스 조건이 전체 수를 덮지 않음');
 });
