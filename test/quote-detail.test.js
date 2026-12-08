@@ -409,6 +409,12 @@ test('#113 v10 TC-04 보류 유지: 비교 견적을 확인 못 하면 계산 �
       assert.doesNotMatch(again.reply, /접수는 됐어요|진행했어요|1,420,000|전달 완료/, label + ': 거짓 접수 안내 없음');
     }
     h.push(bot(hold.reply), user('간편세트 커피 300잔으로 진행해 주세요.'));
+    // 손님은 300잔이라고 했는데 모델이 400잔으로 계산·접수, 또는 유효 계산 실패 → 0건(GPT 최종 검수)
+    for (const script of [[v9Coffee(400), lead({ isUpdate: true }), text('진행할게요.')], [calculate({ items: [MENU('없는메뉴세트', 300)], region: '용인', startTime: '12:00' }), lead({ isUpdate: true }), text('진행할게요.')]]) {
+      const wrong = await run(h, script, hold.state);
+      assert.equal(wrong.calls.slack.length + wrong.calls.sheet.length, 0, label + ': 손님 수량과 다른 계산·실패 계산은 전달 안 함');
+      assert.match(wrong.reply, /메뉴와 수량을 한 번 더/, label);
+    }
     const go = await run(h, [v9Coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], hold.state);
     assert.equal(go.calls.slack.length, 1, label + ': 메뉴·수량을 말해 계산하면 한 번 전달');
     assert.match(go.calls.slack[0], /메뉴\/인분: [^\n]*300잔/, label);

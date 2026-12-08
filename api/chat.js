@@ -170,6 +170,17 @@ module.exports = async function handler(req, res) {
     const applyCompare = async () => {
       if (!proceedNow || cmpDone) return;
       if (cmpUnverified && !qtySaid) { cmpDone = true; cmpHold = true; return; }
+      if (cmpUnverified) {
+        // 손님이 말한 수량(·세트 이름)과 마지막 유효 계산이 맞을 때만 보류 해제 — 모델이 400잔으로 계산했으면 전달하지 않음(GPT 최종 검수 #255)
+        cmpDone = true;
+        const said = (lastUser && lastUser.content) || '';
+        const last = [...calcs].reverse().find((c) => c && c.status === 'ok');
+        const nums = [...said.matchAll(/(\d+)\s*(?:잔|인분|개|명|servings?|cups?|portions?)/gi)].map((m) => Number(m[1]));
+        const sets = [...said.matchAll(/([가-힣A-Za-z]+)\s*세트/g)].map((m) => m[1]);
+        const items = (last && last.items) || [];
+        if (!last || !nums.every((n) => items.some((i) => Number(i.servings) === n)) || !sets.every((w) => items.some((i) => String(i.name).includes(w)))) cmpHold = true;
+        return;
+      }
       if (calcs.length) return;
       cmpDone = true;
       const out = cmpOpen.input ? await calculateQuote({ ...cmpOpen.input, userTexts: allUserTexts }) : null;
