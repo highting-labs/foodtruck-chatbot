@@ -46,9 +46,10 @@ function ledgerFromOutcome(prev, deliveries, lastUserText) {
   const last = sent ? textKey(lastUserText) : null;
   return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}) };
 }
-/** 이번 요청 도구 기록(meta.tools)에서 실제로 보낸 접수 결과만 — 같은 말 재전송으로 건너뛴 것(duplicate)은 빼되, 서버가 이미 보낸 내용과 같다고 확인한 것(channel already)은 포함 */
+/** 이번 요청 도구 기록(meta.tools)에서 전달 결과(delivery)가 있는 접수만 — 건너뛴 접수(같은 말·물음만)는 lead.js가 delivery 없이 돌려주고,
+ *  이미 같은 내용은 channel already. duplicate 표시는 보드 중복 기록 방지용이라 보지 않음(보드 저장 성공 + 알림 재전송 성공도 장부에 남김) */
 const deliveriesOf = (tools) => (Array.isArray(tools) ? tools : [])
-  .filter((t) => t && t.name === 'submit_lead' && t.delivery && typeof t.delivery === 'object' && !(t.duplicate && t.delivery.channel !== 'already'))
+  .filter((t) => t && t.name === 'submit_lead' && t.delivery && typeof t.delivery === 'object')
   .map((t) => t.delivery);
 
 /** 응답 상태에 봉인 붙이기(전달 근거 칸이 있을 때만) */

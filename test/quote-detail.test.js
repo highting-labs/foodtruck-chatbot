@@ -441,6 +441,27 @@ test('#235 후속 GPT 검수: 전달 기록은 서버 봉인만 믿음 — 위�
   assert.equal((await run(repeat, [text('확인했어요.')], first.state)).calls.slack.length, 1);
 });
 
+test('#254 GPT 최종: 보드 저장 성공 + 알림 실패 → 재시도 성공은 장부에 전달로 남고 다음 턴 추가 전송 없음', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')], undefined, { slackOK: false });
+  assert.equal(first.state.dlv.lead, 'stored', '첫 접수 알림 실패 → 저장만');
+  const request = user('좌측 현수막 문구를 “함께 만드는 축제!”로 변경해 주세요.');
+  const h = [v9Start, bot(first.reply), request];
+  const failed = await run(h, [text('변경을 확인했어요.')], first.state, { slackOK: false });
+  const r = failed.state.followupReceipts.at(-1);
+  assert.deepEqual([r.alert, r.board], ['fail', 'ok']);
+  h.push(bot(failed.reply), user('앞서 요청한 변경의 전달을 다시 확인해 주세요.'));
+  const retry = await run(h, [text('확인했어요.')], failed.state);
+  assert.equal(retry.calls.slack.length, 1, '알림만 다시');
+  const t = retry.tools.find((x) => x.name === 'submit_lead');
+  assert.equal(t.duplicate, true, '보드 중복 기록 방지 표시는 유지');
+  assert.equal(t.delivery.alert, 'ok');
+  assert.equal(retry.state.dlv.lead, 'sent', '실제 알림 재전송 성공은 장부에 전달');
+  assert.equal(retry.state.dlv.ever, true);
+  h.push(bot(retry.reply), user('네 알겠어요. 고마워요.'));
+  const after = await run(h, [text('감사합니다.')], retry.state);
+  assert.equal(after.calls.slack.length + after.calls.sheet.length, 0, '다음 턴 추가 전송 없음');
+});
+
 test('접수 뒤 취소 문의는 전달하지 않고 명시적 취소 요청은 한 번만 전달', async () => {
   const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
   const history = [v9Start, bot(first.reply)];
