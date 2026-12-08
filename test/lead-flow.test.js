@@ -1289,8 +1289,13 @@ test('#254 GPT 재검수: 같은 문장을 다시 보내도 중간에 다른 답
   const compare = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?')], state: sent.body.state, script: [text('클래식세트 200잔이면 대략 90만 원이에요.')] });
   assert.equal(compare.calls.sms.length, 0);
   assert.equal(compare.body.state.dlv.last, undefined);
+  // 비교를 계산 없이 답한 뒤 "이 견적"은 어느 견적인지 애매 → 이전 견적으로 보내지 않고 확인 질문(v10 실제 수신 TC-04b)
   const go2 = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?'), A(compare.reply), U(GO)], state: compare.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '클래식세트로 진행 요청' }), text('전달했어요.')] });
-  assert.equal(go2.calls.sms.length, 1, '애매하면 다시 전달');
+  assert.equal(go2.calls.sms.length, 0, '확인 전에는 이전 견적으로 진행 전달 안 함');
+  assert.match(go2.reply, /메뉴와 수량을 한 번 더/);
+  // 손님이 메뉴·수량을 다시 말하면 같은 진행 요청도 이전 성공으로 건너뛰지 않고 다시 전달
+  const go3 = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?'), A(compare.reply), U(GO), A(go2.reply), U('베이직세트 200잔으로 진행해 주세요 부탁드립니다')], state: go2.body.state, script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('전달했어요.')] });
+  assert.equal(go3.calls.sms.length, 1, '확인 뒤 다시 전달');
 });
 
 test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 없음)도 실제 알림 결과로 장부 갱신 — 실패면 다음 요청에서 다시 보냄', async () => {
