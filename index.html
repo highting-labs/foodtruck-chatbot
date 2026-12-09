@@ -766,7 +766,7 @@ async function sendOwnerAlert(quick, opt){
     if(b) b.onclick=function(){ this.disabled=true; const q=Object.assign({},quick,{sid:quickSid()});
       const p=sendOwnerAlert(q, {fresh:true, onSid:opt&&opt.onSid, onFresh:opt&&opt.onFresh}); if(opt&&opt.onFresh) opt.onFresh(q, p); return p; };
   }
-  else if(r.ok) el.innerHTML='✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요'+(r.d&&(r.d.verify==='mismatch'||r.d.verify==='review')?'<br><span style="font-weight:400">담당자가 최신 메뉴판·행사 조건으로 금액을 다시 확인해 드려요.</span>':'');
+  else if(r.ok) el.innerHTML=(r.d&&r.d.channel==='staff'?'✅ 견적 요청이 접수됐어요 — 담당자가 확인 후 연락드릴게요':'✅ 담당자에게 견적 요청이 전달됐어요 — 곧 연락드릴게요')+(r.d&&(r.d.verify==='mismatch'||r.d.verify==='review')?'<br><span style="font-weight:400">담당자가 최신 메뉴판·행사 조건으로 금액을 다시 확인해 드려요.</span>':'');
   else if(r.busy) el.innerHTML='⏳ 담당자에게 전달 중...';
   else if(r.contact) el.innerHTML='⚠️ 담당자명과 연락처를 다시 확인해 주세요.';
   else if(r.net) el.innerHTML='⚠️ 전송 실패 — 네트워크 확인 후 다시 시도해 주세요.';

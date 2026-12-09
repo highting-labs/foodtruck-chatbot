@@ -10,7 +10,8 @@ const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐�
 const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
 const LEAD_FAIL = { ko: `죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `Sorry, your request could not be delivered just now. Please send it again in a moment or call us at ${PHONE_TEXT}.` };
-const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
+// 직원 문자 모드는 솔라피 '발송 요청 접수'까지만 알아 "전달됐어요" 표시를 쓰지 않음 — 보드 저장 확인 뒤 "접수 완료" 표시(GPT 검수 P0-2)
+const leadMark = (state, kind, english) => { const M = state === 'stored' || require('../notification/staff-notice.js').staffNoticeMode() ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
 // 담당자 알림 'unknown'(솔라피 접수 여부 불명)은 다시 보내지 않도록 보낸 것으로 셈 — 보드 기록에는 unknown 그대로 남음(#264)
 const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown' || d.sheet === 'ok') ? 'stored' : 'pending');

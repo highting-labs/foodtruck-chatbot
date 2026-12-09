@@ -48,6 +48,8 @@ function classify(sent) {
   const code = String(result.statusCode || result.errorCode || '');
   const msg = String(result.statusMessage || result.errorMessage || result.message || '');
   if (httpOk && ACCEPTED.has(code) && result.messageId) return { state: 'accepted', messageId: String(result.messageId), code };
+  // 정상 응답인데 결과 코드나 메시지 id가 없음 — 나갔는지 알 수 없으니 다시 보내지 않음(GPT 검수 P0-3)
+  if (httpOk && (!code || (ACCEPTED.has(code) && !result.messageId))) return { state: 'unknown', ...(code ? { code } : {}), reason: 'unparsed_response' };
   if (BALANCE.test(code) || BALANCE.test(msg)) return { state: 'failed', code, reason: 'balance_low' };
   return { state: 'failed', code, reason: (code ? code + ' ' : '') + (msg ? msg.slice(0, 100) : 'HTTP ' + status) };
 }
@@ -58,17 +60,19 @@ async function sendOne(message) {
 }
 
 /**
- * 보낸 메시지의 최종 결과 조회(GET /messages/v4/list) → { [messageId]: { state:'delivered'|'pending'|'failed', code, reason, replaced, replacedType } }
- * 조회 실패면 빈 객체. replaced: 알림톡 실패로 솔라피가 문자로 대신 보냈는지(replacement·replacements — 실제 응답은 실발송 시험에서 확인)
+ * 보낸 메시지의 최종 결과 조회(GET /messages/v4/list) → { ok, list: { [messageId]: { state:'delivered'|'pending'|'failed', code, reason, replaced, replacedType } } }
+ * 조회 실패(HTTP 오류·해석 불가·시간 초과)면 ok:false — 부르는 쪽이 실패로 다룸(0건 성공으로 숨기지 않음, GPT 검수 P0-3)
+ * replaced: 알림톡 실패로 솔라피가 문자로 대신 보냈는지(보존용 — 지금은 문자 전용)
  */
 async function lookupStatus(messageIds) {
   const ids = (messageIds || []).filter(Boolean).slice(0, 100);
-  if (!ids.length) return {};
+  if (!ids.length) return { ok: true, list: {} };
   try {
     const q = new URLSearchParams({ messageIds: JSON.stringify(ids), limit: String(ids.length) });
     const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
     const j = r.ok ? await r.json().catch(() => null) : null;
-    const list = (j && j.messageList) || {};
+    if (!j || typeof j !== 'object') return { ok: false, list: {}, reason: 'HTTP ' + r.status };
+    const list = j.messageList || {};
     const out = {};
     for (const [id, m] of Object.entries(list)) {
       const c = String((m && m.statusCode) || '');
@@ -77,8 +81,8 @@ async function lookupStatus(messageIds) {
         ...(c !== '4000' && c !== '2000' && c !== '3000' ? { reason: (BALANCE.test(c) ? 'balance_low' : String((m && m.reason) || c).slice(0, 120)) } : {}),
         replaced, ...(replaced && m.type ? { replacedType: String(m.type) } : {}) };
     }
-    return out;
-  } catch { return {}; }
+    return { ok: true, list: out };
+  } catch (e) { return { ok: false, list: {}, reason: String((e && e.name) || 'error') }; }
 }
 
 module.exports = { solapiSend, isOk, classify, sendOne, lookupStatus };

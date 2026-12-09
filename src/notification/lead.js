@@ -4,7 +4,7 @@ const { getMenuData } = require('../menu/menu-source.js');
 const { createHash } = require('node:crypto');
 const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
 const { sendLeadAlert } = require('./lead-notify.js');
-const { buildNotice } = require('./staff-notice.js');
+const { buildNotice, staffNoticeMode } = require('./staff-notice.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState, alertDone } = require('../chat/lead-marks.js');
@@ -476,7 +476,10 @@ async function handleLead(input, ctx = {}) {
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', region: p.region,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
     subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId });
-  const res = alertDone(receipt?.alert) ? { ok: true, channel: 'already' } : await sendLeadAlert(lines.join('\n'), notice);
+  // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
+  const res = alertDone(receipt?.alert) ? (receipt.alert === 'unknown' ? { ok: false, state: 'unknown', channel: 'already' } : { ok: true, channel: 'already' }) : await sendLeadAlert(lines.join('\n'), notice);
+  // 직원 문자는 '발송 요청 접수'(2000)까지만 앎 — 담당자가 받았다고 말하지 않음
+  const staffSms = !!staffNoticeMode();
   // 직원 알림 접수 여부 불명(시간 초과 등): 실제로 나갔을 수 있어 다시 보내지 않음 — 손님에겐 "접수됨"까지만, 보드에 'unknown'으로 남김(#264 검수)
   const unknownAlert = !res.ok && res.state === 'unknown';
 
@@ -530,7 +533,7 @@ async function handleLead(input, ctx = {}) {
   // 모델에게: 알림이 갔을 때만 "전달됨". 알림이 실패했으면 "접수됨(담당자 확인 예정)"까지만 말하게
   // 접수 여부 불명은 장부상 '보낸 것'으로 둠(다시 보내지 않음). 손님에겐 접수까지만 말함
   return res.ok || unknownAlert
-    ? { status: 'submitted', message: unknownAlert ? '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"고 하지 말고 "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.' : '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
+    ? { status: 'submitted', message: unknownAlert ? '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"고 하지 말고 "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.' : staffSms ? '상담 신청이 접수되었습니다. 담당자에게 알림 문자를 보냈어요(수신 확인 전). [봇에게] "담당자에게 전달됐다"고 하지 말고 "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.' : '담당자에게 상담 신청이 전달되었습니다.', delivery, fields, snap: requestOnly && prevSnap ? prevSnap : snap, kind, ...tracked }
     : { status: 'received', message: '상담 신청이 접수되었습니다. (담당자 확인 예정) [봇에게] "담당자에게 전달됐다"·"몇 분 안에 연락드린다"고 하지 말고, "접수됐고 담당자가 확인 후 연락드린다"고만 말하세요.', delivery, fields, kind, ...tracked };   // 전달 실패: 성공한 견적 상태는 갱신하지 않음
 }
 

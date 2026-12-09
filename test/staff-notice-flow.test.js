@@ -1,4 +1,4 @@
-// #264 Slack 없는 운영(STAFF_NOTIFY=alimtalk): 실제 대화 흐름별 직원 알림 건수·종류, 보드 저장 실패 안내, 발송 기록, 최종 결과 확인(Cron)
+// #264 Slack 없는 운영(12-09: 직원 문자 SMS/LMS 전용): 실제 대화 흐름별 직원 알림 건수·종류, 보드 저장 실패 안내, 발송 기록, 최종 결과 확인(Cron)
 // 실제 발송 없음 — fetch 모의. 번호는 가짜(010-0000-0xxx)
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -6,10 +6,9 @@ const assert = require('node:assert/strict');
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test', RL_OFF: '1',
   LEAD_SMS_ENABLED: 'false', SHEET_WEBHOOK_URL: 'https://sheet.test/lead',
-  STAFF_NOTIFY: 'alimtalk', SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0200000000', STAFF_ALERT_TO: '010-0000-0901',
-  KAKAO_PFID: 'pf', STAFF_TPL_NEW: 'tpl-new', STAFF_TPL_CHANGE: 'tpl-change', STAFF_TPL_PROCEED: 'tpl-proceed', BOARD_URL: 'https://board.test',
+  SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0200000000', STAFF_ALERT_TO: '010-0000-0901', BOARD_URL: 'https://board.test',
 });
-delete process.env.SLACK_WEBHOOK_LEAD; delete process.env.SLACK_WEBHOOK_QUOTE;
+delete process.env.SLACK_WEBHOOK_LEAD; delete process.env.SLACK_WEBHOOK_QUOTE; delete process.env.STAFF_NOTIFY;
 const handler = require('../api/chat.js');
 const statusHandler = require('../api/notice-status.js');
 const rows = require('../src/menu/menu-snapshot.json').rows;
@@ -36,7 +35,8 @@ async function run(messages, script, state, { boardOK = true, solapi = 'ok', ses
     if (url.startsWith('https://sb.test/rest/v1/site_menus')) return json(rows);
     if (url.includes('/rpc/capacity_check')) return json({}, 503);
     if (url.includes('/rpc/chat_log_add')) { calls.board.push(body); return json({}, boardOK ? 200 : 500); }
-    if (url.includes('/rpc/staff_notice_add')) { calls.noticeRows.push(...body.p_rows); return json(body.p_rows.length); }
+    if (url.includes('/rpc/staff_notice_claim')) { calls.noticeRows.push(...body.p_rows.map((r) => ({ ...r }))); return json(body.p_rows.map((r) => ({ notice_key: r.notice_key, claimed: true, accept_state: r.accept_state, message_id: null }))); }
+    if (url.includes('/rpc/staff_notice_settle')) { for (const r of body.p_rows) Object.assign(calls.noticeRows.find((x) => x.notice_key === r.notice_key) || {}, r); return json(body.p_rows.length); }
     if (url.startsWith('https://api.solapi.com/messages/v4/send')) { calls.sms.push(body.message); return solapi === 'ok' ? json({ statusCode: '2000', messageId: 'M' + calls.sms.length }) : json({ errorCode: 'NotEnoughBalance', errorMessage: '잔액 부족' }, 400); }
     if (url.includes('slack')) { calls.slack++; return json({}); }
     if (url === 'https://sheet.test/lead') { calls.sheet.push(body); return json({}); }
@@ -49,18 +49,19 @@ async function run(messages, script, state, { boardOK = true, solapi = 'ok', ses
   assert.equal(script.length, 0, '모델 응답 다 씀');
   return { ...res.body, calls, raw: JSON.stringify(res.body) };
 }
-const tpl = (r) => r.calls.sms.map((m) => m.kakaoOptions && m.kakaoOptions.templateId);
+const tpl = (r) => r.calls.sms.map((m) => m.text.split('\n')[0]);
 
 test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿) → 같은 요청 반복 0건, Slack 0건, 기록·응답에 개인정보·메시지 id 없음', async () => {
   const first = await run([start], [coffee(400), lead(), text('예상 견적이에요.')]);
-  assert.deepEqual(tpl(first), ['tpl-new']);
-  const v = first.calls.sms[0].kakaoOptions.variables;
-  assert.equal(v['#{상담}'], SID, '버튼 상담 id = 이 상담');
-  assert.equal(v['#{지역}'], '용인'); assert.equal(v['#{행사일}'], '2026-12-24'); assert.match(v['#{메뉴}'], /간편세트\(커피음료 4종\) 400잔/);
+  assert.deepEqual(tpl(first), ['[푸드트럭] 신규 상담']);
+  const m = first.calls.sms[0];
+  assert.equal(m.text, '[푸드트럭] 신규 상담\n12/24 용인\n간편세트(커피음료 4종) 400잔\nhttps://board.test/index.html?chat=' + SID, '바로가기 상담 id = 이 상담');
+  assert.deepEqual([m.type, m.kakaoOptions], ['LMS', undefined], '문자(90바이트 넘어 LMS)');
+  assert.match(first.reply, /접수 완료 — 담당자가 확인 후 연락드려요/); assert.doesNotMatch(first.reply, /전달됐어요/, '문자 접수는 수신 확인이 아님');
   assert.equal(first.calls.noticeRows.length, 1);
   const nr = first.calls.noticeRows[0];
-  assert.deepEqual([nr.session_id, nr.lead_kind, nr.channel, nr.accept_state, nr.final_state, nr.message_id], [SID, 'new', 'alimtalk', 'accepted', 'pending', 'M1']);
-  assert.ok(!JSON.stringify(first.calls.sms[0].kakaoOptions).includes('0199'), '알림 내용에 손님 번호 없음');
+  assert.deepEqual([nr.session_id, nr.lead_kind, nr.channel, nr.accept_state, nr.final_state, nr.message_id], [SID, 'new', 'lms', 'accepted', 'pending', 'M1']);
+  assert.ok(!first.calls.sms[0].text.includes('0199'), '알림 내용에 손님 번호 없음');
   assert.ok(!JSON.stringify(first.calls.noticeRows).includes('0199') && !JSON.stringify(first.calls.noticeRows).includes('0901'), '발송 기록에 손님·직원 번호 없음');
   assert.ok(!first.raw.includes('M1') && !first.raw.includes('0901') && !first.raw.includes('messageId'), '손님 응답에 메시지 id·직원 번호 없음');
   // 비교 견적 요청: 0건
@@ -70,7 +71,7 @@ test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿)
   // 진행 의사: 1건, 진행 템플릿
   const h = [...ask, bot(cmp.reply), user('300잔으로 진행해 주세요.')];
   const go = await run(h, [coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], cmp.state);
-  assert.deepEqual(tpl(go), ['tpl-proceed']);
+  assert.deepEqual(tpl(go), ['[푸드트럭] 고객 진행 요청']);
   // 같은 요청 반복: 0건
   const again = await run([...h, bot(go.reply), user('300잔으로 진행해 주세요.')], [lead({ isUpdate: true }), text('이미 전달됐어요.')], go.state);
   assert.equal(again.calls.sms.length, 0, '같은 요청 반복 0건');
@@ -80,7 +81,7 @@ test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿)
 test('#264 흐름: 중요 변경 1건(변경 템플릿), 계산 실패한 비교 뒤 진행은 확인 보류 0건', async () => {
   const first = await run([start], [coffee(400), lead(), text('예상 견적이에요.')]);
   const chg = await run([start, bot(first.reply), user('수량을 500잔으로 바꿔 주세요.')], [coffee(500), lead({ isUpdate: true, changes: '수량 500잔' }), text('500잔으로 바꿨어요.')], first.state);
-  assert.deepEqual(tpl(chg), ['tpl-change']);
+  assert.deepEqual(tpl(chg), ['[푸드트럭] 상담 변경 요청']);
   const ask = [start, bot(first.reply), user('프리미엄세트 300잔으로 계산한 견적도 보여주세요.')];
   const cmp = await run(ask, [tool('calculate_quote', { items: [MENU('없는메뉴세트', 300)], region: '용인', startTime: '12:00' }), text('어떤 메뉴인지 알려 주세요.')], first.state);
   const hold = await run([...ask, bot(cmp.reply), user('이 견적으로 진행해 주세요.')], [lead({ isUpdate: true, note: '진행 의사' }), text('진행할게요.')], cmp.state);
@@ -126,6 +127,27 @@ test('#264 최종 결과 확인(Cron): 비밀값 없으면 401, 접수 → 수�
     assert.equal(by.c.final_state, 'failed'); assert.match(by.c.fail_reason, /카카오톡 미사용자/);
     assert.equal(by.d.final_state, 'unknown'); assert.equal(by.d.fail_reason, 'status_timeout');
     assert.ok(!JSON.stringify(r.body).includes('M'), '응답에 메시지 id 없음');
+  } finally { global.fetch = original; if (keep === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = keep; }
+});
+
+test('#264 최종 결과 확인(Cron) 실패 노출: 기록 조회·솔라피 조회·결과 반영이 실패하면 502(0건 성공으로 숨기지 않음)', async () => {
+  const out = () => ({ status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+  const keep = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'cron-test';
+  const original = global.fetch;
+  const json = (v, s = 200) => ({ ok: s === 200, status: s, json: async () => v });
+  const due = [{ notice_key: 'a', message_id: 'MA', check_count: 0 }];
+  try {
+    for (const [fail, error] of [['due', 'due_failed'], ['list', 'lookup_failed'], ['update', 'update_failed']]) {
+      global.fetch = async (url) => {
+        if (url.includes('/rpc/staff_notice_due')) return fail === 'due' ? json({}, 500) : json(due);
+        if (url.startsWith('https://api.solapi.com/messages/v4/list')) return fail === 'list' ? json({ errorCode: 'Unauthorized' }, 401) : json({ messageList: { MA: { statusCode: '4000' } } });
+        if (url.includes('/rpc/staff_notice_update')) return fail === 'update' ? json({}, 500) : json(1);
+        throw new Error('예상하지 않은 호출: ' + url);
+      };
+      const r = out(); await statusHandler({ headers: { authorization: 'Bearer cron-test' } }, r);
+      assert.deepEqual([r.code, r.body.ok, r.body.error], [502, false, error], fail);
+    }
   } finally { global.fetch = original; if (keep === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = keep; }
 });
 

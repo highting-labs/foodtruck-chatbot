@@ -1315,26 +1315,21 @@ test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 �
 });
 
 // ───────── #263 직원 알림톡: Slack 없이 담당자 알림·전달 상태·개인정보 제외·중복 방지 ─────────
-test('#263 직원 알림톡 켜짐: Slack 대신 알림톡 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패, 응답 불명은 재발송 0, 예전 문자 설정이 켜져도 손님 정보 문자 없음', async () => {
+test('#263 직원 문자 켜짐(12-09 문자 전용): Slack 대신 문자 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패, 응답 불명은 재발송 0, 예전 문자 설정이 켜져도 손님 정보 문자 없음', async () => {
   const keep = { ...process.env };
-  Object.assign(process.env, { STAFF_NOTIFY: 'alimtalk', STAFF_ALERT_TO: '010-0000-0901', KAKAO_PFID: 'pf-test', STAFF_TPL_NEW: 'tpl-new', STAFF_TPL_CHANGE: 'tpl-change', STAFF_TPL_PROCEED: 'tpl-proceed', BOARD_URL: 'https://board.test' });
+  Object.assign(process.env, { STAFF_ALERT_TO: '010-0000-0901', BOARD_URL: 'https://board.test' }); delete process.env.STAFF_NOTIFY;
   try {
     const sent = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], slackLead: 'ok', sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
       script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', email: 'a@b.co', address: '강남구 역삼로 123', region: '강남구', eventDate: '2026-12-20', menu: '베이직세트 200잔' }), text('전달했어요.')] });
     assert.equal(sent.calls.slackLead.length, 0, 'Slack을 부르지 않음');
-    assert.equal(sent.calls.sms.length, 1, '알림톡 1건');
+    assert.equal(sent.calls.sms.length, 1, '문자 1건');
     const m = sent.calls.sms[0];
-    assert.equal(m.kakaoOptions.templateId, 'tpl-new');
-    assert.equal(m.kakaoOptions.disableSms, false, '알림톡 최종 실패 시 솔라피 문자 대체(제공자 한 곳)');
-    assert.equal(m.to, '01000000901');
-    const v = m.kakaoOptions.variables;
-    assert.equal(v['#{상담}'], 'aaaaaaaa-1111-2222-3333-444444444444');
-    assert.equal(v['#{지역}'], '강남', '지역 목록의 지명만');
-    assert.equal(v["#{메뉴}"], "베이직세트(커피음료 7종) 200잔");
-    assert.ok(v["#{금액}"].endsWith("원(부가세 별도)"), v["#{금액}"]);
+    assert.equal(typeof m, 'string', '알림톡 아님(문자 본문) — 수신 번호·SMS/LMS 구분은 staff-notice.test.js');
+    assert.equal(m, '[푸드트럭] 신규 상담\n12/20 강남\n베이직세트(커피음료 7종) 200잔\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '지역 목록 지명·서버 메뉴·바로가기만');
+    assert.doesNotMatch(sent.reply, /전달됐어요/, '문자 접수는 수신 확인이 아니라 "접수 완료" 표시');
     const all = JSON.stringify(m);
     for (const pii of ['5555', '0199', '홍길동', 'a@b.co', '역삼로']) assert.ok(!all.includes(pii), '알림에 개인정보 없음: ' + pii);
-    assert.equal(sent.body.state.dlv.lead, 'sent', '알림톡 성공 = 전달 성공');
+    assert.equal(sent.body.state.dlv.lead, 'sent', '문자 접수 = 다시 보내지 않음(장부)');
     // 바로 같은 요청을 다시 보내면 중복 발송 없음(기존 전달 장부)
     const again = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199'), A(sent.reply), U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], state: sent.body.state, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
       script: [tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', isUpdate: true }), text('이미 전달됐어요.')] });
