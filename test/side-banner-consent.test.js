@@ -156,3 +156,28 @@ test('#261 회귀: 접수 뒤 "좌우 현수막 문구는 ○○로 해 주세�
   assert.deepEqual(next.state.cond.sides || [], [], '상태는 기본 디자인 그대로');
   assert.doesNotMatch(next.calls.slack.join('\n'), /좌·?우[^\n]*(따로|맞춤)\s*제작|좌우현수막/, '담당자 알림에 따로 제작 없음');
 });
+
+test('#271 시험장: 좌·우 맞춤이 견적에 없으면 "포함해서 계산" 문장을 빼고, 모델에게도 알림(한국어·영어)', async () => {
+  const ko = await run([user(`${EVENT} 좌우 현수막은 따로 제작하면 얼마인가요?`)],
+    [calculate({ sideBanners: ['좌', '우'] }), text('좌·우 현수막을 따로 제작하는 금액도 이 조건에 포함해서 계산했어요. 견적을 확인해 주세요.')]);
+  assert.equal(sideCost(ko.quote), 0);
+  assert.doesNotMatch(ko.reply, /포함해서 계산/);
+  assert.equal(ko.meta.sideClaimGuard, true);
+  const en = await run([user(`Busan Jung-gu, Basic coffee set 180 cups, Dec 24 2pm, power available. How much would custom side banners cost? ${PHONE}`)],
+    [calculate({ sideBanners: ['좌', '우'] }), text('This is the final quote, which will include the custom side banners and the transport fee. Let me know!')]);
+  assert.equal(sideCost(en.quote), 0);
+  assert.doesNotMatch(en.reply, /include the custom side banners/);
+  // 동의했으면 "포함" 문장 그대로
+  const ok = await run([user(`${EVENT} 좌우 모두 맞춤 현수막으로 넣어 주세요.`)], [calculate({ sideBanners: ['좌', '우'] }), text('좌·우 맞춤 현수막을 포함해서 계산했어요.')]);
+  assert.match(ok.reply, /포함해서 계산/);
+});
+
+test('#271 시험장 R4: "발전기는 필요 없어요"를 전기 없음으로 읽지 않음 — 자가발전기 비용 0', async () => {
+  const r = await run([user(`${EVENT} 발전기는 필요 없어요. 좌우 현수막은 따로 제작해 주세요.`)], [calculate({ sideBanners: ['좌', '우'] }), text('예상 견적이에요.')]);
+  assert.equal(r.quote.costs.자가발전기, 0);
+  assert.equal(sideCost(r.quote), 40000);
+  assert.equal(r.quote.subtotal, 970000);
+  // 전기 없다고 한 말은 그대로 전기 없음(자가발전기 비용)
+  const no = await run([user(`부산 중구 베이직 커피 180잔, 12월 24일 14시, 전기 안 돼요. ${PHONE}`)], [calculate({ powerAvailable: false }), text('예상 견적이에요.')]);
+  assert.ok(no.quote.costs.자가발전기 > 0);
+});

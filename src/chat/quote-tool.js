@@ -166,6 +166,10 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   out = await calculateQuote({ ...cin, userTexts: allUserTexts });
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)
   if (meta.startKeepGuard && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), `[봇에게] 배식 시작 시각은 손님이 앞서 정한 ${cin.startTime} 그대로예요(이번 말에 시간 이야기가 없음). 시간을 바꾸거나 되돌린다고 말하지 말고, 배식 시간은 이 견적의 범위만 쓰세요. submit_lead의 changes에도 시간 변경을 넣지 마세요.`] });
+  // 모델이 넣은 좌·우를 서버가 뺐으면(손님 미동의 — #261) 모델에게 알림: "포함해서 계산"이라고 말하지 않게(시험장 #271)
+  if (meta.sidesConsentGuard && !(cin.sideBanners || []).length && out.status === 'ok') out = Object.assign({}, out, { notes: [...(out.notes || []), english
+    ? '[bot] The customer did not ask to make custom side banners, so this quote does NOT include them (costs.좌우현수막 0). Never say the quote includes custom side banners. If they asked the price, say it is added only if they choose it, then ask whether they want them.'
+    : '[봇에게] 손님이 좌·우 현수막 따로 제작을 요청하지 않아 이 견적에는 좌·우 맞춤이 들어 있지 않아요(costs.좌우현수막 0). "좌·우 따로 제작을 포함한 금액"이라고 말하지 말고, 가격을 물었으면 따로 제작을 고르면 추가된다고만 안내한 뒤 따로 제작할지 물어보세요.'] });
   if (drinkBasis && out.status === 'ok') {
     const wish = `${dreq.count}종${dreq.names.length ? ' — ' + dreq.names.join(', ') : ''}${dreq.mismatch ? ` (적어 주신 음료 ${dreq.names.length}개 — 가짓수 확인 필요)` : ''}`;
     out = Object.assign({}, out, { drinkWish: wish, drinkBasis, notes: [...(out.notes || []), `[봇에게] 손님이 원한 음료는 ${wish}이고, 이 견적은 ${drinkBasis} 기준 임시 계산이에요. 기준 세트를 다른 세트로 바꾸지 말고, 세트 줄 아래 └ 구성 줄에는 그 세트의 기본 구성(items.contents)만 쓰세요(손님 희망 음료를 섞으면 그 세트가 ${dreq.count}종인 것처럼 읽힘). 그리고 합계 줄 바로 위에 "희망 구성: ${wish} (${drinkBasis} 기준 임시 견적 · 담당자 확인 후 확정)" 한 줄을 쓰세요. 이 기준 세트는 서버가 정한 것이 맞으니 금액(항목·합계)은 평소처럼 보여 주되, ${dreq.count}종 제공이나 금액이 확정된 것처럼 말하지는 마세요.`] });
