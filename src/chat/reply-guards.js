@@ -202,7 +202,7 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   { const lastQ = calcs.filter((c) => c && c.status === 'ok').pop();
     const sides = lastQ ? (lastQ._input && lastQ._input.sideBanners) || [] : (inState && inState.cond && inState.cond.sides) || [];
     // "포함"뿐 아니라 "따로 제작하는 것으로 반영했어요"·조건 목록 "좌·우 현수막: … 따로 제작"처럼 확정으로 말한 것도(시험장 #271 4cf65f9). 묻는 문장은 그대로 둠
-    const ASKING = /\?|까요|할지|하실지|하시면|원하시|시겠|정해|알려|고르|선택/;
+    const ASKING = /\?|까요|할지|하실지|하시면|하면|한다면|원하시|원하면|시겠|정해|알려|고르|선택/;   // "~하면 반영해 드려요" 같은 조건 안내도 둠
     const CLAIM = (sn) => ((/좌\s?·?\s?우|옆면|좌측|우측/.test(sn) && /따로|맞춤|제작/.test(sn) && (/포함|반영|으로\s?계산|넣었|하는\s?것으로|하기로/.test(sn) || /[:：][^:：]*(?:따로|맞춤)/.test(sn)) && !ASKING.test(sn) && !/없|않|제외|빠져|빼고|별도로?\s?추가|추가돼|추가될|추가\s?(?:비용|금액|요금)|기본/.test(sn))
       || (/side\s+banners?/i.test(sn) && /includ/i.test(sn) && !/not|n't|exclud|without/i.test(sn)));
     // 문장 단위로 판정(답 전체에 질문·"기본"이 있어도 확정 문장은 뺌)
