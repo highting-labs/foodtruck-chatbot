@@ -98,12 +98,35 @@ test('#261 판정: 가격 질문·문구/로고·부정·다른 옵션 거절·�
   assert.deepEqual(D([both, ['assistant', '반영했어요.'], ['user', '좌우 현수막은 따로 제작하지 말아 주세요']]), [], '철회');
 });
 
+test('#271 GPT 재검수 7543251256: 고르는 질문의 "네"·"네"+거절/가격/보류·보류 표현은 동의 아님, 동의 뒤 질문은 유지', () => {
+  const D = (arr) => sidesDecision(arr.map(([role, t]) => ({ role, text: t })));
+  const CHOICE = '좌·우 옆면 현수막을 따로 제작할까요, 아니면 기본 디자인으로 할까요?';
+  const SINGLE = '좌·우 옆면 현수막도 행사 문구로 따로 제작할까요?';
+  assert.equal(D([['assistant', CHOICE], ['user', '네 기본으로 해 주세요']]), undefined, '고르는 질문 + 기본');
+  assert.equal(D([['assistant', CHOICE], ['user', '네']]), undefined, '고르는 질문 + 네(어느 쪽인지 모름)');
+  assert.equal(D([['assistant', 'Custom side banners, or the standard design?'], ['user', 'Yes']]), undefined, '영어 고르는 질문');
+  assert.deepEqual(D([['assistant', SINGLE], ['user', '네 안 할게요']]), [], '네 + 거절');
+  assert.equal(D([['assistant', SINGLE], ['user', '네 가격만 알려 주세요']]), undefined, '네 + 가격 질문');
+  assert.equal(D([['assistant', SINGLE], ['user', '네 생각해 볼게요']]), undefined, '네 + 보류');
+  assert.deepEqual(D([['assistant', SINGLE], ['user', '네']]), ['좌', '우'], '하나만 물은 제작 질문 + 네는 동의(기존 유지)');
+  for (const t of ['좌우 현수막 맞춤 제작은 생각 중이에요', '좌우 맞춤 현수막은 나중에 결정할게요', '좌우 현수막은 맞춤으로 할 수도 있어요', 'Maybe custom side banners later.']) assert.equal(sidesFromText(t), undefined, t);
+  const both = ['user', '좌우 모두 맞춤 현수막으로 넣어 주세요'];
+  assert.deepEqual(D([both, ['assistant', SINGLE], ['user', '네 가격만 알려 주세요']]), ['좌', '우'], '동의 뒤 가격 질문은 기존 결정 유지');
+  assert.deepEqual(D([both, ['assistant', '반영했어요.'], ['user', '좌우 현수막은 얼마예요?']]), ['좌', '우'], '동의 뒤 단순 질문 유지');
+});
+
 test('#261 API: 모델이 잘못된 sideBanners를 보내도 동의 없음 → 0원, 고객 견적·상태·보드·Slack 명세 일치', async () => {
   for (const said of ['좌우 현수막은 따로 제작하면 얼마인가요?', '좌우 현수막 문구에 회사 로고를 추가해 주세요.', '좌우 현수막은 따로 제작하지 말아 주세요.', 'How much would custom side banners cost?']) {
     const r = await run([user(`${EVENT} ${said}`)], [calculate({ sideBanners: ['좌', '우'] }), lead(), text('예상 견적이에요.')]);
     assert.ok(r.meta.sidesConsentGuard, said);
     sameEverywhere(r, [], 0);
     assert.equal(r.quote.subtotal, 930000, said);
+  }
+  // 고르는 질문 + "네", 보류 표현 — 모델이 양쪽을 보내도 0원·접수 명세 일치(GPT 재검수 7543251256)
+  for (const h of [[user(EVENT), bot('좌·우 옆면 현수막을 따로 제작할까요, 아니면 기본 디자인으로 할까요?'), user('네')], [user(`${EVENT} 좌우 맞춤 현수막은 나중에 결정할게요.`)]]) {
+    const g = await run(h, [calculate({ sideBanners: ['좌', '우'] }), lead(), text('예상 견적이에요.')]);
+    sameEverywhere(g, [], 0);
+    assert.equal(g.quote.subtotal, 930000);
   }
   // 여러 질문 뒤 다른 질문에 "네"
   const h = [user(EVENT), bot('좌우 현수막도 따로 제작할까요? 전기는 사용 가능하세요?'), user('네 전기 가능해요')];
