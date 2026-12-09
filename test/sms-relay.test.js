@@ -58,6 +58,14 @@ test('중계: 요청의 번호는 무시하고 서버 설정 번호로만 보냄
   assert.equal(m.type, 'LMS');
 });
 
+test('중계: 글자 수는 같고 바이트 수가 다른 토큰(비ASCII)도 예외 없이 401(GPT 검수 7543023799)', async () => {
+  const before = upstream.length;
+  const r = await call('POST', '/v1/send', { token: 'a'.repeat(63) + 'é', body: { message: { type: 'SMS', text: 'x' } } });
+  assert.equal(r.status, 401);
+  assert.equal(upstream.length, before);
+  assert.equal((await call('GET', '/health')).status, 200, '서버는 계속 살아 있음');
+});
+
 test('중계: 잘못된 본문·종류는 400', async () => {
   assert.equal((await call('POST', '/v1/send', { token: TOKEN, body: 'not json' })).status, 400);
   assert.equal((await call('POST', '/v1/send', { token: TOKEN, body: { message: { type: 'ATA', text: 'x' } } })).status, 400);
@@ -84,11 +92,15 @@ test('중계: 시간당 한도를 넘으면 429(솔라피 호출 없음)', async
 test('챗봇 중계 모드: 솔라피 키·담당자 번호 없이 중계 주소로 보내고 결과도 중계로 조회', async () => {
   const keep = { ...process.env };
   for (const k of ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_SENDER', 'STAFF_ALERT_TO', 'STAFF_NOTIFY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'CHAT_LOG_KEY']) delete process.env[k];
-  Object.assign(process.env, { SMS_RELAY_URL: 'https://relay.test/', SMS_RELAY_TOKEN: TOKEN, BOARD_URL: 'https://board.test' });
+  // 선점이 확인돼야 보냄(GPT 검수 7543023799) → 보드 DB 선점·기록 함수 모의
+  Object.assign(process.env, { SMS_RELAY_URL: 'https://relay.test/', SMS_RELAY_TOKEN: TOKEN, BOARD_URL: 'https://board.test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key' });
   const calls = [];
   const prev = global.fetch;
   global.fetch = async (url, opt = {}) => {
-    calls.push({ url: String(url), auth: opt.headers && opt.headers.Authorization, body: opt.body ? JSON.parse(opt.body) : null });
+    const body = opt.body ? JSON.parse(opt.body) : null;
+    if (String(url).endsWith('/rpc/staff_notice_claim')) return { ok: true, status: 200, json: async () => body.p_rows.map((r) => ({ notice_key: r.notice_key, claimed: true, accept_state: 'sending', message_id: null })) };
+    if (String(url).endsWith('/rpc/staff_notice_settle')) return { ok: true, status: 200, json: async () => 1 };
+    calls.push({ url: String(url), auth: opt.headers && opt.headers.Authorization, body });
     if (String(url).startsWith('https://relay.test/v1/send')) return { ok: true, status: 200, json: async () => ({ messageId: 'M4V20261209TEST0002', statusCode: '2000' }) };
     if (String(url).startsWith('https://relay.test/v1/list')) return { ok: true, status: 200, json: async () => ({ messageList: { M4V20261209TEST0002: { statusCode: '4000' } } }) };
     throw new Error('unexpected ' + url);

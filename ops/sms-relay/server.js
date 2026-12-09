@@ -25,9 +25,11 @@ function authHeader() {
 
 // 공유 토큰 확인(길이·내용 모두 일정 시간 비교)
 function authorized(req) {
-  const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (TOKEN.length < 32 || got.length !== TOKEN.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(TOKEN));
+  const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+  const want = Buffer.from(TOKEN);
+  // 바이트 길이로 비교 — 문자열 길이가 같아도 한글 등은 바이트 수가 달라 timingSafeEqual이 예외를 던짐(GPT 검수 7543023799)
+  if (want.length < 32 || got.length !== want.length) return false;
+  return crypto.timingSafeEqual(got, want);
 }
 
 // 발송 폭주 방지(직원 알림은 하루 수십 건 — 넘으면 이상 상황)

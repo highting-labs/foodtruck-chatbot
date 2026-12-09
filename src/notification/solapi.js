@@ -90,11 +90,16 @@ async function lookupStatus(messageIds) {
       : await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j || typeof j !== 'object') return { ok: false, list: {}, reason: 'HTTP ' + r.status };
-    const list = j.messageList || {};
+    // 목록이 없거나 객체가 아니면 조회 실패(0건 성공으로 보지 않음, GPT 검수 7543023799)
+    const list = j.messageList;
+    if (!list || typeof list !== 'object' || Array.isArray(list)) return { ok: false, list: {}, reason: 'bad_message_list' };
     const out = {};
     for (const [id, m] of Object.entries(list)) {
       const c = String((m && m.statusCode) || '');
-      const replaced = !!(m && (m.replacement === true || (Array.isArray(m.replacements) && m.replacements.length)));
+      // 상태 코드가 없는 행은 결과를 모름 → 불명(실패로 단정하지 않음)
+      if (!c) { out[id] = { state: 'unknown', code: '', reason: 'no_status_code', replaced: false }; continue; }
+      // 중계 서버는 replacements를 개수(숫자)로 돌려줌
+      const replaced = !!(m && (m.replacement === true || (Array.isArray(m.replacements) && m.replacements.length) || Number(m.replacements) > 0));
       out[id] = { state: c === '4000' ? 'delivered' : c === '2000' || c === '3000' ? 'pending' : 'failed', code: c,
         ...(c !== '4000' && c !== '2000' && c !== '3000' ? { reason: (BALANCE.test(c) ? 'balance_low' : String((m && m.reason) || c).slice(0, 120)) } : {}),
         replaced, ...(replaced && m.type ? { replacedType: String(m.type) } : {}) };

@@ -137,9 +137,13 @@ async function sendStaffNotice(notice) {
   } else {
     msg = type === 'SMS' ? { type, text: notice.text } : { type, subject: '푸드트럭 상담', text: notice.text };
   }
-  // ① 선점: 같은 키가 이미 있으면(이전 요청·동시 요청) 그 상태를 받음. DB가 안 되면(설정 없음·장애) 선점 없이 보냄 — 알림 누락보다 드문 중복을 택함
+  // ① 선점: 같은 키가 이미 있으면(이전 요청·동시 요청) 그 상태를 받음.
+  // DB가 이 키를 "처음 선점함(claimed:true)"이라고 분명히 답한 경우만 보냄. DB 설정 없음·장애·응답 유실·이상한 응답이면 보내지 않고 보류
+  // — 중복 발송 금지(사용자 결정, GPT 검수 7543023799). 접수 원본(보드 상담 기록)은 따로 저장되므로 담당자는 보드 미처리 목록에서 봄
   const claim = await claimNotices([{ ...base, notice_key: key(1), recipient_no: 1, accept_state: 'sending', final_state: 'pending' }]);
-  const prior = claim.ok && Array.isArray(claim.data) ? claim.data.find((r) => r && r.notice_key === key(1) && r.claimed === false) : null;
+  const mine = claim.ok && Array.isArray(claim.data) ? claim.data.find((r) => r && r.notice_key === key(1)) : null;
+  if (!mine || (mine.claimed !== true && mine.claimed !== false)) return { ok: false, state: 'held', channel, reason: claim.skipped ? 'notice_db_off' : 'claim_unconfirmed' };
+  const prior = mine.claimed === false ? mine : null;
   if (prior) {
     // 실패로 끝난 기록만 다시 보냄(같은 키를 다시 선점해 'sending'으로 돌림). 보내는 중·접수·불명은 보내지 않음
     const st = prior.accept_state;
@@ -152,11 +156,12 @@ async function sendStaffNotice(notice) {
   }
   // ② 발송
   const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), ...msg });
-  // ③ 결과 기록(선점한 행을 갱신). 기록이 실패해도 알림 결과는 그대로 돌려줌
+  // ③ 결과 기록(선점한 행을 갱신). 기록이 실패하거나 0행이면 logged:false — 보드 기록은 'sending'으로 남고 DB가 10분 뒤 unknown으로 닫음(다시 안 보냄)
   const logged = await settleNotices([{ notice_key: key(1), message_id: r.messageId || null, accept_state: r.state,
     final_state: r.state === 'accepted' ? (r.code === '4000' ? 'delivered' : 'pending') : r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low' }]);
+  const settled = logged.ok && Number(logged.data) >= 1;
   return { ok: r.state === 'accepted', state: r.state, channel, messageIds: r.messageId ? [r.messageId] : [], ...(r.state !== 'accepted' ? { reason: r.reason || 'send_failed' } : {}),
-    ...(claim.ok && logged.ok ? {} : { logged: false }) };
+    ...(settled ? {} : { logged: false }) };
 }
 
 // Slack 없는 운영 장애 알림(손님에게 오류 답·접수 저장 실패 등) — 직원 번호로 짧은 문자. 손님 정보 없음.

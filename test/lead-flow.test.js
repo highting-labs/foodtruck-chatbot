@@ -37,6 +37,7 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
   const realFetch = global.fetch;
+  const claimed = new Set();
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { calls.model++; calls.bodies.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
@@ -45,6 +46,9 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     if (u === 'https://slack.test/quote') { calls.slackQuote.push(body.text); return json(200, {}); }
     if (u === 'https://sheet.test/hook') { calls.sheet.push(body); return json(sheet === 'ok' ? 200 : 500, {}); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/chat_log_add')) { calls.chatlog.push(body.p_rows); return json(chatlog === 'ok' ? 200 : 500, {}); }
+    // 직원 문자 선점·기록(#264): 선점이 확인돼야 보냄 — 이 실행 안에서 같은 키는 한 번만 선점
+    if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_claim')) return json(200, body.p_rows.map((r) => { const had = claimed.has(r.notice_key); claimed.add(r.notice_key); return { notice_key: r.notice_key, claimed: !had, accept_state: had ? 'accepted' : 'sending', message_id: null }; }));
+    if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_settle')) return json(200, body.p_rows.length);
     if (u.startsWith('https://sb.test/rest/v1/rpc/capacity_check')) return json(500, {});   // 여유 조회는 실패로(없어도 접수는 됨)
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(500, {});            // 메뉴는 저장소의 스냅숏으로
     throw new Error('시험이 모르는 주소로 나감: ' + u);

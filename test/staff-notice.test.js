@@ -80,7 +80,7 @@ test('#264 채널(12-09): 담당자 번호가 있으면 문자가 기본, off면
   assert.deepEqual(recipients(), ['01000000902'], '잘못된 번호 제외, 첫 번호 1명만');
 }));
 
-test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준 한글 2·영문 1) — 실제 발송 type도 같음', withEnv({ BOARD_URL: 'https://foodtruck-board.vercel.app' }, async () => {
+test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준 한글 2·영문 1) — 실제 발송 type도 같음', withEnv({ BOARD_URL: 'https://foodtruck-board.vercel.app', ...DB }, async () => {
   const { smsBytes, textType } = require('../src/notification/staff-notice.js');
   const n = buildNotice({ kind: 'new', eventDate: '2026-12-24', region: '강남구', items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], sessionId: 'aaaaaaaa-1111-2222-3333-444444444444' });
   assert.equal(smsBytes(n.text), 160); assert.equal(textType(n.text), 'LMS');
@@ -89,7 +89,7 @@ test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준
   assert.equal(smsBytes('가'.repeat(45)), 90); assert.equal(textType('가'.repeat(45)), 'SMS'); assert.equal(textType('가'.repeat(45) + 'a'), 'LMS');
   const real = global.fetch;
   try {
-    const log = mockFetch({ solapi: res(200, { statusCode: '2000', messageId: 'M1' }), db: null });
+    const log = mockFetch({ solapi: res(200, { statusCode: '2000', messageId: 'M1' }), db: fakeDb() });
     const r = await sendStaffNotice(n);
     assert.deepEqual([r.state, r.channel, log[0].body.message.type, log[0].body.message.subject], ['accepted', 'lms', 'LMS', '푸드트럭 상담']);
     assert.equal(log[0].body.message.kakaoOptions, undefined, '알림톡 아님');
@@ -122,6 +122,14 @@ test('#264 최종 결과 조회: 4000 수신 완료 / 2000·3000 대기 / 그 �
     assert.equal((await lookupStatus(['A'])).ok, false);
     global.fetch = async () => res(401, { errorCode: 'Unauthorized' });
     assert.equal((await lookupStatus(['A'])).ok, false);
+    // GPT 검수 7543023799: 목록이 없거나 이상하면 조회 실패, 상태 코드 없는 행은 불명
+    for (const body of [{}, { messageList: null }, { messageList: [] }, { messageList: 'x' }]) {
+      global.fetch = async () => res(200, body);
+      assert.equal((await lookupStatus(['A'])).ok, false, JSON.stringify(body));
+    }
+    global.fetch = async () => res(200, { messageList: { A: { status: 'PENDING' }, B: { statusCode: '4000', replacements: 1 } } });
+    const st = await lookupStatus(['A', 'B']);
+    assert.deepEqual([st.ok, st.list.A.state, st.list.B.state, st.list.B.replaced], [true, 'unknown', 'delivered', true]);
   } finally { global.fetch = real; }
 }));
 
@@ -157,13 +165,39 @@ test('#264 선점 기록: 같은 접수는 1번만(동시·반복), 접수/불�
   } finally { global.fetch = real; }
 }));
 
-test('#264 기록 DB 장애: 알림은 보내고(누락보다 드문 중복), 결과에 logged:false — 성공으로 숨기지 않음', withEnv(DB, async () => {
+// GPT 검수 7543023799: 선점이 분명하지 않으면(DB 장애·설정 없음·응답 유실·claimed 값 없음·다른 키) 보내지 않고 보류 — 중복 발송 금지
+test('#264 선점 불명: DB 장애·설정 없음·이상한 응답이면 문자 0건, state held(접수 원본은 보드에서 확인)', withEnv(DB, async () => {
   const real = global.fetch;
   try {
-    const log = [];
-    global.fetch = async (url) => { const u = String(url); if (u.startsWith('https://sb.test/')) return res(500, {}); log.push(u); return res(200, { statusCode: '2000', messageId: 'M1' }); };
-    const r = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
-    assert.deepEqual([log.length, r.state, r.logged], [1, 'accepted', false]);
+    const cases = [
+      ['500', () => res(500, {}), 'claim_unconfirmed'],
+      ['빈 배열', () => res(200, []), 'claim_unconfirmed'],
+      ['claimed 없음', () => res(200, [{ notice_key: 'x' }]), 'claim_unconfirmed'],
+      ['응답 유실', () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }, 'claim_unconfirmed'],
+    ];
+    for (const [name, db, reason] of cases) {
+      const log = [];
+      global.fetch = async (url) => { const u = String(url); if (u.startsWith('https://sb.test/')) return db(); log.push(u); return res(200, { statusCode: '2000', messageId: 'M1' }); };
+      const r = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
+      assert.deepEqual([log.length, r.state, r.reason], [0, 'held', reason], name);
+    }
+    for (const k of Object.keys(DB)) delete process.env[k];
+    const log = mockFetch({ solapi: res(200, { statusCode: '2000', messageId: 'M1' }), db: null });
+    const off = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
+    assert.deepEqual([log.length, off.state, off.reason], [0, 'held', 'notice_db_off'], 'DB 설정 없으면 보내지 않음');
+  } finally { global.fetch = real; }
+}));
+
+test('#264 결과 기록 0행·실패: 문자는 접수됐어도 logged:false(성공으로 숨기지 않음)', withEnv(DB, async () => {
+  const real = global.fetch;
+  try {
+    for (const settle of [res(200, 0), res(500, {})]) {
+      const db = fakeDb();
+      global.fetch = async (url, opt = {}) => { const u = String(url); const body = opt.body ? JSON.parse(opt.body) : null;
+        if (u.endsWith('/rpc/staff_notice_settle')) return settle; if (u.startsWith('https://sb.test/')) return db.handle(u, body); return res(200, { statusCode: '2000', messageId: 'M1' }); };
+      const r = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
+      assert.deepEqual([r.state, r.logged], ['accepted', false]);
+    }
   } finally { global.fetch = real; }
 }));
 

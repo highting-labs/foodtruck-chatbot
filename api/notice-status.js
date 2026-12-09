@@ -21,7 +21,8 @@ module.exports = async function handler(req, res) {
   const rows = due.data.map((d) => {
     const r = found.list[d.message_id];
     const tries = (Number(d.check_count) || 0) + 1;
-    if (r && r.state !== 'pending') return { notice_key: d.notice_key, final_state: r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low', replaced: r.replaced, replaced_type: r.replacedType || null };
+    // 상태 코드 없는 행(unknown)은 대기처럼 다시 확인하고, 시간이 다 되면 unknown으로 닫음
+    if (r && r.state !== 'pending' && r.state !== 'unknown') return { notice_key: d.notice_key, final_state: r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low', replaced: r.replaced, replaced_type: r.replacedType || null };
     if (tries >= MAX_CHECKS) return { notice_key: d.notice_key, final_state: 'unknown', status_code: (r && r.code) || null, fail_reason: 'status_timeout' };
     return { notice_key: d.notice_key, final_state: 'pending', status_code: (r && r.code) || null };
   });
