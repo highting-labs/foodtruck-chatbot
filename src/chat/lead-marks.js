@@ -10,9 +10,11 @@ const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐�
 const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
 const LEAD_FAIL = { ko: `죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `Sorry, your request could not be delivered just now. Please send it again in a moment or call us at ${PHONE_TEXT}.` };
-const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
+// 직원 문자 모드는 솔라피 '발송 요청 접수'까지만 알아 "전달됐어요" 표시를 쓰지 않음 — 보드 저장 확인 뒤 "접수 완료" 표시(GPT 검수 P0-2)
+const leadMark = (state, kind, english) => { const M = state === 'stored' || require('../notification/staff-notice.js').staffNoticeMode() ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
-const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.sheet === 'ok') ? 'stored' : 'pending');
+// 담당자 알림 'unknown'(솔라피 접수 여부 불명)은 다시 보내지 않도록 보낸 것으로 셈 — 보드 기록에는 unknown 그대로 남음(#264)
+const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown' || d.sheet === 'ok') ? 'stored' : 'pending');
 // 판단은 챗봇 답의 '마지막 줄'이 표시 줄과 정확히 같을 때만 — 모델이 문장 안에서 인용하거나 손님이 붙여 넣은 문구로 잘못 판단하지 않게
 // (예전의 "접수됐어요" 같은 문장 판단은 모델이 접수 없이 말해도 걸려서 쓰지 않음)
 const LEAD_MARKS = [...Object.values(LEAD_MARK), ...Object.values(LEAD_MARK_STORED)];
@@ -125,7 +127,11 @@ function resolveStaffFollowup(texts, receipts = [], newContact = false) {
 const receiptOk = (v) => v === true || v === 'ok';
 // 끝난 전달: 필수 채널(담당자 알림·보드 상담 기록)은 실제 성공만, 선택 채널(시트)은 성공이거나 설정 없음.
 // 필수 채널이 설정 없음이면 끝난 것으로 보지 않음 — 설정을 고친 뒤 다음 턴에 그 채널만 다시 보냄
-const receiptDone = (r) => !!r && receiptOk(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
+// 담당자 알림 'unknown'(접수 여부 불명)도 다시 보내지 않음 — 중복 발송 방지(#264 검수)
+const alertDone = (v) => receiptOk(v) || v === 'unknown';
+// 이번 접수가 보드 저장까지 확인돼야 하는지: 알림·시트 모두 실패(pending)했거나, 직원 알림 모드(짧은 알림이라 상세는 보드에만 있음)면 접수가 있을 때 항상(#264)
+const boardRequired = (lstate) => lstate === 'pending' || (!!lstate && require('../notification/staff-notice.js').staffNoticeMode());
+const receiptDone = (r) => !!r && alertDone(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
 const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
@@ -139,4 +145,6 @@ module.exports.staffFollowup = staffFollowup;
 module.exports.resolveStaffFollowup = resolveStaffFollowup;
 module.exports.receiptOk = receiptOk;
 module.exports.receiptDone = receiptDone;
+module.exports.alertDone = alertDone;
+module.exports.boardRequired = boardRequired;
 module.exports.channelState = channelState;

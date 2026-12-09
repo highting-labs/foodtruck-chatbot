@@ -3,6 +3,7 @@ const { logLead } = require('../src/integrations/sheet-log.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { checkRate } = require('../src/utils/rate-limit.js');
 const { alertFailure, postLead, smsEnabled } = require('../src/notification/slack-alert.js');
+const { buildNotice, sendStaffNotice, staffNoticeMode } = require('../src/notification/staff-notice.js');
 const { getMenuData } = require('../src/menu/menu-source.js');
 const { verifyQuick, requestKey, buildRecord, VERIFY_LINE } = require('../src/quote/quick-verify.js');
 const { issueReceipt, verifyReceipt } = require('../src/notification/delivery-receipt.js');
@@ -149,10 +150,22 @@ function legacyRecord(data) {
   };
 }
 
+// 간편 견적 → 직원 알림 내용(개인정보 없음). 서버 검증 견적이 아니면 금액 대신 "담당자 확인 필요"
+function quickNotice(v, rec, sid, key) {
+  const q = rec.board && rec.board.quote;
+  const lead = (rec.board && rec.board.lead) || {};
+  return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', time: lead.serveTime || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
+    items: q && v && v.status === 'ok' && Array.isArray(q.items) ? q.items : [], subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
+    needsCheck: !(v && v.status === 'ok'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
+}
+
 // 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음
 async function deliver({ v, rec, key, done, sid }) {
   const channels = {};
+  let notice = null;   // 직원 알림 결과(accepted·unknown·failed) — 직원 알림 모드에서만
   const prior = Object.keys(done).filter((c) => done[c] === 'ok');
+  // 직원 문자 모드: 문자 이벤트 키를 상담 기록에 먼저 남김 — 문자 결과(staff_notices 행)가 없어도 "문자 미확인 — 직접 확인"으로 구분(구형 기록엔 이 칸 없음, GPT 재검수 7543250368)
+  const qn = staffNoticeMode() ? quickNotice(v, rec, sid, key) : null;
   // 1) 보드 상담 기록(원본 보존) — 필수 채널
   if (done.board) channels.board = 'ok';
   else {
@@ -160,7 +173,7 @@ async function deliver({ v, rec, key, done, sid }) {
     if (rec.board.lead) tools.push({ name: 'submit_lead', input: rec.board.lead, status: 'submitted' });
     if (rec.board.quote) tools.push({ name: 'calculate_quote', status: 'ok', ...rec.board.quote });
     // 재시도로 보드만 늦게 저장되면 앞서 성공한 채널을 같이 남김(담당자가 알림·시트와 같은 건임을 앎)
-    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), ...(prior.length ? { retry: { priorOk: prior } } : {}), tools };
+    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), ...(prior.length ? { retry: { priorOk: prior } } : {}), ...(qn ? { noticeKey: qn.eventKey } : {}), tools };
     const r = await logChat({ sessionId: sid, page: 'quick', userText: rec.text.slice(0, 3000), reply: String(rec.board.reply).slice(0, 1000), meta }).catch((e) => ({ ok: false, error: String(e) }));
     channels.board = chState(r);
   }
@@ -169,6 +182,13 @@ async function deliver({ v, rec, key, done, sid }) {
   // 3) 담당자 알림(Slack) — 접수 성공 판단 기준
   // 앞서 문자로 담당자 알림이 간 신청(문자 사용 설정)은 재시도 때 Slack을 다시 부르지 않음 — 문자가 Slack 대체 경로(아래 sms 분기와 같은 정책)
   if (done.slack) channels.slack = 'ok';
+  // 직원 알림톡(또는 임시 짧은 문자)이 켜져 있으면 그것이 담당자 알림 — 영수증 칸 이름(slack)은 호환을 위해 그대로 둠(#263)
+  else if (!done.sms && staffNoticeMode()) {
+    // 접수 여부 불명(시간 초과 등)은 다시 보내지 않도록 성공 칸에 넣고, 응답 notice에 unknown으로 남김(#264 검수)
+    const n = await sendStaffNotice(qn);
+    notice = n.state;
+    channels.slack = n.state === 'accepted' || n.state === 'unknown' ? 'ok' : 'fail';
+  }
   else if (!done.sms) channels.slack = chState(await postLead(rec.text));
   // 응답: 채널 상태 + 실제 성공한 채널만 담은 서버 서명 영수증(재시도 때 이것만 믿음)
   // complete: 필수 채널(담당자 알림·보드 상담 기록) 모두 성공 + 시트는 성공 또는 설정 없음
@@ -176,14 +196,29 @@ async function deliver({ v, rec, key, done, sid }) {
     const receipt = key ? issueReceipt('quick', key, channels) : null;
     // already: 이번 요청에서 새로 보낸 채널 없이 서버 영수증·기록만으로 끝난 신청(화면: "이미 전달했어요")
     const already = isComplete() && Object.keys(channels).every((c) => done[c] === 'ok');
-    return { ...extra, verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(already ? { already: true } : {}), ...(receipt ? { receipt } : {}) };
+    return { ...extra, ...(notice ? { notice } : {}), verify: v.status, ...(key ? { key } : {}), channels, complete: isComplete(), ...(already ? { already: true } : {}), ...(receipt ? { receipt } : {}) };
   };
   const isComplete = () => (channels.slack === 'ok' || channels.sms === 'ok') && channels.board === 'ok' && (channels.sheet === 'ok' || channels.sheet === 'skip');
   const stored = async () => {
     // 알림은 갔지만 기록 저장 실패 — 담당자 장애 채널로 복구 안내(손님 정보 없이 신청 키 앞부분만). 같은 화면에서 다시 누르면 실패 채널만 다시 보냄
     if (channels.board !== 'ok' || channels.sheet === 'fail') await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 시트 ${channels.sheet}${key ? ` / 신청 키 ${key.slice(0, 8)}` : ''}`, sessionId: sid });
   };
+  // 직원 문자 모드: 문자는 "발송 요청 접수"일 뿐 담당자가 본다는 보장이 아님 → 손님 성공은 보드 저장까지 된 경우만(GPT 검수 P0-1·2).
+  // 보드 저장 실패면 문자가 접수·불명이어도 실패 응답(영수증에는 알림 칸이 남아 다시 눌러도 문자는 다시 안 가고 보드만 다시 저장)
+  if (staffNoticeMode() && channels.slack === 'ok') {
+    const ns = notice || 'already';
+    if (channels.board === 'ok') { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: 'staff', notice: ns }) }; }
+    await alertFailure('store', { where: '간편 견적 접수', reason: `보드 ${channels.board} / 직원 문자 ${ns}${key ? ` / 신청 키 ${key.slice(0, 8)}` : ''}`, sessionId: sid });
+    return { ok: false, complete: false, status: 502, body: body({ ok: false, channel: 'staff', notice: ns, reason: 'board_failed' }) };
+  }
   if (channels.slack === 'ok') { await stored(); return { ok: true, complete: isComplete(), status: 200, body: body({ ok: true, channel: 'slack' }) }; }
+  // 직원 알림 모드: 예전 문자 경로(손님 정보가 든 알림톡·LMS)는 쓰지 않음. 보드에 저장됐으면 손님에겐 접수됨(담당자는 보드 미처리 목록에서 확인),
+  // 보드 저장도 실패했으면 실패 응답(손님이 다시 누르면 실패한 채널만 다시 보냄)
+  if (staffNoticeMode()) {
+    await smsFail('staff_notice_failed');
+    if (channels.board === 'ok') return { ok: true, complete: false, status: 200, body: body({ ok: true, channel: 'board', reason: 'staff_notice_failed' }) };
+    return { ok: false, complete: false, status: 502, body: body({ ok: false, reason: 'staff_notice_failed' }) };
+  }
   // 기본 Slack 전용: SOLAPI 알림톡/LMS 호출 및 실패 시 문자 대체발송도 하지 않는다.
   if (!smsEnabled()) {
     const reason = channels.slack === 'skip' ? 'slack_lead_not_configured' : channels.slack === 'unknown' ? 'slack_lead_unknown' : 'slack_lead_failed';

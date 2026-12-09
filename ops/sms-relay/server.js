@@ -1,0 +1,116 @@
+// ops/sms-relay/server.js — 직원 문자 중계(고정 IP 소형 서버에서 실행, #264)
+// 왜: 솔라피는 2026-11-11부터 발송 키에 허용 IP가 필수인데 Vercel에는 고정 출구 IP가 없음 → 고정 IP 서버 1대가 대신 보냄
+// 하는 일: 챗봇이 보낸 문자 본문을 솔라피로 전달(수신자·발신번호는 이 서버 설정으로 고정 — 다른 번호로는 못 보냄), 결과 조회 전달
+// 의존성 없음(Node 20+ 내장 모듈만). 앞단 Caddy가 HTTPS를 맡고 이 프로그램은 127.0.0.1에서만 받음
+// 환경변수(/etc/sms-relay.env, 저장소에 적지 않음): SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, STAFF_TO, RELAY_TOKEN, PORT(기본 8080), MAX_PER_HOUR(기본 60)
+const http = require('http');
+const crypto = require('crypto');
+
+const API = 'https://api.solapi.com';
+const PORT = Number(process.env.PORT || 8080);
+const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR || 60);
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const SENDER = digits(process.env.SOLAPI_SENDER);
+const STAFF_TO = digits(process.env.STAFF_TO);
+const TOKEN = String(process.env.RELAY_TOKEN || '');
+const KEY = String(process.env.SOLAPI_API_KEY || '');
+const SECRET = String(process.env.SOLAPI_API_SECRET || '');
+
+function authHeader() {
+  const date = new Date().toISOString();
+  const salt = crypto.randomBytes(32).toString('hex');
+  const signature = crypto.createHmac('sha256', SECRET).update(date + salt).digest('hex');
+  return `HMAC-SHA256 apiKey=${KEY}, date=${date}, salt=${salt}, signature=${signature}`;
+}
+
+// 공유 토큰 확인(길이·내용 모두 일정 시간 비교)
+function authorized(req) {
+  const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+  const want = Buffer.from(TOKEN);
+  // 바이트 길이로 비교 — 문자열 길이가 같아도 한글 등은 바이트 수가 달라 timingSafeEqual이 예외를 던짐(GPT 검수 7543023799)
+  if (want.length < 32 || got.length !== want.length) return false;
+  return crypto.timingSafeEqual(got, want);
+}
+
+// 발송 폭주 방지(직원 알림은 하루 수십 건 — 넘으면 이상 상황)
+const sent = [];
+function overLimit(now = Date.now()) {
+  while (sent.length && now - sent[0] > 3600 * 1000) sent.shift();
+  return sent.length >= MAX_PER_HOUR;
+}
+
+const reply = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
+
+function readBody(req, limit = 8 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too_large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function send(req, res) {
+  let body;
+  try { body = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { errorCode: 'BadRequest', errorMessage: 'invalid body' }); }
+  const m = (body && body.message) || {};
+  const text = String(m.text || '');
+  const type = m.type === 'LMS' ? 'LMS' : m.type === 'SMS' ? 'SMS' : '';
+  if (!type || !text || text.length > 1000) return reply(res, 400, { errorCode: 'BadRequest', errorMessage: 'type/text' });
+  if (overLimit()) return reply(res, 429, { errorCode: 'RelayRateLimit', errorMessage: 'too many messages' });
+  sent.push(Date.now());
+  // 수신자·발신번호는 이 서버 설정만 씀(요청에 들어온 번호는 무시)
+  const message = { to: STAFF_TO, from: SENDER, type, text, ...(type === 'LMS' ? { subject: String(m.subject || '푸드트럭 상담').slice(0, 40) } : {}) };
+  try {
+    const r = await fetch(API + '/messages/v4/send', { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message }), signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => null);
+    // 응답은 솔라피 모양 그대로(번호 칸은 뺌) — 챗봇의 결과 판정(classify)을 그대로 씀
+    if (j && typeof j === 'object') { delete j.to; delete j.from; }
+    return reply(res, r.status, j || {});
+  } catch (e) {
+    return reply(res, 504, { errorCode: 'RelayUpstream', errorMessage: String((e && e.name) || 'error') });
+  }
+}
+
+async function list(req, res, url) {
+  const ids = url.searchParams.getAll('messageIds[]').filter((x) => /^[A-Za-z0-9]{8,64}$/.test(x)).slice(0, 100);
+  if (!ids.length) return reply(res, 400, { errorCode: 'BadRequest', errorMessage: 'messageIds[]' });
+  const q = new URLSearchParams([...ids.map((id) => ['messageIds[]', id]), ['limit', String(ids.length)]]);
+  try {
+    const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || typeof j !== 'object') return reply(res, r.ok ? 502 : r.status, j || {});
+    // 목록이 없거나 객체가 아니면 정상 빈 목록으로 바꾸지 않고 502 — 직접 조회와 같은 엄격 검증(GPT 재검수 7543250368)
+    const ml = j.messageList;
+    if (!ml || typeof ml !== 'object' || Array.isArray(ml)) return reply(res, 502, { errorCode: 'RelayUpstreamSchema', errorMessage: 'messageList' });
+    // 결과 확인에 필요한 칸만(번호·본문은 보내지 않음)
+    const out = {};
+    for (const [id, m] of Object.entries(ml)) {
+      if (!m || typeof m !== 'object') continue;
+      out[id] = { statusCode: m.statusCode, status: m.status, reason: m.reason, type: m.type, replacement: m.replacement, replacements: Array.isArray(m.replacements) ? m.replacements.length : 0 };
+    }
+    return reply(res, 200, { messageList: out });
+  } catch (e) {
+    return reply(res, 504, { errorCode: 'RelayUpstream', errorMessage: String((e && e.name) || 'error') });
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://relay');
+  if (req.method === 'GET' && url.pathname === '/health') return reply(res, 200, { ok: true });
+  if (!authorized(req)) return reply(res, 401, { errorCode: 'Unauthorized', errorMessage: 'token' });
+  if (req.method === 'POST' && url.pathname === '/v1/send') return send(req, res);
+  if (req.method === 'GET' && url.pathname === '/v1/list') return list(req, res, url);
+  return reply(res, 404, { errorCode: 'NotFound' });
+});
+
+if (require.main === module) {
+  const missing = [!KEY && 'SOLAPI_API_KEY', !SECRET && 'SOLAPI_API_SECRET'].filter(Boolean);
+  if (missing.length || !SENDER || !STAFF_TO || TOKEN.length < 32) {
+    console.error('설정 부족:', [...missing, !SENDER && 'SOLAPI_SENDER', !STAFF_TO && 'STAFF_TO', TOKEN.length < 32 && 'RELAY_TOKEN(32자 이상)'].filter(Boolean).join(', '));
+    process.exit(1);
+  }
+  server.listen(PORT, '127.0.0.1', () => console.log('sms-relay listening on 127.0.0.1:' + PORT));
+}
+
+module.exports = { server };
