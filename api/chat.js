@@ -364,7 +364,7 @@ module.exports = async function handler(req, res) {
       else if (flushed?.kind) leadKind = flushed.kind;
       await applyCompare();   // 접수 없이 글만 쓴 진행 요청도 비교 견적으로(자동 진행 전달 경로가 이 계산을 씀)
       if (cmpHold) { meta.lead = true; meta.compareHold = true; }   // 확인 못 한 비교 견적이면 자동 진행 전달도 막음
-      const polished = await polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
+      const polished = await polishReply({ calcs, convo, data, english, gate, inState, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts });   // 최종 답 조립·보정 — src/chat/reply-guards.js
       const { hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk } = polished;
       let { reply } = polished;
       if (info?.mixed && !calcs.length) reply = withTravelBlock(reply, info.reply, conv.menuData.travel);
