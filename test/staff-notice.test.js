@@ -231,12 +231,17 @@ test('#264 간편 견적: 보드 저장 + 문자 접수면 "접수됨"(channel s
     };
     const out = { status(n) { this.code = n; return this; }, json(x) { this.body = x; return this; } };
     await handler({ method: 'POST', headers: {}, body: { message: '테스트 견적 800,000원 / 연락처 010-5555-0199', vars: { 연락처: '010-5555-0199', 담당자: '홍길동', 지역: '강남구' }, board: { sid } } }, out);
-    return { out, sol: calls.filter((c) => c.url.startsWith('https://api.solapi.com/')) };
+    return { out, calls, sol: calls.filter((c) => c.url.startsWith('https://api.solapi.com/')) };
   };
   try {
     for (const mode of ['ok', 'fail', 'timeout']) {
       call.db = fakeDb();
-      const { out, sol } = await call(mode, true, 'quick-test-' + mode + '-0001');
+      const { out, sol, calls } = await call(mode, true, 'quick-test-' + mode + '-0001');
+      // 상담 기록에 문자 이벤트 키가 먼저 남고 staff_notices.event_key와 같음(문자 행이 없어도 "문자 미확인"으로 구분)
+      const logBody = JSON.stringify(JSON.parse(calls.find((c) => c.url.includes('chat_log_add')).body));
+      const claimRow = JSON.parse(calls.find((c) => c.url.endsWith('/rpc/staff_notice_claim')).body).p_rows[0];
+      assert.match(claimRow.event_key, /^[0-9a-f]{40}$/);
+      assert.ok(logBody.includes('"noticeKey":"' + claimRow.event_key + '"'), mode + ': 상담 기록 meta.noticeKey = event_key');
       assert.equal(sol.length, 1, mode + ': 직원 문자 1건만(예전 문자 경로 없음)');
       const m = JSON.parse(sol[0].body).message;
       assert.ok(!sol[0].body.includes('5555') && !sol[0].body.includes('홍길동'), '알림에 개인정보 없음');
@@ -284,7 +289,38 @@ test('#264 리뷰: 거절 기록 재선점을 확인 못 하면 보내지 않음
       throw new Error('unexpected URL: ' + u);
     };
     const r = await sendStaffNotice(n);
-    assert.deepEqual([log.length, r.state, r.reason], [0, 'failed', 'reclaim_failed']);
+    assert.deepEqual([log.length, r.state, r.reason], [0, 'held', 'reclaim_unconfirmed']);
+  } finally { global.fetch = real; }
+}));
+
+test('#264 재검수: 실패 기록 재선점이 claimed:true가 아니면(누락·문자열·빈 배열·다른 키) 보내지 않고 held', withEnv(DB, async () => {
+  const real = global.fetch;
+  try {
+    const n = buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' });
+    for (const reRows of [[{ notice_key: n.eventKey + ':1' }], [{ notice_key: n.eventKey + ':1', claimed: 'true' }], [], [{ notice_key: 'other:1', claimed: true }], {}]) {
+      const log = []; let claims = 0;
+      global.fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith('/rpc/staff_notice_claim')) { claims++; return claims === 1 ? res(200, [{ notice_key: n.eventKey + ':1', claimed: false, accept_state: 'failed', message_id: null }]) : res(200, reRows); }
+        if (u.startsWith('https://api.solapi.com/')) { log.push(u); return res(200, { statusCode: '2000', messageId: 'M1' }); }
+        throw new Error('unexpected URL: ' + u);
+      };
+      const r = await sendStaffNotice(n);
+      assert.deepEqual([log.length, r.state, r.reason], [0, 'held', 'reclaim_unconfirmed'], JSON.stringify(reRows));
+    }
+  } finally { global.fetch = real; }
+}));
+
+test('#264 재검수: 결과 기록은 정확히 1행일 때만 성공(2행·"1"·소수는 logged:false)', withEnv(DB, async () => {
+  const real = global.fetch;
+  try {
+    for (const [data, ok] of [[1, true], [2, false], ['1', false], [1.5, false], [null, false]]) {
+      const db = fakeDb();
+      global.fetch = async (url, opt = {}) => { const u = String(url); const body = opt.body ? JSON.parse(opt.body) : null;
+        if (u.endsWith('/rpc/staff_notice_settle')) return res(200, data); if (u.startsWith('https://sb.test/')) return db.handle(u, body); return res(200, { statusCode: '2000', messageId: 'M1' }); };
+      const r = await sendStaffNotice(buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' }));
+      assert.equal(r.logged, ok ? undefined : false, JSON.stringify(data));
+    }
   } finally { global.fetch = real; }
 }));
 

@@ -151,15 +151,16 @@ async function sendStaffNotice(notice) {
     const again = await claimNotices([{ ...base, notice_key: key(1), recipient_no: 1, accept_state: 'sending', final_state: 'pending', retry_failed: true }]);
     const re = again.ok && Array.isArray(again.data) ? again.data.find((r) => r && r.notice_key === key(1)) : null;
     // 재선점을 확인 못 하면 보내지 않음 — 보내고도 기록이 failed로 남아 다음에 또 보내는 일 방지(리뷰 지적)
-    if (!re) return { ok: false, state: 'failed', channel, reason: 'reclaim_failed' };
-    if (re.claimed === false) return { ok: false, state: 'unknown', channel, already: true, reason: 'claimed_elsewhere' };
+    if (re && re.claimed === false) return { ok: false, state: 'unknown', channel, already: true, reason: 'claimed_elsewhere' };
+    // 첫 선점과 같은 규칙: claimed:true를 분명히 받은 때만 보냄. 없음·누락·문자열 등은 보류(GPT 재검수 7543250368)
+    if (!re || re.claimed !== true) return { ok: false, state: 'held', channel, reason: 'reclaim_unconfirmed' };
   }
   // ② 발송
   const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), ...msg });
   // ③ 결과 기록(선점한 행을 갱신). 기록이 실패하거나 0행이면 logged:false — 보드 기록은 'sending'으로 남고 DB가 10분 뒤 unknown으로 닫음(다시 안 보냄)
   const logged = await settleNotices([{ notice_key: key(1), message_id: r.messageId || null, accept_state: r.state,
     final_state: r.state === 'accepted' ? (r.code === '4000' ? 'delivered' : 'pending') : r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low' }]);
-  const settled = logged.ok && Number(logged.data) >= 1;
+  const settled = logged.ok && logged.data === 1; // 키 하나를 갱신하므로 정확히 1행일 때만 기록 성공
   return { ok: r.state === 'accepted', state: r.state, channel, messageIds: r.messageId ? [r.messageId] : [], ...(r.state !== 'accepted' ? { reason: r.reason || 'send_failed' } : {}),
     ...(settled ? {} : { logged: false }) };
 }

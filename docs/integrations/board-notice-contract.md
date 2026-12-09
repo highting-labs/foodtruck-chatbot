@@ -1,6 +1,6 @@
 # 챗봇 → 보드 연동 계약: 상담 기록·직원 알림 상태 (#264, 보드 #133·#137)
 
-- 상태: 초안(챗봇 PR #264 기준, 12-09 문자 전용으로 갱신). 보드는 이 문서에 적힌 칸만 읽는다 — 적히지 않은 칸을 추정해 쓰지 않는다
+- 상태: 초안(챗봇 PR #264 기준, 12-09 문자 전용·GPT 재검수 7543250368 반영). 보드 #130·홈페이지 #145가 **같은 판정 규칙(2-1장)** 을 쓴다. 보드는 이 문서에 적힌 칸만 읽는다 — 적히지 않은 칸을 추정해 쓰지 않는다
 - 바뀌면 이 문서를 먼저 고치고 보드 담당에 알린다. 칸은 **추가만** 하고 기존 칸 이름·뜻은 바꾸지 않는다
 - 저장 위치는 둘: ① `chat_logs`(이미 운영 중, 상담 내용) ② `staff_notices`(새 테이블, 직원 알림 발송 기록 — `docs/integrations/staff-notices.sql`, 미적용)
 - 읽기 권한: 보드 #137에서 확정하는 **상담 열람 권한(office)** 과 같은 조건. `staff_notices`도 `chat_logs`와 같은 함수로 읽기를 막는다(SQL의 `can_read_chat_logs()` 자리). 승인 계정 전체(`is_approved()`)로 열지 않는다. 쓰기는 챗봇 서버만(키 확인 함수)
@@ -18,7 +18,8 @@
 | 간편 견적 신청 키 | `chat_logs.meta.requestKey` (`meta.source='quick'`) | text | 같은 신청 재시도 묶음 |
 | 상담 저장 상태 | `chat_logs` 행 존재 + `meta.leadState` | text | 행이 있으면 저장됨. `leadState`는 **챗봇 내부 재발송 판단용**(`delivered`=알림 발송 요청이 접수됐거나 불명이라 다시 안 보냄) — 담당자가 받았다는 뜻이 아님. 수신 여부는 `staff_notices.final_state`로만 |
 | 문자 이벤트 키(대화형) | `delivery.noticeKey` | text(40, hex) | `staff_notices.event_key`와 같은 값 — 같은 신규·변경·진행 이벤트를 두 테이블에서 잇는 키(12-09 추가) |
-| 문자 상태(대화형) | `delivery.noticeState` | text | 접수 당시 결과: `accepted` · `unknown` · `failed` · `held`(선점 확인 못 해 **보내지 않음** — `staff_notices` 행 없음). 최종 수신은 `staff_notices.final_state` |
+| 문자 상태(대화형) | `delivery.noticeState` | text | 접수 당시 결과(참고용): `accepted` · `unknown` · `failed` · `held`(선점 확인 못 해 **보내지 않음** — 보통 `staff_notices` 행 없음. 선점 응답만 유실됐으면 `sending` 행이 남아 10분 뒤 `unknown`으로 닫힘) · `already`(재시도라 다시 안 보냄 — 상태는 `noticeKey`로 `staff_notices`에서). 표시는 2-1장 판정을 따름 |
+| 문자 이벤트 키(간편 견적) | `chat_logs.meta.noticeKey` (`meta.source='quick'`) | text(40, hex) | 직원 문자 모드에서 **문자 보내기 전에** 상담 기록과 함께 저장(12-09 추가). `staff_notices.event_key`와 같은 값. 이 칸이 없는 간편 견적 = 예전(Slack 시절) 기록 |
 | 직원 알림 채널 | `delivery.channel`, `staff_notices.channel` | text | `sms` · `lms`(90바이트 기준 자동). 보존값 `alimtalk`, 예전 값 `slack`·`already` |
 | 알림 이벤트 | `staff_notices.event_key` | text(40, hex) | 같은 접수 이벤트(상담 ID·종류·알림 내용 지문, 간편 견적은 신청 키). 같은 값이면 같은 알림 |
 | 발송 요청 접수 여부 | `delivery.alert`, `staff_notices.accept_state` | text | delivery: `ok` · `unknown` · `fail` / staff_notices: `sending`(보내는 중) · `accepted`(솔라피 접수 — **수신 아님**) · `unknown`(불명, 다시 안 보냄) · `failed`(거절) |
@@ -38,14 +39,31 @@
 - 한 상담의 직원 알림: `staff_notices`에서 `session_id = ?`의 행을 `event_key`별로 묶어 각 이벤트(신규·변경·진행)의 상태를 봄. **최신 한 행만 보면 앞선 이벤트의 실패를 놓침** — 상담 목록에는 이벤트 중 하나라도 `failed`·`unknown`이면 그 표시를 우선
 - 수신자는 1명이라 이벤트당 행 1개(설정 오류 기록 `recipient_no=0` 제외). 수신자를 늘리려면 이 문서부터 고치고 이벤트별 집계(전부 수신·일부 실패)를 정한 뒤에
 - 상담 목록 표시(제안): `failed`·`unknown`·`balance_low`는 눈에 띄게(“알림 실패 — 직접 확인”), `sending`·`pending`은 “발송 중”, `delivered`는 “문자 수신 확인”
-- `staff_notices` 행이 없는 접수: 예전(Slack 시절) 접수, 직원 알림이 꺼진 상태, 또는 `delivery.noticeState='held'`(DB 선점 확인 실패로 문자 보류) — `delivery.alert`·`noticeState`로 판단하고 "알림 실패 — 직접 확인"으로 표시
-- 간편 견적은 상담 기록을 문자보다 먼저 저장하므로 문자 상태가 `chat_logs`에 없음 → `staff_notices.session_id`(= 상담 ID `quick-…`)로 잇는다
+- `staff_notices` 행이 없는 접수는 2-1장 판정표로 표시(문자 키가 있으면 "문자 미확인 — 직접 확인", 없으면 예전 기록)
+- 간편 견적은 상담 기록을 문자보다 먼저 저장하므로 문자 결과가 `chat_logs`에 없음 → `meta.noticeKey`로 `staff_notices.event_key`를 잇는다
 
-## 2-1. 상담 저장과 문자 상태는 따로 본다(12-09, 홈페이지 #145·보드 #130)
-- **상담이 있다 = `chat_logs`에 행이 있다.** 문자 실패·보류·불명이어도 상담은 저장돼 있으므로 보드·홈페이지 "챗봇 견적" 목록에 **반드시 표시**한다(문자 상태로 거르지 않음)
-- 문자 상태는 표시용 꼬리표: 대화형은 `delivery.noticeState`(+ `noticeKey`로 `staff_notices`), 간편 견적은 `session_id`로 `staff_notices`
-- 기존 접수 데이터 보존: 챗봇은 `chat_logs`의 기존 칸 이름·뜻을 바꾸거나 지우지 않고 칸을 **추가만** 한다. 예전 접수(Slack 시절, `delivery.channel='slack'`)도 같은 목록에 그대로 나와야 함
-- 식별자 정리: 상담 = `session_id` / 같은 상담 안의 접수 이벤트(신규·변경·진행) = `staff_notices.event_key`(대화형은 `delivery.noticeKey`) / 변경 요청 중복 = `leadSnap.requestKey` / 간편 견적 재시도 묶음 = `meta.requestKey`
+## 2-1. 접수 판정과 문자 상태 판정(보드 #130·홈페이지 #145 공통, 12-09)
+
+### 접수 판정 — 무엇이 "접수된 상담"인가
+- `chat_logs` 행이 있다고 접수가 아님(접수 전 대화·비교 견적·연락처 거절도 행이 남음)
+- **대화형**: `meta.tools`에 `name='submit_lead'` 이고 `status`가 `submitted` 또는 `received`인 항목이 있는 상담. `received`는 "접수됐지만 담당자 알림 실패"
+  - 그 밖의 `status`(`not_sent`, `need_recalc`, `skipped_milk_question`, 연락처 거절 사유 등)는 **미접수**
+  - `duplicate: true`는 같은 접수의 재기록 — 새 접수로 세지 않음
+- **간편 견적**: `meta.source='quick'` 행의 `tools`에 `submit_lead`(`status='submitted'`)가 있는 상담
+- 접수된 상담은 문자 결과와 상관없이 **반드시 목록에 표시**(문자 상태로 거르지 않음)
+
+### 문자 상태 판정 — 접수 이벤트마다
+| 문자 키(대화형 `delivery.noticeKey` / 간편 `meta.noticeKey`) | `staff_notices`(`event_key` = 키) | 표시 |
+|---|---|---|
+| 없음 | — | 예전 기록: `delivery.alert`·`channel`(예: `slack`)대로 "이전 방식 알림" |
+| 있음 | 행 있음 | 2장 규칙(`failed`·`unknown`·`balance_low` → "알림 실패 — 직접 확인", `sending`·`pending` → "발송 중", `delivered` → "문자 수신 확인") |
+| 있음 | 행 없음 | **"문자 미확인 — 직접 확인"** (보류 `held`, DB 기록 실패, DB 미적용 등) |
+- 대화형 `delivery.noticeState`는 접수 당시 참고값. 표시는 위 표가 우선(`held`여도 행이 생겼을 수 있음)
+- 읽기 권한이 없어 `staff_notices`를 못 읽으면 "행 없음"으로 보지 말고 "문자 상태 확인 불가"로 표시
+
+### 데이터 보존·식별자
+- 챗봇은 `chat_logs`의 기존 칸 이름·뜻을 바꾸거나 지우지 않고 칸을 **추가만** 한다. 예전 접수(Slack 시절)도 같은 목록에 그대로 나와야 함
+- 상담 = `session_id` / 같은 상담 안의 접수 이벤트(신규·변경·진행) = `staff_notices.event_key`(= 문자 키) / 변경 요청 중복 = `leadSnap.requestKey` / 간편 견적 재시도 묶음 = `meta.requestKey`
 
 ## 3. 상태별 예시
 ```jsonc

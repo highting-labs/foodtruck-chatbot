@@ -38,6 +38,7 @@
 
 ## 운영 배포 전 시험(별도 승인 뒤)
 1. 시험 DB에 `staff-notices.sql` 적용(#137 권한 함수 확정 뒤) — 선점·결과·Cron 함수 확인
+   - 실제 경합 시험: `RACE_DB_URL`·`RACE_DB_ANON`·`RACE_DB_KEY`(시험 DB 값, 운영 값과 다른 이름)를 넣고 `node scripts/staff-notice-race.js --test-db` → 5개 모두 PASS(같은 키 동시 선점 20개 중 1개, 결과 기록 1행→재기록 0행, 실패 재선점 20개 중 1개, 잘못된 키 거절, anon 직접 읽기 차단). 문자 발송 없음
 2. Preview에서 시험 번호 1명으로 실제 문자 1건: 접수 → 5분 뒤 `delivered`, 문자 속 바로가기로 보드 상담 상세가 열리는지(로그인 뒤 복귀 포함)
 3. 같은 접수 반복 0건, 잔액 부족·키 오류 때 보드에 실패 표시
 4. Cron 수동 호출(`Authorization: Bearer <CRON_SECRET>`)로 결과 반영 확인

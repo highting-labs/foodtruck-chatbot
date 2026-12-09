@@ -80,9 +80,13 @@ async function list(req, res, url) {
     const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(8000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || typeof j !== 'object') return reply(res, r.ok ? 502 : r.status, j || {});
+    // 목록이 없거나 객체가 아니면 정상 빈 목록으로 바꾸지 않고 502 — 직접 조회와 같은 엄격 검증(GPT 재검수 7543250368)
+    const ml = j.messageList;
+    if (!ml || typeof ml !== 'object' || Array.isArray(ml)) return reply(res, 502, { errorCode: 'RelayUpstreamSchema', errorMessage: 'messageList' });
     // 결과 확인에 필요한 칸만(번호·본문은 보내지 않음)
     const out = {};
-    for (const [id, m] of Object.entries(j.messageList || {})) {
+    for (const [id, m] of Object.entries(ml)) {
+      if (!m || typeof m !== 'object') continue;
       out[id] = { statusCode: m.statusCode, status: m.status, reason: m.reason, type: m.type, replacement: m.replacement, replacements: Array.isArray(m.replacements) ? m.replacements.length : 0 };
     }
     return reply(res, 200, { messageList: out });

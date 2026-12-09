@@ -10,6 +10,7 @@ for (const k of ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_SENDER', 'STAFF_
 
 // 솔라피 쪽 fetch만 모의(중계 서버로 가는 요청은 http 모듈 — 모의 대상 아님)
 const upstream = [];
+let listBody; // 결과 조회 응답 바꿔 보기(기본: 정상 목록)
 const realFetch = global.fetch;
 global.fetch = async (url, opt = {}) => {
   const u = String(url);
@@ -19,7 +20,8 @@ global.fetch = async (url, opt = {}) => {
   }
   if (u.startsWith('https://api.solapi.com/messages/v4/list')) {
     upstream.push({ list: u });
-    return { ok: true, status: 200, json: async () => ({ messageList: { M4V20261209TEST0001: { statusCode: '4000', status: 'COMPLETE', type: 'LMS', to: '01000000950', text: '본문' } } }) };
+    const body = listBody !== undefined ? listBody : { messageList: { M4V20261209TEST0001: { statusCode: '4000', status: 'COMPLETE', type: 'LMS', to: '01000000950', text: '본문' } } };
+    return { ok: true, status: 200, json: async () => body };
   }
   return realFetch(url, opt);
 };
@@ -79,6 +81,18 @@ test('중계: 결과 조회는 messageIds[]로 전달하고 번호·본문은 �
   assert.equal(m.to, undefined);
   assert.equal(m.text, undefined);
   assert.match(upstream.at(-1).list, /messageIds%5B%5D=M4V20261209TEST0001/);
+});
+
+test('중계: 솔라피 목록이 없거나 모양이 틀리면 502(정상 빈 목록으로 바꾸지 않음), 정상 빈 목록은 200', async () => {
+  try {
+    for (const bad of [{}, { messageList: null }, { messageList: [] }, { messageList: 'x' }]) {
+      listBody = bad;
+      assert.equal((await call('GET', '/v1/list?messageIds[]=M4V20261209TEST0001', { token: TOKEN })).status, 502, JSON.stringify(bad));
+    }
+    listBody = { messageList: {} };
+    const ok = await call('GET', '/v1/list?messageIds[]=M4V20261209TEST0001', { token: TOKEN });
+    assert.deepEqual([ok.status, ok.body.messageList], [200, {}]);
+  } finally { listBody = undefined; }
 });
 
 test('중계: 시간당 한도를 넘으면 429(솔라피 호출 없음)', async () => {

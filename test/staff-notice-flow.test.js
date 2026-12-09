@@ -61,6 +61,10 @@ test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿)
   assert.equal(first.calls.noticeRows.length, 1);
   const nr = first.calls.noticeRows[0];
   assert.deepEqual([nr.session_id, nr.lead_kind, nr.channel, nr.accept_state, nr.final_state, nr.message_id], [SID, 'new', 'lms', 'accepted', 'pending', 'M1']);
+  // 상담 기록의 접수(submit_lead) ↔ 문자 기록을 같은 키로 이음(보드·홈페이지 #145 계약)
+  const sl = first.calls.board.flatMap((b) => b.p_rows).flatMap((r) => (r.meta && r.meta.tools) || []).find((t) => t.name === 'submit_lead' && t.status === 'submitted');
+  assert.ok(sl, '접수 판정 = submit_lead status submitted');
+  assert.deepEqual([sl.delivery.noticeKey, sl.delivery.noticeState], [nr.event_key, 'accepted']);
   assert.ok(!first.calls.sms[0].text.includes('0199'), '알림 내용에 손님 번호 없음');
   assert.ok(!JSON.stringify(first.calls.noticeRows).includes('0199') && !JSON.stringify(first.calls.noticeRows).includes('0901'), '발송 기록에 손님·직원 번호 없음');
   assert.ok(!first.raw.includes('M1') && !first.raw.includes('0901') && !first.raw.includes('messageId'), '손님 응답에 메시지 id·직원 번호 없음');

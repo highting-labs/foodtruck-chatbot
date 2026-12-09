@@ -164,6 +164,8 @@ async function deliver({ v, rec, key, done, sid }) {
   const channels = {};
   let notice = null;   // 직원 알림 결과(accepted·unknown·failed) — 직원 알림 모드에서만
   const prior = Object.keys(done).filter((c) => done[c] === 'ok');
+  // 직원 문자 모드: 문자 이벤트 키를 상담 기록에 먼저 남김 — 문자 결과(staff_notices 행)가 없어도 "문자 미확인 — 직접 확인"으로 구분(구형 기록엔 이 칸 없음, GPT 재검수 7543250368)
+  const qn = staffNoticeMode() ? quickNotice(v, rec, sid, key) : null;
   // 1) 보드 상담 기록(원본 보존) — 필수 채널
   if (done.board) channels.board = 'ok';
   else {
@@ -171,7 +173,7 @@ async function deliver({ v, rec, key, done, sid }) {
     if (rec.board.lead) tools.push({ name: 'submit_lead', input: rec.board.lead, status: 'submitted' });
     if (rec.board.quote) tools.push({ name: 'calculate_quote', status: 'ok', ...rec.board.quote });
     // 재시도로 보드만 늦게 저장되면 앞서 성공한 채널을 같이 남김(담당자가 알림·시트와 같은 건임을 앎)
-    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), ...(prior.length ? { retry: { priorOk: prior } } : {}), tools };
+    const meta = { source: 'quick', verify: v.status, ...(key ? { requestKey: key } : {}), ...(prior.length ? { retry: { priorOk: prior } } : {}), ...(qn ? { noticeKey: qn.eventKey } : {}), tools };
     const r = await logChat({ sessionId: sid, page: 'quick', userText: rec.text.slice(0, 3000), reply: String(rec.board.reply).slice(0, 1000), meta }).catch((e) => ({ ok: false, error: String(e) }));
     channels.board = chState(r);
   }
@@ -183,7 +185,7 @@ async function deliver({ v, rec, key, done, sid }) {
   // 직원 알림톡(또는 임시 짧은 문자)이 켜져 있으면 그것이 담당자 알림 — 영수증 칸 이름(slack)은 호환을 위해 그대로 둠(#263)
   else if (!done.sms && staffNoticeMode()) {
     // 접수 여부 불명(시간 초과 등)은 다시 보내지 않도록 성공 칸에 넣고, 응답 notice에 unknown으로 남김(#264 검수)
-    const n = await sendStaffNotice(quickNotice(v, rec, sid, key));
+    const n = await sendStaffNotice(qn);
     notice = n.state;
     channels.slack = n.state === 'accepted' || n.state === 'unknown' ? 'ok' : 'fail';
   }
