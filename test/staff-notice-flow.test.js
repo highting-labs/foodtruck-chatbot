@@ -53,9 +53,9 @@ const tpl = (r) => r.calls.sms.map((m) => m.text.split('\n')[0]);
 
 test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿) → 같은 요청 반복 0건, Slack 0건, 기록·응답에 개인정보·메시지 id 없음', async () => {
   const first = await run([start], [coffee(400), lead(), text('예상 견적이에요.')]);
-  assert.deepEqual(tpl(first), ['[푸드트럭] 신규 상담']);
+  assert.deepEqual(tpl(first), ['[푸드트럭 챗봇 상담] 신규 상담']);
   const m = first.calls.sms[0];
-  assert.equal(m.text, '[푸드트럭] 신규 상담\n12/24 용인\n간편세트(커피음료 4종) 400잔\nhttps://board.test/index.html?chat=' + SID, '바로가기 상담 id = 이 상담');
+  assert.equal(m.text, '[푸드트럭 챗봇 상담] 신규 상담\n12/24 12:00~15:00 용인\n간편세트(커피음료 4종) 400잔\nhttps://board.test/index.html?chat=' + SID, '바로가기 상담 id = 이 상담');
   assert.deepEqual([m.type, m.kakaoOptions], ['LMS', undefined], '문자(90바이트 넘어 LMS)');
   assert.match(first.reply, /접수 완료 — 담당자가 확인 후 연락드려요/); assert.doesNotMatch(first.reply, /전달됐어요/, '문자 접수는 수신 확인이 아님');
   assert.equal(first.calls.noticeRows.length, 1);
@@ -71,7 +71,7 @@ test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿)
   // 진행 의사: 1건, 진행 템플릿
   const h = [...ask, bot(cmp.reply), user('300잔으로 진행해 주세요.')];
   const go = await run(h, [coffee(300), lead({ isUpdate: true }), text('300잔으로 진행할게요.')], cmp.state);
-  assert.deepEqual(tpl(go), ['[푸드트럭] 고객 진행 요청']);
+  assert.deepEqual(tpl(go), ['[푸드트럭 챗봇 상담] 고객 진행 요청']);
   // 같은 요청 반복: 0건
   const again = await run([...h, bot(go.reply), user('300잔으로 진행해 주세요.')], [lead({ isUpdate: true }), text('이미 전달됐어요.')], go.state);
   assert.equal(again.calls.sms.length, 0, '같은 요청 반복 0건');
@@ -81,7 +81,7 @@ test('#264 흐름: 신규 1건 → 비교 0건 → 진행 1건(진행 템플릿)
 test('#264 흐름: 중요 변경 1건(변경 템플릿), 계산 실패한 비교 뒤 진행은 확인 보류 0건', async () => {
   const first = await run([start], [coffee(400), lead(), text('예상 견적이에요.')]);
   const chg = await run([start, bot(first.reply), user('수량을 500잔으로 바꿔 주세요.')], [coffee(500), lead({ isUpdate: true, changes: '수량 500잔' }), text('500잔으로 바꿨어요.')], first.state);
-  assert.deepEqual(tpl(chg), ['[푸드트럭] 상담 변경 요청']);
+  assert.deepEqual(tpl(chg), ['[푸드트럭 챗봇 상담] 상담 변경 요청']);
   const ask = [start, bot(first.reply), user('프리미엄세트 300잔으로 계산한 견적도 보여주세요.')];
   const cmp = await run(ask, [tool('calculate_quote', { items: [MENU('없는메뉴세트', 300)], region: '용인', startTime: '12:00' }), text('어떤 메뉴인지 알려 주세요.')], first.state);
   const hold = await run([...ask, bot(cmp.reply), user('이 견적으로 진행해 주세요.')], [lead({ isUpdate: true, note: '진행 의사' }), text('진행할게요.')], cmp.state);

@@ -154,7 +154,7 @@ function legacyRecord(data) {
 function quickNotice(v, rec, sid, key) {
   const q = rec.board && rec.board.quote;
   const lead = (rec.board && rec.board.lead) || {};
-  return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
+  return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', time: lead.serveTime || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
     items: q && v && v.status === 'ok' && Array.isArray(q.items) ? q.items : [], subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
     needsCheck: !(v && v.status === 'ok'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
 }

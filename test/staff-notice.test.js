@@ -46,12 +46,17 @@ function mockFetch({ solapi, db }) {
 test('#264 알림 내용: 검증된 값만(날짜 형식·지역 목록 지명·서버 계산 메뉴), 손님 글은 넣지 않음', withEnv({}, () => {
   const n = buildNotice({ kind: 'change', eventDate: '2026-12-24', region: '서울 강남구 테헤란로 123 5층', items: [{ name: '간편세트(커피음료 4종)', servings: 300 }, { name: '츄러스(30cm)', servings: 100, unit: '인분' }],
     subtotal: 1090000, needsCheck: true, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444', now: new Date('2026-12-08T07:05:00Z') });
-  assert.equal(n.text, '[푸드트럭] 상담 변경 요청\n12/24 서울\n간편세트(커피음료 4종) 300잔 외 1건\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444');
+  assert.equal(n.text, '[푸드트럭 챗봇 상담] 상담 변경 요청\n12/24 서울\n간편세트(커피음료 4종) 300잔 외 1건\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444');
   assert.match(n.eventKey, /^[0-9a-f]{40}$/);
   const leak = buildNotice({ kind: 'new', region: '홍길동 010-5555-0199 우리집 앞', eventDate: '홍길동 생일 다음날', items: [], subtotal: null, sessionId: 'x' });
   const all = JSON.stringify(leak);
   for (const pii of ['홍길동', '5555', '우리집', '생일']) assert.ok(!all.includes(pii), pii);
-  assert.equal(leak.text, '[푸드트럭] 신규 상담\n날짜 확인 지역 확인\n메뉴 확인\nhttps://board.test/index.html?chat=all');
+  assert.equal(leak.text, '[푸드트럭 챗봇 상담] 신규 상담\n날짜 확인 지역 확인\n메뉴 확인\nhttps://board.test/index.html?chat=all');
+  // 12-09: 어디서 온 상담인지(챗봇 상담·간편 견적)와 배식 시간 — 시간은 "HH:MM~HH:MM" 모양일 때만, 그 밖(미정·손님 글)은 생략
+  const quick = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '11:00 ~ 14:00', region: '강남구', items: [], source: 'quick', sessionId: 'x' });
+  assert.equal(quick.text.split('\n').slice(0, 2).join('\n'), '[푸드트럭 간편 견적] 신규 상담\n12/24 11:00~14:00 강남');
+  const odd = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '점심쯤 010-5555-0199', region: '강남구', items: [], sessionId: 'x' });
+  assert.equal(odd.text.split('\n')[1], '12/24 강남', '시간 모양이 아니면 생략(손님 글 안 넣음)');
   assert.equal(safeArea('경기 수원시 영통구 광교로 1'), '수원');
   assert.equal(safeArea('김부산 님 댁'), '부산', '지명 단어만 남김(다른 글자는 버림)');
 }));
@@ -78,9 +83,9 @@ test('#264 채널(12-09): 담당자 번호가 있으면 문자가 기본, off면
 test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준 한글 2·영문 1) — 실제 발송 type도 같음', withEnv({ BOARD_URL: 'https://foodtruck-board.vercel.app' }, async () => {
   const { smsBytes, textType } = require('../src/notification/staff-notice.js');
   const n = buildNotice({ kind: 'new', eventDate: '2026-12-24', region: '강남구', items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], sessionId: 'aaaaaaaa-1111-2222-3333-444444444444' });
-  assert.equal(smsBytes(n.text), 150); assert.equal(textType(n.text), 'LMS');
+  assert.equal(smsBytes(n.text), 160); assert.equal(textType(n.text), 'LMS');
   const noLink = n.text.split('\n').slice(0, 3).join('\n');
-  assert.equal(smsBytes(noLink), 62); assert.equal(textType(noLink), 'SMS');
+  assert.equal(smsBytes(noLink), 72); assert.equal(textType(noLink), 'SMS');
   assert.equal(smsBytes('가'.repeat(45)), 90); assert.equal(textType('가'.repeat(45)), 'SMS'); assert.equal(textType('가'.repeat(45) + 'a'), 'LMS');
   const real = global.fetch;
   try {

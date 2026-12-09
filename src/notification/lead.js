@@ -473,7 +473,7 @@ async function handleLead(input, ctx = {}) {
   }
 
   // 직원 알림톡용 짧은 내용(개인정보 없음, #263). 보낼지 말지는 위의 기존 전달 판단 그대로
-  const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', region: p.region,
+  const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', time: ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
     subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)

@@ -41,6 +41,8 @@ function safeArea(text) {
 
 // 행사일: 서버가 정리한 YYYY-MM-DD만
 const safeDate = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d) : CHECK);
+// 배식 시간: "11:00~14:00" 또는 "11:00" 모양만(그 밖·미정은 빈 값 — 문자에서 생략)
+const safeTime = (t) => (/^\d{1,2}:\d{2}(\s*~\s*\d{1,2}:\d{2})?$/.test(String(t || '').trim()) ? String(t).trim().replace(/\s+/g, '') : '');
 
 // 메뉴: 서버 계산 결과의 항목(메뉴판 이름)만. 없으면 확인 필요
 function safeMenu(items) {
@@ -84,9 +86,11 @@ function buildNotice(o = {}) {
     '#{확인}': o.needsCheck ? '필요' : '없음',
   };
   const link = boardLink(o.sessionId);
-  // 문자: 짧게(종류·날짜·지역·대표 메뉴·바로가기). 날짜는 M/D
+  // 문자: 짧게(어디서 온 상담인지·종류·날짜·시간·지역·대표 메뉴·바로가기). 날짜는 M/D, 시간은 있을 때만(12-09 요청)
   const d = vars['#{행사일}'] === CHECK ? '날짜 확인' : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
-  const text = [`[푸드트럭] ${KIND[kind]}`, `${d} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'], link || '보드에서 확인'].join('\n');
+  const time = safeTime(o.time);
+  const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
+  const text = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'], link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');
   const sessionId = /^[A-Za-z0-9_-]{8,64}$/.test(sid) ? sid : '';
   // 키 재료: 원래 상담 id(모양 검사 전 값 — 긴 id도 구분) + 종류 + 접수 내용 전체(부르는 쪽이 넘긴 eventKey: 대화형 = 담당자용 접수 명세 전체, 간편 견적 = 신청 키).
