@@ -195,6 +195,21 @@ test('#271 시험장: 좌·우 맞춤이 견적에 없으면 "포함해서 계�
   assert.match(ok.reply, /포함해서 계산/);
 });
 
+test('#271 시험장 4cf65f9: 좌·우 맞춤이 없으면 "따로 제작하는 것으로 반영"·조건 목록 "좌·우 현수막: … 따로 제작"도 빼고, 묻는 문장·기본 안내는 둠', async () => {
+  const CQ = '좌·우 옆면 현수막을 따로 제작할까요, 아니면 기본 디자인으로 할까요?';
+  const r = await run([user(EVENT), bot(CQ), user('네')], [calculate({ sideBanners: ['좌', '우'] }),
+    text("좌·우 현수막은 '부산 겨울 축제' 문구로 따로 제작하는 것으로 반영했어요.\n- 좌·우 현수막: '부산 겨울 축제' 문구로 따로 제작\n- 전기: 220V 사용\n좌·우 현수막을 따로 제작할지도 정해 주세요.\n좌·우 현수막: 기본 디자인")]);
+  assert.equal(sideCost(r.quote), 0);
+  assert.doesNotMatch(r.reply, /제작하는 것으로 반영|현수막: '부산 겨울 축제' 문구로 따로 제작/);
+  assert.match(r.reply, /전기: 220V 사용/);
+  assert.match(r.reply, /따로 제작할지도 정해 주세요/, '묻는 문장은 둠');
+  assert.equal(r.meta.sideClaimGuard, true);
+  // 동의했으면 그대로
+  const ok = await run([user(`${EVENT} 좌우 모두 맞춤 현수막으로 넣어 주세요.`)], [calculate({ sideBanners: ['좌', '우'] }), text('좌·우 현수막은 따로 제작하는 것으로 반영했어요.\n- 좌·우 현수막: 맞춤 제작')]);
+  assert.equal(sideCost(ok.quote), 40000);
+  assert.equal(ok.meta.sideClaimGuard, undefined, '동의했으면 문장을 빼지 않음');
+});
+
 test('#271 시험장 R4: "발전기는 필요 없어요"를 전기 없음으로 읽지 않음 — 자가발전기 비용 0', async () => {
   const r = await run([user(`${EVENT} 발전기는 필요 없어요. 좌우 현수막은 따로 제작해 주세요.`)], [calculate({ sideBanners: ['좌', '우'] }), text('예상 견적이에요.')]);
   assert.equal(r.quote.costs.자가발전기, 0);
