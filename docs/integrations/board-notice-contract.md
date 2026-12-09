@@ -17,6 +17,8 @@
 | 견적 식별자 | `chat_logs.meta.leadSnap.quoteKey` | text(32, hex) | 전달된 견적 지문. 바뀌면 견적이 바뀐 것 |
 | 간편 견적 신청 키 | `chat_logs.meta.requestKey` (`meta.source='quick'`) | text | 같은 신청 재시도 묶음 |
 | 상담 저장 상태 | `chat_logs` 행 존재 + `meta.leadState` | text | 행이 있으면 저장됨. `leadState`는 **챗봇 내부 재발송 판단용**(`delivered`=알림 발송 요청이 접수됐거나 불명이라 다시 안 보냄) — 담당자가 받았다는 뜻이 아님. 수신 여부는 `staff_notices.final_state`로만 |
+| 문자 이벤트 키(대화형) | `delivery.noticeKey` | text(40, hex) | `staff_notices.event_key`와 같은 값 — 같은 신규·변경·진행 이벤트를 두 테이블에서 잇는 키(12-09 추가) |
+| 문자 상태(대화형) | `delivery.noticeState` | text | 접수 당시 결과: `accepted` · `unknown` · `failed` · `held`(선점 확인 못 해 **보내지 않음** — `staff_notices` 행 없음). 최종 수신은 `staff_notices.final_state` |
 | 직원 알림 채널 | `delivery.channel`, `staff_notices.channel` | text | `sms` · `lms`(90바이트 기준 자동). 보존값 `alimtalk`, 예전 값 `slack`·`already` |
 | 알림 이벤트 | `staff_notices.event_key` | text(40, hex) | 같은 접수 이벤트(상담 ID·종류·알림 내용 지문, 간편 견적은 신청 키). 같은 값이면 같은 알림 |
 | 발송 요청 접수 여부 | `delivery.alert`, `staff_notices.accept_state` | text | delivery: `ok` · `unknown` · `fail` / staff_notices: `sending`(보내는 중) · `accepted`(솔라피 접수 — **수신 아님**) · `unknown`(불명, 다시 안 보냄) · `failed`(거절) |
@@ -36,7 +38,14 @@
 - 한 상담의 직원 알림: `staff_notices`에서 `session_id = ?`의 행을 `event_key`별로 묶어 각 이벤트(신규·변경·진행)의 상태를 봄. **최신 한 행만 보면 앞선 이벤트의 실패를 놓침** — 상담 목록에는 이벤트 중 하나라도 `failed`·`unknown`이면 그 표시를 우선
 - 수신자는 1명이라 이벤트당 행 1개(설정 오류 기록 `recipient_no=0` 제외). 수신자를 늘리려면 이 문서부터 고치고 이벤트별 집계(전부 수신·일부 실패)를 정한 뒤에
 - 상담 목록 표시(제안): `failed`·`unknown`·`balance_low`는 눈에 띄게(“알림 실패 — 직접 확인”), `sending`·`pending`은 “발송 중”, `delivered`는 “문자 수신 확인”
-- `staff_notices` 행이 없는 접수: 예전(Slack 시절) 접수이거나 직원 알림이 꺼진 상태 — `delivery.alert`로만 판단
+- `staff_notices` 행이 없는 접수: 예전(Slack 시절) 접수, 직원 알림이 꺼진 상태, 또는 `delivery.noticeState='held'`(DB 선점 확인 실패로 문자 보류) — `delivery.alert`·`noticeState`로 판단하고 "알림 실패 — 직접 확인"으로 표시
+- 간편 견적은 상담 기록을 문자보다 먼저 저장하므로 문자 상태가 `chat_logs`에 없음 → `staff_notices.session_id`(= 상담 ID `quick-…`)로 잇는다
+
+## 2-1. 상담 저장과 문자 상태는 따로 본다(12-09, 홈페이지 #145·보드 #130)
+- **상담이 있다 = `chat_logs`에 행이 있다.** 문자 실패·보류·불명이어도 상담은 저장돼 있으므로 보드·홈페이지 "챗봇 견적" 목록에 **반드시 표시**한다(문자 상태로 거르지 않음)
+- 문자 상태는 표시용 꼬리표: 대화형은 `delivery.noticeState`(+ `noticeKey`로 `staff_notices`), 간편 견적은 `session_id`로 `staff_notices`
+- 기존 접수 데이터 보존: 챗봇은 `chat_logs`의 기존 칸 이름·뜻을 바꾸거나 지우지 않고 칸을 **추가만** 한다. 예전 접수(Slack 시절, `delivery.channel='slack'`)도 같은 목록에 그대로 나와야 함
+- 식별자 정리: 상담 = `session_id` / 같은 상담 안의 접수 이벤트(신규·변경·진행) = `staff_notices.event_key`(대화형은 `delivery.noticeKey`) / 변경 요청 중복 = `leadSnap.requestKey` / 간편 견적 재시도 묶음 = `meta.requestKey`
 
 ## 3. 상태별 예시
 ```jsonc
@@ -63,7 +72,7 @@
 ## 4. 손님에게 보이는 것
 - 직원 문자 모드에서 손님 표시는 "접수 완료 — 담당자가 확인 후 연락드려요"(대화형), "견적 요청이 접수됐어요"(간편 견적). "담당자에게 전달됐어요"는 쓰지 않음(문자 접수 ≠ 수신)
 - 보드 저장이 실패하면 문자가 접수됐어도 손님에겐 실패 안내(간편 견적 502 `board_failed`). 다시 보내면 문자는 다시 가지 않고 보드만 다시 저장
-- API 응답에는 메시지 id·직원 수신 번호·솔라피 인증 정보·상태 코드를 넣지 않음. 간편 견적 응답은 `channel: "staff"`와 `notice`(`accepted`·`unknown`·`failed`)만
+- API 응답에는 메시지 id·직원 수신 번호·솔라피 인증 정보·상태 코드를 넣지 않음. 간편 견적 응답은 `channel: "staff"`와 `notice`(`accepted`·`unknown`·`failed`·`held`)만
 
 ## 5. 노출하지 않는 것
 - `staff_notices`에는 전화번호·알림 본문을 저장하지 않음. 메시지 id는 보드 내부 확인용
