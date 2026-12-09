@@ -1,7 +1,7 @@
 -- 직원 알림 발송 기록(staff_notices) — 챗봇 #264, 보드 #133 연동 계약: docs/integrations/board-notice-contract.md
 -- 적용 대상: 보드 Supabase(상담 기록 chat_logs와 같은 DB). 적용은 보드 담당이 시험 DB → 검수 → 운영 순서로(사용자 승인 뒤). 아직 어디에도 적용 안 함
 -- 쓰기: 챗봇 서버만(상담 기록과 같은 키 chat_log_secret을 확인하는 SECURITY DEFINER 함수).
--- 읽기: 보드 #137에서 확정하는 상담 열람 권한(office)과 같은 함수만 — 아래 public.can_read_chat_logs()는 그 함수 이름의 자리. #137 확정 전 적용 금지
+-- 읽기: chat_logs와 같은 상담 열람 권한 함수 public.can_view_chat()만(보드 #137 확정, 12-09). 이 함수가 없는 DB에는 적용 금지(보드가 먼저 만듦)
 -- 들어가지 않는 것: 수신 전화번호, 솔라피 인증 정보, 알림 본문(손님 정보 없음 — 내용은 chat_logs에서)
 -- 12-09: 직원 알림은 문자(SMS/LMS) 전용, 수신자 1명. 알림톡 칸(replaced 등)은 보존용
 -- 주의: 예전 초안(staff_notice_add, event_key 없음, accept_state에 sending 없음)을 시험 DB에 적용한 적이 있으면 create table if not exists가 칸·check를 바꾸지 않음
@@ -38,7 +38,7 @@ create index if not exists staff_notices_due_idx on public.staff_notices (final_
 alter table public.staff_notices enable row level security;
 drop policy if exists approved_read on public.staff_notices;
 drop policy if exists chat_reader_read on public.staff_notices;
-create policy chat_reader_read on public.staff_notices for select to authenticated using (public.can_read_chat_logs());
+create policy chat_reader_read on public.staff_notices for select to authenticated using (public.can_view_chat());
 revoke insert, update, delete on public.staff_notices from anon, authenticated;
 
 -- 챗봇: 발송 직전 선점(같은 notice_key는 하나만). 돌려주는 값: 행마다 claimed(이번에 선점했는지)와 기존 상태
