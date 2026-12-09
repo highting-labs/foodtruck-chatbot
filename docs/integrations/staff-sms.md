@@ -6,7 +6,8 @@
 ## 켜는 법(환경변수 — 값은 Vercel에만, 저장소·채팅에 적지 않음)
 | 이름 | 뜻 |
 |---|---|
-| `STAFF_ALERT_TO` | 담당자 번호 1명. **있으면 문자 알림이 기본**(Slack 경로 대신). 여러 개 적어도 첫 번호만 |
+| `SMS_RELAY_URL`, `SMS_RELAY_TOKEN` | **운영 기본(중계 모드)**: 고정 IP 중계 서버(`ops/sms-relay`) 주소(https)·공유 토큰. 있으면 문자 알림이 켜지고, 솔라피 키·발신번호·담당자 번호는 Vercel에 두지 않음(서버에만) |
+| `STAFF_ALERT_TO` | (중계 없이 직접 보낼 때) 담당자 번호 1명. **있으면 문자 알림이 기본**(Slack 경로 대신). 여러 개 적어도 첫 번호만 |
 | `SOLAPI_API_KEY`, `SOLAPI_API_SECRET`, `SOLAPI_SENDER` | 솔라피 키·발신번호(등록된 번호) |
 | `BOARD_URL` | 보드 주소(https, 경로 없이). 문자에 상담 상세 바로가기로 들어감 |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `CHAT_LOG_KEY` | 발송 기록(staff_notices) — 상담 기록과 같은 값 |
@@ -30,6 +31,7 @@
 - 함께 볼 것: 30일 미사용 키 자동 비활성(12-01부터 v1·v2 키는 재활성 불가 → v3 새로 발급), 2026-11-13부터 국외 IP 접근 차단(API 적용 여부 미확인 — Vercel 함수 리전이 국외면 걸릴 수 있음)
 - Vercel 서버리스는 고정 출구 IP가 없음. 선택지: Vercel Static IPs(Pro, 프로젝트당 유료·공유 IP) / 고정 IP 중계 서버(사무실 회선·저가 VPS 등)에 인증 걸린 작은 프록시 / 기존 키 만료 전까지 그대로 사용
 - **유료 인프라는 별도 승인 전 만들지 않음.** 먼저 콘솔에서 기존 키의 종류·만료일·활성 상태·허용 IP 설정을 확인
+- **12-09 결정: AWS Lightsail 서울 소형 서버(월 약 $5, 고정 IP 포함)에 중계 서버를 둠** — 설치·운영은 `ops/sms-relay/README.md`. 검토 후 제외: 솔라피 CRM 웹훅 자동화(무료 월 50회 실행·결과 추적 어려움), Oracle 무료 서버(생성 실패·회수 위험), Vercel Static IPs(비쌈)
 
 ## 운영 배포 전 시험(별도 승인 뒤)
 1. 시험 DB에 `staff-notices.sql` 적용(#137 권한 함수 확정 뒤) — 선점·결과·Cron 함수 확인

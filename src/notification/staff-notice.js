@@ -5,9 +5,10 @@
 // 넣는 것(검증된 값만): 접수 종류·행사일·지역(지역 목록의 지명)·서버 계산 메뉴·수량·보드 바로가기
 // 넣지 않는 것: 손님이 쓴 글 그대로(이름·전화·이메일·주소·메뉴 설명·대화). 검증 못 한 값은 "확인 필요"
 // 환경변수: SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, STAFF_ALERT_TO(담당자 1명 — 여러 개 적어도 첫 번호만), BOARD_URL(https, 경로 없이)
+//   운영(중계 모드): SMS_RELAY_URL·SMS_RELAY_TOKEN만 — 솔라피 키·발신번호·담당자 번호는 고정 IP 중계 서버(ops/sms-relay)에만 둠
 // 중복 방지: 같은 접수(eventKey)·같은 수신자는 보내기 전에 보드 DB에 먼저 기록(선점)하고, 이미 기록된 건이면 보내지 않음(#264 GPT 검수 P0-3)
 const crypto = require('crypto');
-const { sendOne } = require('./solapi.js');
+const { sendOne, relay } = require('./solapi.js');
 const { claimNotices, settleNotices } = require('../integrations/notice-log.js');
 const { REGION_KEYWORDS } = require('../quote/quote-engine.js');
 
@@ -24,7 +25,7 @@ function staffNoticeMode() {
   if (m === 'off') return '';
   if (m === 'alimtalk' && process.env.STAFF_ALIMTALK_ENABLED === '1') return 'alimtalk';
   if (m === 'sms' || m === 'lms' || m === 'alimtalk') return 'sms';
-  return String(process.env.STAFF_ALERT_TO || '').trim() ? 'sms' : '';
+  return String(process.env.STAFF_ALERT_TO || '').trim() || relay() ? 'sms' : '';
 }
 
 // 지역: 손님 글에서 지역 목록(출장비 권역 키워드)에 있는 지명만 뽑음 — 가장 앞에 나온 것. 없으면 확인 필요
@@ -103,6 +104,9 @@ const textType = (s) => (smsBytes(s) <= 90 ? 'SMS' : 'LMS');
  * state: accepted(솔라피 발송 요청 접수 — 수신 완료 아님) / unknown(접수 여부 불명 — 다시 보내지 말 것) / failed(거절 — 다시 보내도 됨) / off
  * 순서: ① 기록 선점(같은 접수·수신자 키) ② 처음 선점한 경우만 발송 ③ 결과 기록. 이미 기록된 접수면 보내지 않고 그 상태를 돌려줌
  */
+// 보낼 준비: 중계 모드면 서버가 키·번호를 가짐(알림톡은 중계 대상 아님). 아니면 솔라피 키·발신번호·담당자 번호가 모두 있어야 함
+const ready = (from, to, mode) => (relay() ? mode !== 'alimtalk' : !!(process.env.SOLAPI_API_KEY && process.env.SOLAPI_API_SECRET && from && to.length));
+
 async function sendStaffNotice(notice) {
   const mode = staffNoticeMode();
   if (!mode) return { ok: false, state: 'off', reason: 'staff_notify_off' };
@@ -117,7 +121,7 @@ async function sendStaffNotice(notice) {
     await claimNotices([{ ...base, notice_key: key(0) + ':' + reason, recipient_no: 0, accept_state: 'failed', final_state: 'failed', fail_reason: reason }]);
     return { ok: false, state: 'failed', channel, reason };
   };
-  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET || !from || !to.length) return stop('env_missing');
+  if (!ready(from, to, mode)) return stop('env_missing');
   let msg;
   if (mode === 'alimtalk') {
     const pfId = String(process.env.KAKAO_PFID || '').trim();
@@ -143,7 +147,7 @@ async function sendStaffNotice(notice) {
     if (re.claimed === false) return { ok: false, state: 'unknown', channel, already: true, reason: 'claimed_elsewhere' };
   }
   // ② 발송
-  const r = await sendOne({ to: to[0], from, ...msg });
+  const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), ...msg });
   // ③ 결과 기록(선점한 행을 갱신). 기록이 실패해도 알림 결과는 그대로 돌려줌
   const logged = await settleNotices([{ notice_key: key(1), message_id: r.messageId || null, accept_state: r.state,
     final_state: r.state === 'accepted' ? (r.code === '4000' ? 'delivered' : 'pending') : r.state, status_code: r.code || null, fail_reason: r.reason || null, balance_low: r.reason === 'balance_low' }]);
@@ -159,11 +163,11 @@ async function sendOpsAlert(kind, where, now = Date.now()) {
   if (now - (lastOps.get(kind) || 0) < 10 * 60 * 1000) return { ok: false, state: 'throttled' };
   const from = String(process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
   const to = recipients();
-  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET || !from || !to.length) return { ok: false, state: 'failed', reason: 'env_missing' };
+  if (!ready(from, to, 'sms')) return { ok: false, state: 'failed', reason: 'env_missing' };
   lastOps.set(kind, now);
   const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
   const text = [`[푸드트럭 챗봇 장애] ${String(where || '-').slice(0, 30)}`, /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
-  const r = await sendOne({ to: to[0], from, type: textType(text), ...(textType(text) === 'LMS' ? { subject: '챗봇 장애' } : {}), text });
+  const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), type: textType(text), ...(textType(text) === 'LMS' ? { subject: '챗봇 장애' } : {}), text });
   return { ok: r.state === 'accepted', state: r.state };
 }
 

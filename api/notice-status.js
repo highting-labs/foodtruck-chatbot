@@ -5,14 +5,14 @@
 // 호출 조건: Authorization: Bearer <CRON_SECRET>(Vercel Cron이 자동으로 붙임). CRON_SECRET이 없으면 아무도 못 부름.
 // DB·솔라피 조회 실패는 502로 돌려 Vercel 로그에 실패로 남김(0건 성공으로 숨기지 않음 — GPT 검수 P0-3). 응답에는 건수만
 const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js');
-const { lookupStatus } = require('../src/notification/solapi.js');
+const { lookupStatus, solapiConfigured } = require('../src/notification/solapi.js');
 
 const MAX_CHECKS = 48;
 
 module.exports = async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ ok: false });
-  if (!process.env.SOLAPI_API_KEY || !process.env.SOLAPI_API_SECRET) return res.status(200).json({ ok: true, checked: 0, skipped: 'solapi_not_configured' });
+  if (!solapiConfigured()) return res.status(200).json({ ok: true, checked: 0, skipped: 'solapi_not_configured' });
   const due = await dueNotices(50);
   if (!due.ok || !Array.isArray(due.data)) return res.status(502).json({ ok: false, error: 'due_failed' });
   if (!due.data.length) return res.status(200).json({ ok: true, checked: 0 });

@@ -5,6 +5,16 @@ const crypto = require('crypto');
 
 const API = 'https://api.solapi.com';
 
+// 중계 서버(ops/sms-relay): 솔라피 발송 키는 허용 IP가 필수(2026-11-11~)인데 Vercel은 고정 IP가 없음 → 고정 IP 소형 서버를 거쳐 보냄.
+// SMS_RELAY_URL(https)·SMS_RELAY_TOKEN이 있으면 중계 모드 — 이때 솔라피 키·담당자 번호는 중계 서버에만 있고 수신자도 서버가 정함
+function relay() {
+  const url = String(process.env.SMS_RELAY_URL || '').trim().replace(/\/+$/, '');
+  const token = String(process.env.SMS_RELAY_TOKEN || '');
+  return /^https:\/\//.test(url) && token ? { url, token } : null;
+}
+// 보낼 준비가 됐는지(중계 서버 또는 솔라피 키)
+const solapiConfigured = () => !!relay() || !!(process.env.SOLAPI_API_KEY && process.env.SOLAPI_API_SECRET);
+
 function authHeader(apiKey, apiSecret) {
   const date = new Date().toISOString();
   const salt = crypto.randomBytes(32).toString('hex');
@@ -14,7 +24,11 @@ function authHeader(apiKey, apiSecret) {
 
 // 응답이 늦어도 접수 응답이 묶이지 않게 8초에서 끊음
 async function solapiSend(message, apiKey = process.env.SOLAPI_API_KEY, apiSecret = process.env.SOLAPI_API_SECRET) {
-  const r = await fetch(API + '/messages/v4/send', {
+  const rl = relay();
+  // 중계 서버는 솔라피 응답 모양을 그대로 돌려줌 → 아래 classify를 그대로 씀
+  const r = rl
+    ? await fetch(rl.url + '/v1/send', { method: 'POST', headers: { Authorization: 'Bearer ' + rl.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ message }), signal: AbortSignal.timeout(10000) })
+    : await fetch(API + '/messages/v4/send', {
     method: 'POST',
     headers: { Authorization: authHeader(apiKey, apiSecret), 'Content-Type': 'application/json' },
     body: JSON.stringify({ message }),
@@ -70,7 +84,10 @@ async function lookupStatus(messageIds) {
   try {
     // messageIds[]=a&messageIds[]=b 형식만 걸러짐 — JSON 문자열(messageIds=["a"])은 0건이 돌아와 최종 결과를 못 찾았음(12-09 실발송 시험)
     const q = new URLSearchParams([...ids.map((id) => ['messageIds[]', id]), ['limit', String(ids.length)]]);
-    const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
+    const rl = relay();
+    const r = rl
+      ? await fetch(`${rl.url}/v1/list?${q}`, { headers: { Authorization: 'Bearer ' + rl.token }, signal: AbortSignal.timeout(10000) })
+      : await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j || typeof j !== 'object') return { ok: false, list: {}, reason: 'HTTP ' + r.status };
     const list = j.messageList || {};
@@ -86,4 +103,4 @@ async function lookupStatus(messageIds) {
   } catch (e) { return { ok: false, list: {}, reason: String((e && e.name) || 'error') }; }
 }
 
-module.exports = { solapiSend, isOk, classify, sendOne, lookupStatus };
+module.exports = { solapiSend, isOk, classify, sendOne, lookupStatus, relay, solapiConfigured };
