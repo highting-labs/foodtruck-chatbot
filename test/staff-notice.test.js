@@ -108,8 +108,11 @@ test('#264 솔라피 결과 구분: 2000·3000·4000+메시지 id만 접수, 거
 test('#264 최종 결과 조회: 4000 수신 완료 / 2000·3000 대기 / 그 밖 실패, 조회 실패는 ok:false(0건 성공으로 숨기지 않음)', withEnv({}, async () => {
   const real = global.fetch;
   try {
-    global.fetch = async () => res(200, { messageList: { A: { statusCode: '4000' }, B: { statusCode: '3000' }, C: { statusCode: '3104' } } });
-    { const st = await lookupStatus(['A', 'B', 'C']); assert.equal(st.ok, true); assert.deepEqual([st.list.A.state, st.list.B.state, st.list.C.state], ['delivered', 'pending', 'failed']); }
+    const urls = [];
+    global.fetch = async (u) => { urls.push(String(u)); return res(200, { messageList: { A: { statusCode: '4000' }, B: { statusCode: '3000' }, C: { statusCode: '3104' } } }); };
+    { const st = await lookupStatus(['A', 'B', 'C']);
+      const q = new URL(urls[0]).searchParams;
+      assert.deepEqual(q.getAll('messageIds[]'), ['A', 'B', 'C'], '솔라피가 거르는 형식(12-09 실발송 확인) — JSON 문자열은 0건'); assert.equal(st.ok, true); assert.deepEqual([st.list.A.state, st.list.B.state, st.list.C.state], ['delivered', 'pending', 'failed']); }
     global.fetch = async () => { throw new Error('down'); };
     assert.equal((await lookupStatus(['A'])).ok, false);
     global.fetch = async () => res(401, { errorCode: 'Unauthorized' });

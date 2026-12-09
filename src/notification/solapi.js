@@ -68,7 +68,8 @@ async function lookupStatus(messageIds) {
   const ids = (messageIds || []).filter(Boolean).slice(0, 100);
   if (!ids.length) return { ok: true, list: {} };
   try {
-    const q = new URLSearchParams({ messageIds: JSON.stringify(ids), limit: String(ids.length) });
+    // messageIds[]=a&messageIds[]=b 형식만 걸러짐 — JSON 문자열(messageIds=["a"])은 0건이 돌아와 최종 결과를 못 찾았음(12-09 실발송 시험)
+    const q = new URLSearchParams([...ids.map((id) => ['messageIds[]', id]), ['limit', String(ids.length)]]);
     const r = await fetch(`${API}/messages/v4/list?${q}`, { headers: { Authorization: authHeader(process.env.SOLAPI_API_KEY, process.env.SOLAPI_API_SECRET) }, signal: AbortSignal.timeout(8000) });
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j || typeof j !== 'object') return { ok: false, list: {}, reason: 'HTTP ' + r.status };
