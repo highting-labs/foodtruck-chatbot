@@ -209,33 +209,4 @@ function endTimeChange(text, previousStart) {
   return hours ? { start: previousStart, end, hours, range: previousStart + '~' + end } : null;
 }
 
-// 좌·우 옆면 현수막(유료 맞춤) 동의 판정(#261): 손님 말 하나에서 기본 디자인 → [], 따로 제작 동의 → ['좌','우'] 등, 정하지 않음 → undefined
-// 문구만 말한 경우("좌우 현수막 문구는 ○○로 해 주세요")는 동의로 보지 않음 — "따로·맞춤·추가·제작"처럼 만드는 말이 있어야 함. 따옴표 속 문구의 낱말은 보지 않음
-function sidesFromText(text) {
-  const t = String(text || '').replace(/[“"'‘「『][^”"'’」』]*[”"'’」』]/g, ' ');
-  if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측|양쪽|side\s?banner/i.test(t)) return undefined;
-  if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮|no\s+side|without/i.test(t)) return [];
-  const strong = /따로|별도|맞춤|추가|새로|제작|만들|custom|separate|\badd\b/i.test(t);
-  const weak = /넣어|해\s?주/.test(t) && !/문구|글자|글씨|내용|텍스트|로고|wording|text/i.test(t);
-  if (!strong && !weak) return undefined;
-  // 한쪽만: '좌측·왼쪽·좌 현수막'처럼 쪽을 말한 경우만 — 글자 하나로 보면 문구 속 "푸드트럭하우스"의 '우'를 우측으로 읽음(6차 검수)
-  return /좌\s?·?\s?우|양쪽|둘\s?다|both/i.test(t) ? ['좌', '우'] : /좌측|왼쪽|좌\s?(?:면|쪽|현수막)|left/i.test(t) ? ['좌'] : /우측|오른쪽|우\s?(?:면|쪽|현수막)|right/i.test(t) ? ['우'] : undefined;
-}
-// 대화 전체에서 손님의 마지막 좌·우 결정: 배열(위 판정) 또는 'yes'(챗봇이 좌·우 따로 제작을 물었고 손님이 그렇다고 답함), 없으면 undefined
-// texts: [{ role, text }] — 손님 말 원문(문구 문장 속 "따로 제작" 동의도 봐야 해서 문구 분리 전 원문)
-function sidesDecision(texts) {
-  let last, prevBot = '';
-  for (const { role, text } of texts) {
-    if (role === 'assistant') { prevBot = String(text || ''); continue; }
-    const r = sidesFromText(text);
-    if (r !== undefined) last = r;
-    else if (/좌·우|좌우|옆면|side/i.test(prevBot) && /따로|맞춤|제작|custom/i.test(prevBot) && /\?|까요|실까|할지/.test(prevBot)) {
-      const a = String(text || '');
-      if (/기본|아니|안\s?(해|할)|괜찮|\bno\b/i.test(a)) last = [];
-      else if (/^\s*(네|예|넵|응|좋아요|좋습니다|그렇게|해\s?주세요|진행|yes|sure|ok)/i.test(a)) last = 'yes';
-    }
-  }
-  return last;
-}
-
-module.exports = { sidesFromText, sidesDecision, stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange, TIME_MENTION, timeFromRequest };
+module.exports = { stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange, TIME_MENTION, timeFromRequest };

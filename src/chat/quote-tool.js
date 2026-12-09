@@ -1,7 +1,8 @@
 // src/chat/quote-tool.js — calculate_quote 도구 실행 — 모델 입력 보정(현수막·허가·음료 기준 세트·시간·옵션·실내부스·전기·발전기) 뒤 계산, 연락처 카드 단계별로 모델에게 넘길 결과 정하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
-const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange, timeFromRequest, sidesDecision } = require('./request-parsers.js');
+const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange, timeFromRequest } = require('./request-parsers.js');
+const { sidesDecision, parseSides } = require('./side-banner-consent.js');
 const { staffFollowup } = require('./lead-marks.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
 const { serveRange, RULES } = require('../quote/quote-calc.js');
@@ -34,10 +35,18 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   // 손님이 허가·승인·미정 이야기를 한 적이 없는데(예: 학교 이름만 말함) 모델이 넣은 '허가필요'는 뺌 — 학교라는 이유만으로 허가 안내가 반복되던 일(이슈 #86)
   if (cin.venueStatus === '허가필요' && !/허가|승인|신고|협의\s?(중|전|안)|아직|미정|안\s?정해|못\s?정|공원|도로|길가|공터|노상|permit|permission|approval/i.test(userAll)) { delete cin.venueStatus; meta.venueGuard = true; }
   if (Array.isArray(cin.sideBanners) && !/현수막|배너|banner|출력물|인쇄물|옆면/i.test(userAll) && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /좌·우 옆면|X배너에도|banner/i.test(m.content))) delete cin.sideBanners;
-  // 좌·우 맞춤(유료)은 손님이 따로 제작에 동의한 때만(#261): 동의가 없는데 모델이 넣었으면 손님의 마지막 결정(기본 디자인 [])으로, 결정이 없으면 비워서 한 번 묻게
-  if (Array.isArray(cin.sideBanners) && cin.sideBanners.length) {
+  // 좌·우 맞춤(유료)은 손님이 따로 제작에 동의한 면만(#261): 모델 값은 손님 결정과 겹치는 면만 남김(결정이 없으면 비워서 한 번 묻게).
+  // 이번 손님 말이 옆면을 정했는데 모델이 빠뜨렸으면 손님 결정을 넣음. 가격 질문·문구 변경·거절·다른 질문에 "네"는 동의 아님(side-banner-consent.js)
+  {
     const said = sidesDecision(messages.filter((m) => typeof m.content === 'string').map((m) => ({ role: m.role, text: m.content })));
-    if (said === undefined || (Array.isArray(said) && !said.length)) { if (said) cin.sideBanners = []; else delete cin.sideBanners; meta.sidesConsentGuard = true; }
+    const model = Array.isArray(cin.sideBanners) ? cin.sideBanners.filter((s) => s === '좌' || s === '우') : null;
+    let next = model;
+    if (model && model.length) next = said === undefined ? undefined : model.filter((s) => said.includes(s));
+    else if (!model && Array.isArray(said) && parseSides(lastUser && lastUser.content)) next = said;
+    if (next === undefined ? model !== null : JSON.stringify(next) !== JSON.stringify(model)) {
+      if (next === undefined) delete cin.sideBanners; else cin.sideBanners = next;
+      meta.sidesConsentGuard = { model, now: next === undefined ? null : next };
+    }
   }
   if (cin.topUpAgreed && !messages.some((m) => m.role === 'assistant' && typeof m.content === 'string' && /최소 주문 금액 맞춤|minimum order/i.test(m.content))) cin.topUpAgreed = false;
   // 비표준 음료 구성(이슈 #87 실무 검수): 5종 요청은 간편 4종 기준 임시 견적으로 고정(모델이 임의로 베이직 7종으로 올리지 않게).

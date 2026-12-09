@@ -9,7 +9,8 @@ const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./cont
 const { staffFollowup } = require('./lead-marks.js');
 const { cleanLedger, textKey } = require('./state-trust.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
-const { milkQuestion, milkWish, sidesFromText } = require('./request-parsers.js');
+const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { sidesFromText } = require('./side-banner-consent.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
 // 바깥에 쓰는 것: 메뉴판 읽기(getMenuData)와 meta.setsOff 기록뿐. 요청별로 쌓는 값(계산 결과·접수 대기열)은 handler에 있다.
@@ -127,7 +128,7 @@ async function readConversation({ req, messages, meta }) {
   })();
   // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
   const sidesSaid = (() => {
-    // 문구만 말한 경우는 따로 제작 동의로 보지 않음(#261) — 판정은 request-parsers.js sidesFromText
+    // 문구만 말한 경우는 따로 제작 동의로 보지 않음(#261) — 판정은 side-banner-consent.js sidesFromText
     return sidesFromText(staffFollowup(lastUser?.content).eventText);
   })();
   // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
