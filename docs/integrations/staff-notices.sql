@@ -4,6 +4,8 @@
 -- 읽기: 보드 #137에서 확정하는 상담 열람 권한(office)과 같은 함수만 — 아래 public.can_read_chat_logs()는 그 함수 이름의 자리. #137 확정 전 적용 금지
 -- 들어가지 않는 것: 수신 전화번호, 솔라피 인증 정보, 알림 본문(손님 정보 없음 — 내용은 chat_logs에서)
 -- 12-09: 직원 알림은 문자(SMS/LMS) 전용, 수신자 1명. 알림톡 칸(replaced 등)은 보존용
+-- 주의: 예전 초안(staff_notice_add, event_key 없음, accept_state에 sending 없음)을 시험 DB에 적용한 적이 있으면 create table if not exists가 칸·check를 바꾸지 않음
+--   → 시험 DB에서 drop table public.staff_notices cascade 후 이 파일 전체를 다시 적용(운영 DB에는 적용된 적 없음)
 
 create table if not exists public.staff_notices (
   id            bigint generated always as identity primary key,
@@ -58,7 +60,7 @@ begin
     on conflict on constraint staff_notices_notice_key_key do nothing;
     get diagnostics n = row_count;
     if n = 0 and coalesce((r->>'retry_failed')::boolean, false) then
-      update staff_notices s set accept_state = 'sending', final_state = 'pending', message_id = null, status_code = null, fail_reason = null, updated_at = now()
+      update staff_notices s set accept_state = 'sending', final_state = 'pending', message_id = null, status_code = null, fail_reason = null, balance_low = false, created_at = now(), updated_at = now()
       where s.notice_key = k and s.accept_state = 'failed';
       get diagnostics n = row_count;
     end if;
@@ -91,7 +93,7 @@ end $$;
 -- 챗봇(Cron): 먼저 방치된 기록을 닫고(보내다 멈춘 sending 10분·결과 대기 3일 → unknown), 최종 결과 확인이 필요한 기록을 돌려줌
 create or replace function public.staff_notice_due(p_key text, p_limit int default 50)
 returns table (notice_key text, message_id text, created_at timestamptz, check_count int)
-language plpgsql security definer set search_path to 'public' as $
+language plpgsql security definer set search_path to 'public' as $$
 #variable_conflict use_column
 begin
   if p_key is null or not exists (select 1 from chat_log_secret where secret = p_key) then raise exception 'not allowed'; end if;

@@ -217,3 +217,38 @@ test('#264 간편 견적: 보드 저장 + 문자 접수면 "접수됨"(channel s
     }
   } finally { global.fetch = real; }
 }));
+
+test('#264 리뷰: 같은 상담의 다른 변경(문자 본문은 같아도 접수 명세가 다름)은 다른 키, 같은 명세 재시도는 같은 키', withEnv({}, () => {
+  const base = { kind: 'change', eventDate: '2026-12-24', region: '강남구', items: [{ name: '츄러스', servings: 100 }], sessionId: 'aaaaaaaa-1111-2222' };
+  const a = buildNotice({ ...base, eventKey: '바뀐 내용: 시작 시간 14시' });
+  const b = buildNotice({ ...base, eventKey: '바뀐 내용: 주소 변경' });
+  assert.equal(a.text, b.text, '문자 본문은 같음');
+  assert.notEqual(a.eventKey, b.eventKey);
+  assert.equal(buildNotice({ ...base, eventKey: '바뀐 내용: 시작 시간 14시' }).eventKey, a.eventKey);
+  const long = 'a'.repeat(70);
+  assert.notEqual(buildNotice({ ...base, sessionId: long + '1' }).eventKey, buildNotice({ ...base, sessionId: long + '2' }).eventKey, '64자 넘는 상담 id도 구분');
+}));
+
+test('#264 리뷰: 거절 기록 재선점을 확인 못 하면 보내지 않음(보내고도 failed로 남아 또 보내는 일 방지)', withEnv(DB, async () => {
+  const real = global.fetch;
+  try {
+    const n = buildNotice({ kind: 'new', sessionId: 'aaaaaaaa-1111-2222' });
+    const log = [];
+    let claims = 0;
+    global.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/rpc/staff_notice_claim')) { claims++; if (claims === 1) return res(200, [{ notice_key: n.eventKey + ':1', claimed: false, accept_state: 'failed', message_id: null }]); throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }
+      if (u.startsWith('https://api.solapi.com/')) { log.push(u); return res(200, { statusCode: '2000', messageId: 'M1' }); }
+      throw new Error('unexpected URL: ' + u);
+    };
+    const r = await sendStaffNotice(n);
+    assert.deepEqual([log.length, r.state, r.reason], [0, 'failed', 'reclaim_failed']);
+  } finally { global.fetch = real; }
+}));
+
+test('#264 리뷰: SQL 함수 본문 구분자가 모두 $$ 짝', () => {
+  const sql = require('fs').readFileSync(require('path').join(__dirname, '../docs/integrations/staff-notices.sql'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal((sql.match(/ as \$\$\n/g) || []).length, 4, '함수 4개 여는 $$');
+  assert.equal((sql.match(/^end \$\$;/gm) || []).length, 4, '닫는 $$');
+  assert.ok(!/ as \$\n/.test(sql), '$ 하나짜리 없음');
+});

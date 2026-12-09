@@ -88,7 +88,9 @@ function buildNotice(o = {}) {
   const text = [`[푸드트럭] ${KIND[kind]}`, `${d} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'], link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');
   const sessionId = /^[A-Za-z0-9_-]{8,64}$/.test(sid) ? sid : '';
-  const eventKey = crypto.createHash('sha256').update(['staff-notice', sessionId, kind, String(o.eventKey || text)].join('|')).digest('hex').slice(0, 40);
+  // 키 재료: 원래 상담 id(모양 검사 전 값 — 긴 id도 구분) + 종류 + 접수 내용 전체(부르는 쪽이 넘긴 eventKey: 대화형 = 담당자용 접수 명세 전체, 간편 견적 = 신청 키).
+  // 짧은 문자 본문만 쓰면 본문에 안 보이는 변경(시간·주소·요청사항)이 앞 접수와 같은 키가 되어 조용히 빠짐(리뷰 지적)
+  const eventKey = crypto.createHash('sha256').update(['staff-notice', sid, kind, String(o.eventKey || text)].join('|')).digest('hex').slice(0, 40);
   return { kind, vars, link, chat: chatParam(sid), text, sessionId, eventKey, source: o.source === 'quick' ? 'quick' : 'chat' };
 }
 
@@ -136,7 +138,9 @@ async function sendStaffNotice(notice) {
     if (st !== 'failed') return { ok: st === 'accepted', state: st === 'accepted' ? 'accepted' : 'unknown', channel, already: true, messageIds: prior.message_id ? [prior.message_id] : [] };
     const again = await claimNotices([{ ...base, notice_key: key(1), recipient_no: 1, accept_state: 'sending', final_state: 'pending', retry_failed: true }]);
     const re = again.ok && Array.isArray(again.data) ? again.data.find((r) => r && r.notice_key === key(1)) : null;
-    if (re && re.claimed === false) return { ok: false, state: 'unknown', channel, already: true, reason: 'claimed_elsewhere' };
+    // 재선점을 확인 못 하면 보내지 않음 — 보내고도 기록이 failed로 남아 다음에 또 보내는 일 방지(리뷰 지적)
+    if (!re) return { ok: false, state: 'failed', channel, reason: 'reclaim_failed' };
+    if (re.claimed === false) return { ok: false, state: 'unknown', channel, already: true, reason: 'claimed_elsewhere' };
   }
   // ② 발송
   const r = await sendOne({ to: to[0], from, ...msg });
