@@ -150,13 +150,16 @@ function legacyRecord(data) {
   };
 }
 
-// 간편 견적 → 직원 알림 내용(개인정보 없음). 서버 검증 견적이 아니면 금액 대신 "담당자 확인 필요"
+// 간편 견적 → 직원 알림 내용(개인정보 없음). 메뉴·수량은 서버가 메뉴판으로 계산한 견적(verified·mismatch)일 때만 —
+// 검증 상태에 'ok'는 없음(quick-verify: verified|mismatch|review|unverifiable|consult|extra). mismatch는 화면 금액과 달라 '확인 필요' 표시
+// 그 밖(review·unverifiable·consult·extra)은 손님 입력을 확정처럼 쓰지 않고 "메뉴 확인"
 function quickNotice(v, rec, sid, key) {
   const q = rec.board && rec.board.quote;
   const lead = (rec.board && rec.board.lead) || {};
+  const calc = !!(q && v && (v.status === 'verified' || v.status === 'mismatch') && Array.isArray(q.items));
   return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', time: lead.serveTime || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
-    items: q && v && v.status === 'ok' && Array.isArray(q.items) ? q.items : [], subtotal: q && v && v.status === 'ok' ? q.subtotal : null,
-    needsCheck: !(v && v.status === 'ok'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
+    items: calc ? q.items : [], subtotal: calc ? q.subtotal : null, menuCheck: calc && v.status === 'mismatch',
+    needsCheck: !(calc && v.status === 'verified'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
 }
 
 // 보드·시트·Slack(·문자)에 같은 서버 명세를 보냄. done(서버 영수증·이 인스턴스 기록으로 확인된 성공)에 있는 채널은 다시 보내지 않음
