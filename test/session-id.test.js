@@ -352,6 +352,31 @@ test('P1-4: 간편 견적 열쇠 교체 — 교체 전 표 + 영수증 재시도
   assert.equal(b.body.key, a.body.key);
 });
 
+test('키 교체 경계(GPT 최종 재검수 조건 2): CHAT_LOG_KEY 교체 뒤 교체 전 표로 추가 정보만 새로 보내면 증명이 없어 새 상담으로 갈라짐 — 문자는 1건(중복 없음), 재시도 0건', async () => {
+  notify._reset();
+  const notices = new Map();
+  useEnv('quick'); const tok = resolveSid('', 'quick'); useEnv('chat');
+  const env = { RECEIPT_SECRET: 'r1' };
+  const a = await runQuick({ quick: { ...V1_QUICK.quick, sid: tok.token } }, { env, notices });
+  assert.equal(a.calls.sms.length, 1);
+  const rot = { env: { ...env, CHAT_LOG_KEY: 'rotated' }, notices };
+  // 화면은 새 추가 정보에는 영수증을 싣지 않음(index.html sendQuick: 같은 내용 재전송일 때만 retry)
+  const extra = { kind: 'extra', sid: a.body.sid, contact: V1_QUICK.quick.contact, eventDate: '2026-12-24', payMethod: '세금계산서', address: '', email: '' };
+  notify._reset();
+  const e1 = await runQuick({ quick: extra }, rot);
+  assert.equal(e1.code, 200, JSON.stringify(e1.body));
+  assert.equal(e1.calls.sms.length, 1, '추가 정보 문자 1건');
+  const split = [...new Set(e1.calls.board)];
+  assert.equal(split.length, 1);
+  assert.notEqual(split[0], tok.sid, '알려진 한계: 교체 전 상담과 다른 상담 id');
+  assert.match(split[0], /^quick-/);
+  assert.deepEqual([...new Set(e1.calls.rows.map((x) => x.meta && x.meta.sidSource))], ['server'], '갈라진 상담은 server로 기록 → 보드 홈페이지는 단독 추가 정보 상담을 신규로 세지 않아야 함');
+  notify._reset();
+  const e2 = await runQuick({ quick: extra, retry: { receipt: e1.body.receipt } }, rot);
+  assert.equal(e2.calls.sms.length, 0, '같은 추가 정보 재시도 0건');
+  assert.ok(e2.calls.board.every((x) => x === split[0]), "재시도 기록도 같은 상담(없으면 기록 안 함)");
+});
+
 test('P1-5: 상담 번호 발급 호출 제한 — 같은 사람 1분 10회 넘으면 429(인스턴스 기억만, 공용 기록 안 씀)', async () => {
   useEnv('quick'); delete process.env.RL_OFF;
   const w = F.fakeWorld(rows);
