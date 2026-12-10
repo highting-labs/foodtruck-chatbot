@@ -714,7 +714,9 @@ document.addEventListener('keydown',function(e){ if(e.key==='Escape') document.q
 
 /* 계산 */
 // 보드 '챗봇 상담'에 남길 때 쓰는 번호(신청 한 번 = 한 건)
-function quickSid(){ try { return 'quick-' + crypto.randomUUID(); } catch (e) { return 'quick-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); } }
+// 상담 id = 개인정보 없는 불투명 소문자 UUID(서버가 검증 — 보드 #152). randomUUID가 없는 브라우저는 getRandomValues로 같은 모양
+function uuid4(){ try { return crypto.randomUUID(); } catch (e) { const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128; const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join(''); return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20); } }
+function quickSid(){ return 'quick-' + uuid4(); }
 // 담당자 전달(#248): 금액·문구는 서버가 메뉴판으로 다시 계산해 만듦 — 화면은 고른 메뉴·인분·조건과 화면에 보인 금액(비교용)만 보냄
 // [quick-send:start] — 시험(test/quick-send-browser.test.js)이 이 구간만 떼어 실제 서버 처리와 함께 돌림
 // 같은 내용을 10분 안에 다시 보내면 같은 신청(재시도): 같은 상담 번호와 서버가 서명해 준 영수증을 보냄 — 완료 여부는 늘 서버가 판단
@@ -946,7 +948,7 @@ document.getElementById('calc').onclick=()=>{
 
   // 새로고침·다른 탭 다녀와도 대화가 이어지게: 이 손님 브라우저에만 보관(30일), 서버 기록용 대화 번호도 같이
   const KEEP_KEY = 'ftq_chat_v1', KEEP_MS = 30 * 24 * 3600 * 1000;   // 30일: 허가 받고 며칠 뒤 다시 와도 이어서
-  function newSid(){ try { return crypto.randomUUID(); } catch (e) { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12); } }
+  function newSid(){ return uuid4(); }
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(KEEP_KEY) || 'null'); } catch (e) {}
   if (!saved || !saved.sid || !Array.isArray(saved.msgs) || Date.now() - (saved.at || 0) > KEEP_MS) saved = { sid: newSid(), msgs: [] };

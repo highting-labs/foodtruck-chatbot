@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { quickSid, derivedUuid } = require('../src/chat/session-id.js');
 const { logLead } = require('../src/integrations/sheet-log.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { checkRate } = require('../src/utils/rate-limit.js');
@@ -105,8 +106,8 @@ module.exports = async function handler(req, res) {
   }
   let out;
   try {
-    const legacySid = data.board && /^quick-[\w-]{6,60}$/.test(String(data.board.sid || '')) ? data.board.sid : undefined;
-    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || (key ? 'quick-' + key.slice(0, 16) : undefined) });
+    const legacySid = (data.board && quickSid(data.board.sid)) || undefined;   // 상담 id는 quick-UUID만(보드 #152)
+    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || (key ? 'quick-' + derivedUuid('key:' + key) : undefined) });
   } catch (e) {
     out = { ok: false, complete: false, status: 502, body: { ok: false, reason: 'notify_error', verify: v.status, channels: done } };
   } finally {

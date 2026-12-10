@@ -10,7 +10,7 @@
 
 | 항목 | 저장 위치 · 필드 | 타입 | 값 / 설명 |
 |---|---|---|---|
-| 상담 ID | `chat_logs.session_id`, `staff_notices.session_id` | text(8~64) | 대화형: 손님 브라우저 UUID. 간편 견적: `quick-…`. 문자 속 바로가기 `?chat=<상담 ID>`와 같음(없으면 `all`) |
+| 상담 ID | `chat_logs.session_id`, `staff_notices.session_id` | text(8~64) | **개인정보 없는 불투명 소문자 UUID, 챗봇 서버가 검증**(`src/chat/session-id.js`, 보드 #152): 대화형 `^[0-9a-f]{8}-…-[0-9a-f]{12}$`, 간편 견적 `quick-`+UUID. 이 모양이 아닌 값(예전 화면 대체 id 등)은 서버 비밀값으로 만든 UUID로 바꿔 저장·전달(원래 글자는 저장 안 함). 문자 속 바로가기 `?chat=<상담 ID>`와 같음(없으면 `all`). 12-10 이전 기록에는 UUID가 아닌 시험 id가 남아 있을 수 있음 |
 | 접수 종류 | `chat_logs.meta.tools[name='submit_lead'].delivery.kind` | text | `new`(신규) · `change`(변경 요청) · `update`(추가 정보) |
 | 직원 알림 종류 | 같은 곳 `.delivery.notice`, `staff_notices.lead_kind` | text | `new` · `change` · `proceed`(진행 요청) |
 | 변경 요청 식별자 | `chat_logs.meta.leadSnap.requestKey` | text(32, hex) | 변경 요청 문장 지문. 같은 값이면 같은 요청(중복) |

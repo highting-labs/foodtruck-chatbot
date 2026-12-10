@@ -5,13 +5,15 @@
 const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabase.co';
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
 
+const { isSafeSid } = require('../chat/session-id.js');
+
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
 async function logChat({ sessionId, page, userText, reply, meta }) {
   const key = process.env.CHAT_LOG_KEY;
   if (!key) return { ok: false, skipped: 'no key' };
   const sid = String(sessionId || '');
-  if (sid.length < 8 || sid.length > 64) return { ok: false, skipped: 'no session' };
+  if (!isSafeSid(sid)) return { ok: false, skipped: 'no session' };   // 상담 id 계약: 불투명 UUID(또는 quick-UUID)만 저장(보드 #152)
   const rows = [];
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: null, page: cut(page, 30) || null });
   if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: meta || null, page: cut(page, 30) || null });

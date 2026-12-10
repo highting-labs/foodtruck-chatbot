@@ -40,6 +40,7 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
+const { chatSid } = require('../src/chat/session-id.js');
 const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
@@ -50,7 +51,9 @@ module.exports = async function handler(req, res) {
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
   // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
-  const sid0 = req.body && req.body.sessionId;
+  const sid0 = req.body && req.body.sessionId;   // 상태 봉인은 손님이 보낸 원래 값 그대로(배포 전에 시작한 대화의 봉인도 열리게)
+  // 저장·알림·보드 링크에 쓰는 상담 id는 서버가 검증한 불투명 UUID만(보드 #152) — 그 밖 모양은 서버 비밀값 UUID로 바꿈(같은 값 → 같은 UUID)
+  if (req.body && typeof req.body === 'object') req.body.sessionId = chatSid(sid0);
   const opened = openChatState(req.body && req.body.state, sid0);
   if (req.body && req.body.state !== undefined) req.body.state = opened;
   const prevLedger = opened && opened.dlv;

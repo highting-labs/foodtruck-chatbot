@@ -141,31 +141,31 @@ const EXTRA = { contact: { name: '시험회사', phone: PHONE }, eventDate: '202
 
 test('#252 화면 연결: 새로고침 뒤 같은 견적을 다시 계산해도 추가 정보는 처음 상담 번호로 — 본견적과 같은 상담에 붙음', async () => {
   const t = tab();
-  const f1 = t.flow({ ...base, sid: 'quick-browser-c001' });
+  const f1 = t.flow({ ...base, sid: 'quick-00000000-0000-4000-8000-00000000c001' });
   await f1.sent;
   handler._reset();
   const t2 = t.reload();
-  const f2 = t2.flow({ ...base, sid: 'quick-browser-c002' });   // 계산 버튼을 다시 눌러 새 번호가 만들어져도
+  const f2 = t2.flow({ ...base, sid: 'quick-00000000-0000-4000-8000-00000000c002' });   // 계산 버튼을 다시 눌러 새 번호가 만들어져도
   const r = await f2.sendExtra(EXTRA);
-  assert.equal(f2.sid(), 'quick-browser-c001');
+  assert.equal(f2.sid(), 'quick-00000000-0000-4000-8000-00000000c001');
   assert.equal(r.ok, true);
   assert.equal(t2.ctx.sent[1].quick.kind, 'extra');
-  assert.equal(t2.ctx.sent[1].quick.sid, 'quick-browser-c001');
-  assert.deepEqual([...new Set(boardSids())], ['quick-browser-c001'], '본견적·추가 정보 모두 한 상담');
+  assert.equal(t2.ctx.sent[1].quick.sid, 'quick-00000000-0000-4000-8000-00000000c001');
+  assert.deepEqual([...new Set(boardSids())], ['quick-00000000-0000-4000-8000-00000000c001'], '본견적·추가 정보 모두 한 상담');
   assert.equal(calls.slack.length, 2, '본견적 1 + 추가 정보 1');
 });
 
 test('#252 화면 연결: 서로 다른 견적 두 건에 같은 추가 정보를 보내도 각각의 상담으로 전달(앞 견적 기록으로 끝내지 않음)', async () => {
   const t = tab();
-  const a = t.flow({ ...base, sid: 'quick-browser-d001' });
+  const a = t.flow({ ...base, sid: 'quick-00000000-0000-4000-8000-00000000d001' });
   const ra = await a.sendExtra(EXTRA);
-  const b = t.flow({ ...base, items: [{ ...base.items[0], qty: 400 }], sid: 'quick-browser-d002' });
+  const b = t.flow({ ...base, items: [{ ...base.items[0], qty: 400 }], sid: 'quick-00000000-0000-4000-8000-00000000d002' });
   const rb = await b.sendExtra(EXTRA);
   assert.equal(ra.ok && rb.ok, true);
   assert.equal(rb.again, false);
-  assert.equal(t.ctx.sent[3].quick.sid, 'quick-browser-d002');
+  assert.equal(t.ctx.sent[3].quick.sid, 'quick-00000000-0000-4000-8000-00000000d002');
   assert.equal(calls.slack.length, 4);
-  assert.deepEqual([...new Set(boardSids())].sort(), ['quick-browser-d001', 'quick-browser-d002']);
+  assert.deepEqual([...new Set(boardSids())].sort(), ['quick-00000000-0000-4000-8000-00000000d001', 'quick-00000000-0000-4000-8000-00000000d002']);
 });
 
 test('#252 화면 연결: 이미 전달된 같은 견적이면 "새 견적으로 다시 신청" 버튼 — 누르면 새 상담 번호로 새 신청, 추가 정보도 새 번호', async () => {
@@ -206,7 +206,7 @@ test('#252 GPT 최종: 새 신청 응답이 늦는 사이 추가 정보를 눌�
 test('#252 GPT 최종: 본견적 전달이 확인되지 않으면 같은 번호로 다시 보낸 뒤에만 추가 정보, 또 실패면 추가 정보 안 보냄', async () => {
   const t = tab();
   mode.down = true;
-  const f = t.flow({ ...base, sid: 'quick-browser-g001' });
+  const f = t.flow({ ...base, sid: 'quick-00000000-0000-4000-8000-0000000a0001' });
   assert.equal((await f.sent).net, true);
   const stuck = await f.sendExtra(EXTRA);                // 다시 실패 → 추가 정보만 남는 상담 없음
   assert.deepEqual([stuck.ok, stuck.parent], [false, true]);
@@ -214,8 +214,8 @@ test('#252 GPT 최종: 본견적 전달이 확인되지 않으면 같은 번호�
   mode.down = false;
   const r = await f.sendExtra(EXTRA);                    // 복구 → 본견적을 같은 번호로 다시, 그 뒤 추가 정보
   assert.equal(r.ok, true);
-  assert.deepEqual(t.ctx.sent.map((b) => `${b.quick.kind}:${b.quick.sid}`), ['quote:quick-browser-g001', 'extra:quick-browser-g001']);
-  assert.deepEqual([...new Set(boardSids())], ['quick-browser-g001']);
+  assert.deepEqual(t.ctx.sent.map((b) => `${b.quick.kind}:${b.quick.sid}`), ['quote:quick-00000000-0000-4000-8000-0000000a0001', 'extra:quick-00000000-0000-4000-8000-0000000a0001']);
+  assert.deepEqual([...new Set(boardSids())], ['quick-00000000-0000-4000-8000-0000000a0001']);
 });
 
 test('#252 GPT 최종: 추가 정보를 보낸 뒤 새 신청하면 추가 정보 완료 표시를 초기화하고, 다시 보낸 추가 정보는 새 번호로', async () => {

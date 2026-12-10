@@ -3,6 +3,7 @@
 // 서버 메뉴판(getMenuData) 가격과 공용 계산기(quote-calc.js — 화면·챗봇과 같은 규칙)로 다시 계산한다.
 // Slack·시트·보드에는 여기서 만든 같은 명세와 검증 상태를 보낸다. 손님이 쓴 글은 "손님 입력(원문)"으로 따로 둔다.
 const crypto = require('crypto');
+const { quickSid } = require('../chat/session-id.js');
 const QuoteCalc = require('./quote-calc.js');
 
 const won = (n) => Math.round(Number(n) || 0).toLocaleString('ko-KR') + '원';
@@ -29,7 +30,7 @@ function readQuick(q, data) {
   if (!contact.name) contactProblems.push('담당자/회사 없음');
   if (!/^0\d{8,10}$/.test(contact.phone.replace(/\D/g, ''))) contactProblems.push('연락처 형식');
   const kind = ['quote', 'extra'].includes(raw.kind) ? raw.kind : 'quote';
-  const sid = /^quick-[\w-]{6,60}$/.test(String(raw.sid || '')) ? raw.sid : '';
+  const sid = quickSid(raw.sid);   // quick-UUID만(예전 대체 id는 서버 비밀값 UUID로, 그 밖은 거절) — 보드 #152
   if (kind === 'extra') {
     const extra = { eventDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.eventDate || '')) ? raw.eventDate : '', payMethod: str(raw.payMethod, 20), address: str(raw.address, 200), email: str(raw.email, 120) };
     if (extra.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(extra.email)) problems.push('이메일 형식');
