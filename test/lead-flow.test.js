@@ -1332,7 +1332,7 @@ test('#263 직원 문자 켜짐(12-09 문자 전용): Slack 대신 문자 1건, 
     assert.equal(dl && dl.noticeState, 'accepted', '문자 상태는 상담 기록과 따로 남김(보드·홈페이지 계약)');
     assert.match(dl && dl.noticeKey, /^[0-9a-f]{40}$/, 'staff_notices.event_key와 같은 키');
     assert.equal(typeof m, 'string', '알림톡 아님(문자 본문) — 수신 번호·SMS/LMS 구분은 staff-notice.test.js');
-    assert.equal(m, '[푸드트럭 챗봇 상담] 신규 상담\n12/20 강남\n베이직세트(커피음료 7종) 200잔\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '지역 목록 지명·서버 메뉴·바로가기만');
+    assert.equal(m, '[푸드트럭 챗봇 상담]\n\n신규 상담이 접수되었습니다.\n\n날짜: 12/20\n시간: 확인 필요\n지역: 강남\n메뉴: 베이직세트(커피음료 7종)\n수량: 200잔\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '지역 목록 지명·서버 메뉴·바로가기만');
     assert.doesNotMatch(sent.reply, /전달됐어요/, '문자 접수는 수신 확인이 아니라 "접수 완료" 표시');
     const all = JSON.stringify(m);
     for (const pii of ['5555', '0199', '홍길동', 'a@b.co', '역삼로']) assert.ok(!all.includes(pii), '알림에 개인정보 없음: ' + pii);

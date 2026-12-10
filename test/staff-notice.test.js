@@ -46,17 +46,17 @@ function mockFetch({ solapi, db }) {
 test('#264 알림 내용: 검증된 값만(날짜 형식·지역 목록 지명·서버 계산 메뉴), 손님 글은 넣지 않음', withEnv({}, () => {
   const n = buildNotice({ kind: 'change', eventDate: '2026-12-24', region: '서울 강남구 테헤란로 123 5층', items: [{ name: '간편세트(커피음료 4종)', servings: 300 }, { name: '츄러스(30cm)', servings: 100, unit: '인분' }],
     subtotal: 1090000, needsCheck: true, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444', now: new Date('2026-12-08T07:05:00Z') });
-  assert.equal(n.text, '[푸드트럭 챗봇 상담] 상담 변경 요청\n12/24 서울\n간편세트(커피음료 4종) 300잔 외 1건\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444');
+  assert.equal(n.text, '[푸드트럭 챗봇 상담]\n\n상담 변경 요청이 접수되었습니다.\n\n날짜: 12/24\n시간: 확인 필요\n지역: 서울\n메뉴·수량:\n- 간편세트(커피음료 4종): 300잔\n- 츄러스(30cm): 100인분\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '여러 메뉴는 메뉴마다 수량');
   assert.match(n.eventKey, /^[0-9a-f]{40}$/);
   const leak = buildNotice({ kind: 'new', region: '홍길동 010-5555-0199 우리집 앞', eventDate: '홍길동 생일 다음날', items: [], subtotal: null, sessionId: 'x' });
   const all = JSON.stringify(leak);
   for (const pii of ['홍길동', '5555', '우리집', '생일']) assert.ok(!all.includes(pii), pii);
-  assert.equal(leak.text, '[푸드트럭 챗봇 상담] 신규 상담\n날짜 확인 지역 확인\n메뉴 확인\nhttps://board.test/index.html?chat=all');
+  assert.equal(leak.text, '[푸드트럭 챗봇 상담]\n\n신규 상담이 접수되었습니다.\n\n날짜: 확인 필요\n시간: 확인 필요\n지역: 확인 필요\n메뉴: 확인 필요\n수량: 확인 필요\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=all');
   // 12-09: 어디서 온 상담인지(챗봇 상담·간편 견적)와 배식 시간 — 시간은 "HH:MM~HH:MM" 모양일 때만, 그 밖(미정·손님 글)은 생략
   const quick = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '11:00 ~ 14:00', region: '강남구', items: [], source: 'quick', sessionId: 'x' });
-  assert.equal(quick.text.split('\n').slice(0, 2).join('\n'), '[푸드트럭 간편 견적] 신규 상담\n12/24 11:00~14:00 강남');
+  assert.equal(quick.text.split('\n').slice(0, 7).join('\n'), '[푸드트럭 간편 견적]\n\n신규 상담이 접수되었습니다.\n\n날짜: 12/24\n시간: 11:00~14:00\n지역: 강남');
   const odd = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '점심쯤 010-5555-0199', region: '강남구', items: [], sessionId: 'x' });
-  assert.equal(odd.text.split('\n')[1], '12/24 강남', '시간 모양이 아니면 생략(손님 글 안 넣음)');
+  assert.equal(odd.text.split('\n')[5], '시간: 확인 필요', '시간 모양이 아니면 확인 필요(손님 글 안 넣음)');
   assert.equal(safeArea('경기 수원시 영통구 광교로 1'), '수원');
   assert.equal(safeArea('김부산 님 댁'), '부산', '지명 단어만 남김(다른 글자는 버림)');
 }));
@@ -83,9 +83,9 @@ test('#264 채널(12-09): 담당자 번호가 있으면 문자가 기본, off면
 test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준 한글 2·영문 1) — 실제 발송 type도 같음', withEnv({ BOARD_URL: 'https://foodtruck-board.vercel.app', ...DB }, async () => {
   const { smsBytes, textType } = require('../src/notification/staff-notice.js');
   const n = buildNotice({ kind: 'new', eventDate: '2026-12-24', region: '강남구', items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], sessionId: 'aaaaaaaa-1111-2222-3333-444444444444' });
-  assert.equal(smsBytes(n.text), 160); assert.equal(textType(n.text), 'LMS');
-  const noLink = n.text.split('\n').slice(0, 3).join('\n');
-  assert.equal(smsBytes(noLink), 72); assert.equal(textType(noLink), 'SMS');
+  assert.equal(textType(n.text), 'LMS');
+  const noLink = n.text.split('\n').slice(0, 1).join('\n');
+  assert.equal(textType(noLink), 'SMS');
   assert.equal(smsBytes('가'.repeat(45)), 90); assert.equal(textType('가'.repeat(45)), 'SMS'); assert.equal(textType('가'.repeat(45) + 'a'), 'LMS');
   const real = global.fetch;
   try {
@@ -95,7 +95,7 @@ test('#264 문자 바이트: 90바이트 이하 SMS, 넘으면 LMS(EUC-KR 기준
     assert.equal(log[0].body.message.kakaoOptions, undefined, '알림톡 아님');
     process.env.BOARD_URL = '';
     const s = await sendStaffNotice(buildNotice({ kind: 'new', eventDate: '2026-12-24', region: '강남구', items: [{ name: '츄러스', servings: 100 }], sessionId: 'aaaaaaaa-1111-2222-3333-444444444445' }));
-    assert.deepEqual([s.channel, log[1].body.message.type, log[1].body.message.subject], ['sms', 'SMS', undefined]);
+    assert.deepEqual([s.channel, log[1].body.message.type, log[1].body.message.subject], ['lms', 'LMS', '푸드트럭 상담'], '양식이 길어져 보드 주소가 없어도 LMS');
   } finally { global.fetch = real; }
 }));
 
@@ -330,3 +330,23 @@ test('#264 리뷰: SQL 함수 본문 구분자가 모두 $$ 짝', () => {
   assert.equal((sql.match(/^end \$\$;/gm) || []).length, 4, '닫는 $$');
   assert.ok(!/ as \$\n/.test(sql), '$ 하나짜리 없음');
 });
+
+test('12-10 문자 양식: 중복 방지 키는 예전 양식과 같음(eventKey 없는 호출도), 진행 요청 문구, 메뉴 많아도 LMS 2,000바이트 이하', withEnv({}, () => {
+  const crypto = require('crypto');
+  const { smsBytes } = require('../src/notification/staff-notice.js');
+  const sid = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const n = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '11:00~14:00', region: '강남구', items: [{ name: '츄러스(30cm)', servings: 100, unit: '인분' }], sessionId: sid, source: 'quick' });
+  // 8a2aced(예전 양식) 본문으로 만든 키와 같아야 함 — 이미 기록된 접수를 다시 보내지 않게
+  const oldText = '[푸드트럭 간편 견적] 신규 상담\n12/24 11:00~14:00 강남\n츄러스(30cm) 100인분\nhttps://board.test/index.html?chat=' + sid;
+  assert.equal(n.eventKey, crypto.createHash('sha256').update(['staff-notice', sid, 'new', oldText].join('|')).digest('hex').slice(0, 40));
+  const keyed = buildNotice({ kind: 'new', sessionId: sid, eventKey: 'quick:abc' });
+  assert.equal(keyed.eventKey, crypto.createHash('sha256').update(['staff-notice', sid, 'new', 'quick:abc'].join('|')).digest('hex').slice(0, 40));
+  assert.equal(buildNotice({ kind: 'proceed', sessionId: sid }).text.split('\n')[2], '고객 진행 요청이 접수되었습니다.');
+  const many = Array.from({ length: 12 }, (_, i) => ({ name: '아주긴메뉴이름'.repeat(8) + i, servings: 1000 + i }));
+  const big = buildNotice({ kind: 'change', eventDate: '2026-12-24', time: '11:00~14:00', region: '강남구', items: many, menuCheck: true, sessionId: 'a'.repeat(64) });
+  const menu = big.text.split('\n').filter((l) => l.startsWith('- '));
+  assert.equal(menu.length, 6, '메뉴 5줄 + 외 N건');
+  assert.equal(menu[5], '- 외 7건(보드에서 확인)');
+  assert.ok(menu.slice(0, 5).every((l) => /…: 10\d\d잔$|…: 10\d\d인분$/.test(l)), '긴 이름은 줄이고 메뉴마다 수량');
+  assert.ok(smsBytes(big.text) <= 2000, String(smsBytes(big.text)));
+}));
