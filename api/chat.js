@@ -40,8 +40,8 @@ const MAX_USER_TURNS = Number(process.env.CHAT_MAX_TURNS) || 40;
 const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
-const { chatSid } = require('../src/chat/session-id.js');
-const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
+const { resolveSid } = require('../src/chat/session-id.js');
+const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare, sealedBy } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -51,10 +51,18 @@ module.exports = async function handler(req, res) {
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
   // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
-  const sid0 = req.body && req.body.sessionId;   // 상태 봉인은 손님이 보낸 원래 값 그대로(배포 전에 시작한 대화의 봉인도 열리게)
-  // 저장·알림·보드 링크에 쓰는 상담 id는 서버가 검증한 불투명 UUID만(보드 #152) — 그 밖 모양은 서버 비밀값 UUID로 바꿈(같은 값 → 같은 UUID)
-  if (req.body && typeof req.body === 'object') req.body.sessionId = chatSid(sid0);
-  const opened = openChatState(req.body && req.body.state, sid0);
+  // 상담 id 계약 v2(#279): 저장·알림·보드 링크의 상담 id는 서버가 만든 것만. 손님 화면은 서버 서명 표(sessionId)를 받아 다시 보냄
+  // 봉인 묶음: v2 봉인은 'v2:' + 손님이 다음에 보낼 값(새 화면 = 표, 배포 전 화면 = 그 화면이 만든 값). 'v2:' 없는 봉인은 배포 전 서버 것뿐 →
+  // 그 봉인이 맞는 예전 id는 이미 저장된 상담이라 그대로 이어 씀(기록·링크·문자 선점 키 유지). 새 화면은 sidV:2를 보냄
+  const rawSid = req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
+  const st0 = req.body && req.body.state;
+  const sidRes = resolveSid(rawSid, 'chat', { proves: (raw) => sealedBy(st0, raw) });
+  const bindIn = sealedBy(st0, 'v2:' + rawSid) ? 'v2:' + rawSid : sidRes.how === 'legacy' ? rawSid : 'v2:' + rawSid;
+  // 이번 응답 봉인 묶음 — 상담 id 비밀값이 잠시 없어도(id 없음 → 저장·문자 선점 안 함) 화면이 보낸 값으로 전달 근거는 이어 감(중복 전달 방지)
+  const nextSid = req.body && req.body.sidV === 2 && sidRes.token ? sidRes.token : rawSid;
+  const sid0 = nextSid ? 'v2:' + nextSid : '';
+  if (req.body && typeof req.body === 'object') req.body.sessionId = sidRes.sid;
+  const opened = openChatState(st0, bindIn);
   if (req.body && req.body.state !== undefined) req.body.state = opened;
   const prevLedger = opened && opened.dlv;
   const run = { tools: null };   // 이번 요청 도구 기록(meta.tools) — 접수 결과를 장부에 반영
@@ -66,7 +74,18 @@ module.exports = async function handler(req, res) {
     const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk) : cleanLedger(prevLedger);
     let state = body.state;
     if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
-    return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);
+    // 봉인 묶음이 바뀌는 응답(예전 봉인 → v2, 첫 표 발급)은 받은 상태를 새 묶음으로 다시 봉인해 돌려줌 — 안 그러면 다음 요청에서 전달 근거를 잃어 중복 전달
+    if (!state && bindIn !== sid0 && opened && typeof opened === 'object' && Object.keys(opened).length) state = opened;
+    state = rebind(state);
+    const out = sidRes.token ? { ...body, sessionId: sidRes.token } : body;
+    return sendSealed(state ? { ...out, state: sealChatState(state, sid0) } : out);
+  };
+  // 비교 견적 봉인(cmp)도 새 묶음으로(앞 묶음으로 열릴 때만 — 이번 응답이 새로 봉인한 것은 그대로)
+  const rebind = (s) => {
+    if (!s || typeof s !== 'object' || bindIn === sid0 || !s.cmp || typeof s.cmp !== 'object' || s.cmp.bad) return s;
+    const c = openCompare(s.cmp, bindIn, s.cmp.base || null);
+    const re = c.input ? sealCompare(c.input, s.cmp.base || null, sid0) : null;
+    return re ? { ...s, cmp: re } : s;
   };
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
@@ -160,7 +179,7 @@ module.exports = async function handler(req, res) {
     const inState = inquiry.cleanState(req.body && req.body.state);
     // 비교 견적 뒤 진행 요청(#113 v10 TC-04, GPT 재검수): 이번 요청에 계산이 하나도 없으면 첫 접수 전달 전에 봉인된 비교 입력으로 다시 계산해 그 견적으로 전달.
     // 비교 입력을 확인할 수 없으면(봉인 틀림·그 뒤 전달 견적 바뀜·다시 계산 실패) 이전 견적으로 진행 전달하지 않고 확인 질문(cmpHold)
-    const cmpOpen = openCompare(inState.cmp, sid0, inState.snap && inState.snap.quoteKey);
+    const cmpOpen = openCompare(inState.cmp, bindIn, inState.snap && inState.snap.quoteKey);
     // 직전 답이 비교 견적 확인 질문이었으면(보류 중) 이번에도 계산 없는 진행 요청은 보류 — 메뉴·수량을 말해 실제 계산이 있어야 전달(GPT 재검수 #255)
     const prevBotText = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i] && messages[i].role === 'assistant') return String(messages[i].content || ''); return ''; })();
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);

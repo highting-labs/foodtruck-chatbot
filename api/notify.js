@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { quickSid, derivedUuid } = require('../src/chat/session-id.js');
+const { resolveSid } = require('../src/chat/session-id.js');
 const { logLead } = require('../src/integrations/sheet-log.js');
 const { logChat } = require('../src/integrations/chat-log.js');
 const { checkRate } = require('../src/utils/rate-limit.js');
@@ -53,9 +53,6 @@ function pickReason(result, status) {
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') { res.status(405).json({ ok: false, error: 'POST only' }); return; }
-  // 호출 횟수 제한 — 같은 사람이 연달아 누르거나 자동 프로그램이 보내면 문자·기록 없이 거절 (손님 화면: "전화로 문의" 안내)
-  const rate = await checkRate('notify', req);
-  if (!rate.ok) { res.status(429).json({ ok: false, reason: 'too many', limited: rate.why }); return; }
 
   // 본문 파싱
   let data = req.body;
@@ -67,6 +64,18 @@ module.exports = async function handler(req, res) {
 
   if (!data || typeof data !== 'object') data = {};
 
+  // 상담 id 발급(#279): 화면은 견적을 보내기 전에 서버 표를 받아 둠(재시도·추가 정보가 같은 상담에 붙게). 저장·발송이 없어 호출 제한에서 뺌
+  if (data.issueSid === 'quick') {
+    const r = resolveSid('', 'quick');
+    if (!r.token) { await alertFailure('error', { where: '간편 견적 상담 번호 발급', reason: '서버 비밀값 없음 — 접수 불가' }); res.status(503).json({ ok: false, reason: 'sid_unavailable' }); return; }
+    res.status(200).json({ ok: true, sid: r.token });
+    return;
+  }
+
+  // 호출 횟수 제한 — 같은 사람이 연달아 누르거나 자동 프로그램이 보내면 문자·기록 없이 거절 (손님 화면: "전화로 문의" 안내)
+  const rate = await checkRate('notify', req);
+  if (!rate.ok) { res.status(429).json({ ok: false, reason: 'too many', limited: rate.why }); return; }
+
   // ── 서버 검증·명세(#248): 화면이 보낸 금액·문구는 믿지 않고, quick 입력을 서버 메뉴판·공용 계산기로 다시 계산 ──
   // quick이 없는 요청(배포 전 화면이 캐시된 손님)은 '서버 검증 안 됨'으로 표시하고 금액을 확정 값으로 쓰지 않음
   let v, rec, key;
@@ -74,8 +83,16 @@ module.exports = async function handler(req, res) {
     v = verifyQuick(data.quick, await getMenuData());
     // 연락처 오류는 가격 검증과 별개 — 접수하지 않고 손님에게 다시 입력하게 함(화면도 같은 검사를 먼저 함)
     if (v.contactProblems.length) { res.status(400).json({ ok: false, reason: 'invalid_contact', problems: v.contactProblems }); return; }
-    // 상담 번호가 없거나 형식이 틀리면 신청을 구분할 수 없음 — 빈 번호를 공통으로 쓰지 않고 거절(화면은 항상 새 번호를 만듦)
+    // 상담 번호가 없으면 신청을 구분할 수 없음 — 빈 번호를 공통으로 쓰지 않고 거절(화면은 보내기 전에 서버 표를 받음)
     if (!v.sid) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
+    // 서버 상담 id로(#279): 서버 표 → 그 id, 배포 전 화면 값 → 비밀값 UUID. 단 예전 서버가 그 값으로 영수증을 내준 신청(배포 전 접수의 재시도)은
+    // 원래 id 그대로 — 신청 키·영수증·문자 선점 키가 같아 이미 간 채널을 다시 보내지 않음
+    const proves = (raw) => !!(data.retry && typeof data.retry === 'object' && Object.keys(verifyReceipt('quick', requestKey({ ...v, sid: raw }), data.retry.receipt, RECEIPT_TTL_MS)).length);
+    const sr = resolveSid(v.sid, 'quick', { proves });
+    if (!sr.sid) { await alertFailure('error', { where: '간편 견적 접수', reason: '서버 비밀값 없음 — 상담 번호를 만들 수 없어 접수 불가' }); res.status(503).json({ ok: false, reason: 'sid_unavailable' }); return; }
+    // 서명 없는 값은 예전 화면이 만들던 모양(quick- + 영숫자)만 받음 — 그 밖(전화번호 등)은 어느 화면도 만들지 않는 값이라 거절
+    if (sr.how === 'derived' && !/^quick-[\w-]{6,60}$/.test(v.sid)) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
+    v = { ...v, sid: sr.sid };
     key = requestKey(v);
     rec = buildRecord(v, { retry: !!data.retry });
     // 담당자 알림·보드 원문 끝에 신청 키 앞부분 — 저장 실패 장애 알림(같은 키)과 맞춰 이 글로 보드·시트에 옮겨 복구
@@ -106,8 +123,9 @@ module.exports = async function handler(req, res) {
   }
   let out;
   try {
-    const legacySid = (data.board && quickSid(data.board.sid)) || undefined;   // 상담 id는 quick-UUID만(보드 #152)
-    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || (key ? 'quick-' + derivedUuid('key:' + key) : undefined) });
+    // 아주 예전 화면(quick 없음): 화면이 보낸 번호도 서버 상담 id로만(#279). 번호가 없거나 비밀값이 없으면 상담 기록 없이 알림만
+    const legacySid = !key && data.board && typeof data.board.sid === 'string' && data.board.sid.trim() ? resolveSid(data.board.sid, 'quick').sid : '';
+    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || undefined });
   } catch (e) {
     out = { ok: false, complete: false, status: 502, body: { ok: false, reason: 'notify_error', verify: v.status, channels: done } };
   } finally {

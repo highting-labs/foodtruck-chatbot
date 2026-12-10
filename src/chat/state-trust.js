@@ -84,4 +84,13 @@ function openCompare(c, sessionId, base) {
   return ok ? { input: c.in, bad: false } : { input: null, bad: true };
 }
 
-module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare };
+/** 이 묶음(bind)으로 서버가 봉인한 상태인지 — 상담 id 계약 v2(#279)에서 봉인 묶음 판별·예전 서버 봉인 확인용 */
+function sealedBy(state, bind) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
+  const { dseal, ...rest } = state;
+  const c = rest.cmp;
+  return (has(rest) && openState(SCOPE, String(bind || ''), part(rest), dseal, TTL_MS))
+    || !!(c && typeof c === 'object' && !c.bad && openState(CMP_SCOPE, String(bind || ''), [c.in, c.base || null], c.seal, TTL_MS));
+}
+
+module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare, sealedBy };

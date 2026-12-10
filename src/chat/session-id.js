@@ -1,34 +1,53 @@
-// src/chat/session-id.js — 상담 id 서버 계약(보드 #152): 저장·알림·보드 링크에 쓰는 상담 id는 개인정보 없는 불투명 소문자 UUID만
-//   대화형 = UUID, 간편 견적 = "quick-" + UUID. 브라우저가 보낸 값이 이 모양이 아니면(예전 화면의 대체 id, 전화번호 같은 글자) 그대로 쓰지 않고
-//   서버 비밀값으로 만든 UUID로 바꿈 — 같은 값은 늘 같은 UUID(진행 중 대화·재접속·중복 방지가 이어짐), 원래 글자는 저장·전달하지 않음
+// src/chat/session-id.js — 상담 id 계약 v2(#279, 보드 #152): 상담 id는 서버만 만든다
+//  - 저장·알림·보드 링크에 쓰는 상담 id = 서버가 무작위로 만든 소문자 UUID(대화형) / "quick-" + UUID(간편 견적). 형식은 v1과 같음(보드 규칙 그대로)
+//  - 브라우저는 서버가 서명한 표(token = id + "." + 서명)만 들고 다님. 서명이 맞을 때만 그 id를 씀 — 브라우저가 고른 글자는 저장하지 않음
+//  - 서명 없는 값(배포 전 화면·저장된 예전 대화): 서버 비밀값으로 만든 UUID로 바꿈(같은 값 → 같은 UUID, 원래 글자를 되돌릴 수 없음).
+//    단, 예전 서버가 봉인·영수증을 내준 값(= 배포 전에 이미 저장된 상담)은 그대로 이어 씀 → 기존 기록·?chat= 링크·문자 선점 키가 끊기지 않음
+//  - 비밀값(CHAT_LOG_KEY)이 없으면 id를 만들지 않음(빈 값 → 저장·문자 선점 없음). 고정 문자열로 바꾸지 않음
+//  - 열쇠를 바꾸면 진행 중 화면의 표만 무효(새 id로 이어짐). 이미 저장된 id는 무작위 값이라 영향 없음
 const crypto = require('crypto');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const CHAT_SID = new RegExp(`^${UUID}$`);
-const QUICK_SID = new RegExp(`^quick-${UUID}$`);
+const SHAPE = { chat: new RegExp(`^${UUID}$`), quick: new RegExp(`^quick-${UUID}$`) };
+const TOKEN = { chat: new RegExp(`^(${UUID})\\.([A-Za-z0-9_-]{22})$`), quick: new RegExp(`^(quick-${UUID})\\.([A-Za-z0-9_-]{22})$`) };
 const ANY_SID = new RegExp(`^(quick-)?${UUID}$`);
+const MAX_RAW = 100;   // 표·예전 id 모두 이보다 짧음 — 긴 값은 자르지 않고 버림(잘라서 다른 값이 같은 id가 되지 않게)
 
-// 서버 비밀값 기반 UUID(v4 모양). 비밀값을 모르면 원래 글자를 되돌릴 수 없음
-function derivedUuid(raw) {
-  const h = crypto.createHmac('sha256', 'session-id:v1:' + String(process.env.CHAT_LOG_KEY || '')).update(String(raw)).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${'89ab'[parseInt(h[16], 16) & 3]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+function sidKey() {
+  const s = process.env.CHAT_LOG_KEY;
+  return s ? crypto.createHash('sha256').update('foodtruck-session-id-v2|' + s).digest() : null;
+}
+const kindOf = (kind) => (kind === 'quick' ? 'quick' : 'chat');
+const sign = (k, sid) => crypto.createHmac('sha256', k).update('sid:v2:' + sid).digest('base64url').slice(0, 22);
+const asUuid = (h) => `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${'89ab'[parseInt(h[16], 16) & 3]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+
+/** 서명된 표 → id(서명이 틀리거나 종류가 다르면 빈 값) */
+function readToken(raw, kind) {
+  const k = sidKey(), m = typeof raw === 'string' && TOKEN[kindOf(kind)].exec(raw);
+  if (!k || !m) return '';
+  const a = Buffer.from(sign(k, m[1])), b = Buffer.from(m[2]);
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? m[1] : '';
 }
 
-/** 대화형 상담 id → UUID(빈 값이면 빈 값 — 기록하지 않음) */
-function chatSid(raw) {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '';
-  if (CHAT_SID.test(s.toLowerCase())) return s.toLowerCase();
-  return derivedUuid('chat:' + s.slice(0, 200));
-}
-
-/** 간편 견적 상담 id → "quick-" + UUID. 예전에 받던 모양(quick- + 영숫자 6~60)만 받고 그 밖은 빈 값(거절) */
-function quickSid(raw) {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (QUICK_SID.test(s.toLowerCase())) return s.toLowerCase();
-  return /^quick-[\w-]{6,60}$/.test(s) ? 'quick-' + derivedUuid('quick:' + s) : '';
+/**
+ * 손님 화면이 보낸 상담 id(표·예전 값·빈 값) → { sid, token, how }
+ *  how: 'signed'(서버 표) | 'new'(빈 값 → 새로 발급) | 'legacy'(예전 서버가 증명한 값 이어 씀) | 'derived'(서명 없는 값 → 비밀값 UUID) | 'no_key'
+ *  proves(raw): 예전 서버가 이 값으로 봉인·영수증을 내줬는지(배포 전에 저장된 상담인지) — 호출한 쪽이 확인
+ */
+function resolveSid(raw, kind, { proves } = {}) {
+  const k = sidKey(), kd = kindOf(kind);
+  if (!k) return { sid: '', token: '', how: 'no_key' };
+  let s = typeof raw === 'string' ? raw.trim() : '';
+  if (s.length > MAX_RAW) s = '';
+  const out = (sid, how) => ({ sid, token: `${sid}.${sign(k, sid)}`, how });
+  if (!s) return out((kd === 'quick' ? 'quick-' : '') + crypto.randomUUID(), 'new');
+  const t = readToken(s, kd);
+  if (t) return out(t, 'signed');
+  if (SHAPE[kd].test(s) && typeof proves === 'function' && proves(s)) return out(s, 'legacy');
+  const h = crypto.createHmac('sha256', k).update(`legacy:${kd}:${s}`).digest('hex');
+  return out((kd === 'quick' ? 'quick-' : '') + asUuid(h), 'derived');
 }
 
 const isSafeSid = (s) => ANY_SID.test(String(s || ''));
 
-module.exports = { chatSid, quickSid, isSafeSid, derivedUuid };
+module.exports = { resolveSid, readToken, isSafeSid, MAX_RAW };
