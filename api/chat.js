@@ -41,7 +41,7 @@ const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const { resolveSid } = require('../src/chat/session-id.js');
-const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare, sealedBy } = require('../src/chat/state-trust.js');
+const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare, sealedBy, sealSid, openSid } = require('../src/chat/state-trust.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -56,8 +56,10 @@ module.exports = async function handler(req, res) {
   // 그 봉인이 맞는 예전 id는 이미 저장된 상담이라 그대로 이어 씀(기록·링크·문자 선점 키 유지). 새 화면은 sidV:2를 보냄
   const rawSid = req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
   const st0 = req.body && req.body.state;
-  const sidRes = resolveSid(rawSid, 'chat', { proves: (raw) => sealedBy(st0, raw) });
-  const bindIn = sealedBy(st0, 'v2:' + rawSid) ? 'v2:' + rawSid : sidRes.how === 'legacy' ? rawSid : 'v2:' + rawSid;
+  // 앞 응답이 봉인해 둔 상담 id(sk)가 있으면 그 id로 이어 감 — 표 없는 배포 전 화면이 여러 턴 계속 상담하거나 상담 id 열쇠를 바꿔도 같은 상담(#279 재검수)
+  const sidRes = resolveSid(rawSid, 'chat', { proves: (raw) => sealedBy(st0, raw), known: openSid(st0, 'v2:' + rawSid) });
+  // 전달 근거는 예전 봉인(원래 값 묶음)도 열어 이어 감 — 상담 id가 비밀값 UUID로 바뀌는 예전 대체 id 대화도 같은 요청을 다시 보내지 않음
+  const bindIn = sealedBy(st0, 'v2:' + rawSid) ? 'v2:' + rawSid : sealedBy(st0, rawSid) ? rawSid : 'v2:' + rawSid;
   // 이번 응답 봉인 묶음 — 상담 id 비밀값이 잠시 없어도(id 없음 → 저장·문자 선점 안 함) 화면이 보낸 값으로 전달 근거는 이어 감(중복 전달 방지)
   const nextSid = req.body && req.body.sidV === 2 && sidRes.token ? sidRes.token : rawSid;
   const sid0 = nextSid ? 'v2:' + nextSid : '';
@@ -76,7 +78,10 @@ module.exports = async function handler(req, res) {
     if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
     // 봉인 묶음이 바뀌는 응답(예전 봉인 → v2, 첫 표 발급)은 받은 상태를 새 묶음으로 다시 봉인해 돌려줌 — 안 그러면 다음 요청에서 전달 근거를 잃어 중복 전달
     if (!state && bindIn !== sid0 && opened && typeof opened === 'object' && Object.keys(opened).length) state = opened;
+    // 상담 id 봉인(sk)이 이번 묶음·id와 다르면 상태를 실어 새로 봉인(화면은 상태가 없는 응답이면 앞 상태를 그대로 둠)
+    if (!state && sidRes.sid && sid0 && openSid(st0, sid0) !== sidRes.sid) state = opened && typeof opened === 'object' && !Array.isArray(opened) ? opened : {};
     state = rebind(state);
+    if (state && typeof state === 'object' && sidRes.sid && sid0) { const sk = sealSid(sidRes.sid, sid0); if (sk) state = { ...state, sk }; }
     const out = sidRes.token ? { ...body, sessionId: sidRes.token } : body;
     return sendSealed(state ? { ...out, state: sealChatState(state, sid0) } : out);
   };

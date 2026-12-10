@@ -104,10 +104,13 @@ test('브라우저: 상담 id를 만들지 않음 — 대화형은 서버 표를
 // ── 대화형 흐름
 const { user, bot, coffee, lead, text } = F;
 const START = user('용인에서 간편세트 커피 400잔, 12월 24일 12시 시작, 전기 있어요. 좌우 현수막은 기본 디자인으로 해 주세요. 010-0000-0199');
-async function runChat(body, script) {
+// opt.env: 이번 요청만 바꿀 환경변수(열쇠 교체 등), opt.notices: 여러 요청이 같이 보는 문자 선점 기록
+async function runChat(body, script, opt = {}) {
   useEnv('chat');
-  const w = F.fakeWorld(rows, script);
-  const r = await F.call(chat, w, { page: 'test', ...body });
+  const w = F.fakeWorld(rows, script, opt.notices);
+  Object.assign(process.env, opt.env || {});
+  let r;
+  try { r = await F.call(chat, w, { page: 'test', ...body }); } finally { useEnv('chat'); }
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.equal(script.length, 0, '모델 응답 다 씀');
   return { ...r.body, calls: w.calls, sids: [...new Set([...w.calls.board, ...w.calls.notices.map((n) => n.session_id)])] };
@@ -188,9 +191,10 @@ test('비밀값 없음(대화형): 상담 id 없이 답만 — 상담 기록·�
 });
 
 // ── 간편 견적
-async function runQuick(body) {
+async function runQuick(body, opt = {}) {
   useEnv('quick');
-  const w = F.fakeWorld(rows);
+  Object.assign(process.env, opt.env || {});
+  const w = F.fakeWorld(rows, [], opt.notices);
   try { const r = await F.call(notify, w, body); return { ...r, calls: w.calls }; } finally { useEnv('chat'); }
 }
 
@@ -229,4 +233,139 @@ test('간편 견적 전환: 영수증이 다른 신청 것이면 증명 안 됨 
   const r = await runQuick({ quick: q, retry: { receipt: V1_QUICK.receipt } });
   useEnv('quick'); const want = resolveSid(V1_QUICK.sid, 'quick').sid; useEnv('chat');
   assert.ok(r.calls.board.length && r.calls.board.every((x) => x === want && x !== V1_QUICK.sid), JSON.stringify([r.code, r.body, r.calls.board]));
+});
+
+// ───────── GPT 재검수(#278 10f0fd2) P0·P1 ─────────
+const GO200 = '200잔으로 바꿔 주세요.', GO250 = '250잔으로 바꿔 주세요.';
+// 한 턴: 앞 결과(prev)의 상태·대화에 이어 손님 말 하나. 화면 종류: old = 배포 전 화면(받은 표를 모르고 처음 값만 보냄), new = 표를 받아 sidV:2
+async function turn(prev, ask, script, view, opt) {
+  const messages = [...prev.messages, ...(prev.reply ? [bot(prev.reply)] : []), user(ask)];
+  const sessionId = view === 'old' ? prev.raw : (prev.sessionId || prev.raw);
+  const r = await runChat({ messages, state: prev.state, sessionId, ...(view === 'new' ? { sidV: 2 } : {}) }, script, opt);
+  const keepState = r.state !== undefined ? r.state : prev.state;   // 화면은 상태 없는 응답이면 앞 상태를 그대로 둠
+  return { ...r, messages, raw: prev.raw, state: keepState, sessionId: view === 'new' && r.sessionId ? r.sessionId : prev.sessionId };
+}
+
+test('P0-1: 배포 전 화면이 새로고침 없이 여러 턴 계속 — 같은 상담 id, 반복 0건, 변경마다 1건(배포 전 서버 상담)', async () => {
+  const base = { messages: V1_CHAT.messages.slice(0, -1), reply: '', raw: V1_CHAT.sid, state: V1_CHAT.state };
+  const t1 = await turn(base, '300잔으로 진행해 주세요.', [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'old');
+  const t2 = await turn(t1, GO200, [coffee(200), lead({ isUpdate: true }), text('200잔으로 바꿨어요.')], 'old');
+  const t3 = await turn(t2, GO200, [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'old');
+  const t4 = await turn(t3, GO250, [coffee(250), lead({ isUpdate: true }), text('250잔으로 바꿨어요.')], 'old');
+  const t5 = await turn(t4, GO250, [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'old');
+  assert.deepEqual([t1, t2, t3, t4, t5].map((t) => t.calls.sms.length), [0, 1, 0, 1, 0], '반복 0건·변경마다 1건');
+  assert.deepEqual([...new Set([t1, t2, t3, t4, t5].flatMap((t) => t.sids))], [V1_CHAT.sid], '모든 턴 같은 상담 id(배포 전 그대로)');
+});
+
+test('P0-1: 배포 전 화면의 UUID가 아닌 대체 id로 여러 턴 — 서버 비밀값 UUID 하나로 이어지고 반복 0건', async () => {
+  const raw = 's' + 'lx3k9a2bq8w7e6r5';
+  const t1 = await turn({ messages: [], raw, state: undefined }, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'old');
+  const t2 = await turn(t1, '300잔으로 진행해 주세요.', [coffee(300), lead({ isUpdate: true }), text('진행할게요.')], 'old');
+  const t3 = await turn(t2, '300잔으로 진행해 주세요.', [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'old');
+  assert.deepEqual([t1, t2, t3].map((t) => t.calls.sms.length), [1, 1, 0]);
+  assert.deepEqual([...new Set([t1, t2, t3].flatMap((t) => t.sids))], [resolveSid(raw, 'chat').sid]);
+});
+
+test('P0-1: 배포 전 화면 → 중간에 새로고침(새 화면) — 같은 상담으로 이어짐', async () => {
+  const base = { messages: V1_CHAT.messages.slice(0, -1), reply: '', raw: V1_CHAT.sid, state: V1_CHAT.state };
+  const t1 = await turn(base, GO200, [coffee(200), lead({ isUpdate: true }), text('200잔으로 바꿨어요.')], 'old');
+  const t2 = await turn(t1, GO200, [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'new');   // 새 화면: 저장된 예전 값 + sidV:2
+  const t3 = await turn(t2, GO250, [coffee(250), lead({ isUpdate: true }), text('250잔으로 바꿨어요.')], 'new');
+  assert.deepEqual([t1, t2, t3].map((t) => t.calls.sms.length), [1, 0, 1]);
+  assert.equal(readToken(t3.sessionId, 'chat'), V1_CHAT.sid);
+  assert.deepEqual([...new Set([t1, t2, t3].flatMap((t) => t.sids))], [V1_CHAT.sid]);
+});
+
+test('P0-2: 배포 전 간편 견적 → 배포 후 날짜·주소·결제 정보 추가 → 재시도 — 모두 같은 상담, 추가 정보 문자 1건', async () => {
+  notify._reset();
+  const notices = new Map(V1_QUICK.notices.map((n) => [n.notice_key, n]));   // 배포 전 서버가 남긴 선점 기록
+  const realNow = Date.now; Date.now = () => F.NOW + 5 * 60 * 1000;   // 배포 전 접수 5분 뒤(영수증 유효)
+  try {
+    // 새 화면(새로고침): 저장된 예전 번호·영수증으로 본견적 재확인 → 서버가 예전 번호의 표를 돌려줌
+    const q = await runQuick({ quick: V1_QUICK.quick, retry: { receipt: V1_QUICK.receipt } }, { notices });
+    assert.equal(q.calls.sms.length, 0);
+    useEnv('quick'); const qsid = readToken(q.body.sid, 'quick'); useEnv('chat');
+    assert.equal(qsid, V1_QUICK.sid, '배포 전 번호를 서버 표로');
+    const extra = { kind: 'extra', sid: q.body.sid, contact: V1_QUICK.quick.contact, eventDate: '2026-12-24', payMethod: '세금계산서', address: '경기 시험로 1', email: '' };
+    const e1 = await runQuick({ quick: extra }, { notices });
+    assert.equal(e1.code, 200, JSON.stringify(e1.body));
+    assert.equal(e1.calls.sms.length, 1, '추가 정보 문자 1건');
+    assert.deepEqual([...new Set(e1.calls.board)], [V1_QUICK.sid], '추가 정보도 배포 전 상담에');
+    assert.ok(e1.calls.sms[0].text.endsWith('?chat=' + V1_QUICK.sid));
+    notify._reset();   // 다른 인스턴스에서 재시도(응답 유실 등)
+    const e2 = await runQuick({ quick: extra, retry: { receipt: e1.body.receipt } }, { notices });
+    assert.equal(e2.calls.sms.length, 0, '재시도 문자 0건');
+    assert.ok(e2.calls.board.every((x) => x === V1_QUICK.sid));
+    notify._reset();
+    const e3 = await runQuick({ quick: extra }, { notices });   // 영수증 없이 재시도 — 같은 표라 선점 기록으로 막힘
+    assert.equal(e3.calls.sms.length, 0, '영수증 없는 재시도도 문자 0건(같은 신청 키)');
+  } finally { Date.now = realNow; }
+});
+
+test('P0-2(남는 경계): 배포 전 화면이 새로고침 없이 추가 정보만 보내면 증명이 없어 비밀값 UUID — 같은 값은 같은 UUID라 재시도 중복 없음', async () => {
+  notify._reset();
+  const notices = new Map();
+  const extra = { kind: 'extra', sid: V1_QUICK.sid, contact: V1_QUICK.quick.contact, eventDate: '2026-12-24', payMethod: '세금계산서', address: '', email: '' };
+  const a = await runQuick({ quick: extra }, { notices });
+  notify._reset();
+  const b = await runQuick({ quick: extra }, { notices });
+  useEnv('quick'); const want = resolveSid(V1_QUICK.sid, 'quick').sid; useEnv('chat');
+  assert.deepEqual([...new Set([...a.calls.board, ...b.calls.board])], [want]);
+  assert.deepEqual([a.calls.sms.length, b.calls.sms.length], [1, 0]);
+});
+
+test('P1-4: 상담 id 열쇠(CHAT_LOG_KEY) 교체 — 대화형은 봉인된 상담 id로 이어지고 반복 0건·변경 1건', async () => {
+  const t1 = await turn({ messages: [], raw: '', state: undefined }, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'new');
+  const sid = readToken(t1.sessionId, 'chat');
+  const rot = { env: { CHAT_LOG_KEY: 'rotated' } };
+  const t2 = await turn(t1, '300잔으로 진행해 주세요.', [coffee(300), lead({ isUpdate: true }), text('진행할게요.')], 'new', rot);
+  const t3 = await turn(t2, '300잔으로 진행해 주세요.', [lead({ isUpdate: true }), text('이미 전달됐어요.')], 'new', rot);
+  assert.deepEqual([t2, t3].map((t) => t.calls.sms.length), [1, 0]);
+  assert.deepEqual([...new Set([t1, t2, t3].flatMap((t) => t.sids))], [sid]);
+  process.env.CHAT_LOG_KEY = 'rotated'; assert.equal(readToken(t3.sessionId, 'chat'), sid, '새 열쇠로 다시 서명한 표'); useEnv('chat');
+});
+
+test('P1-4: 봉인 열쇠(RECEIPT_SECRET) 교체 — 표로 같은 상담 id, 전달 근거는 잃지만 같은 요청은 문자 선점 기록으로 0건', async () => {
+  const notices = new Map();
+  const before = { env: { RECEIPT_SECRET: 'r1' }, notices };
+  const t1 = await turn({ messages: [], raw: '', state: undefined }, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'new', before);
+  const sid = readToken(t1.sessionId, 'chat');
+  const after = { env: { RECEIPT_SECRET: 'r2' }, notices };
+  const t2 = await turn(t1, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'new', after);
+  assert.deepEqual([...new Set([t1, t2].flatMap((t) => t.sids))], [sid]);
+  assert.equal(t2.calls.sms.length, 0, '같은 접수 다시 문자 안 감(선점 키 같음)');
+});
+
+test('P1-4: 간편 견적 열쇠 교체 — 교체 전 표 + 영수증 재시도는 같은 상담·문자 0건', async () => {
+  notify._reset();
+  const notices = new Map();
+  useEnv('quick'); const tok = resolveSid('', 'quick'); useEnv('chat');
+  const q = { ...V1_QUICK.quick, sid: tok.token };
+  const env = { RECEIPT_SECRET: 'r1' };
+  const a = await runQuick({ quick: q }, { env, notices });
+  assert.equal(a.calls.sms.length, 1);
+  notify._reset();
+  const b = await runQuick({ quick: q, retry: { receipt: a.body.receipt } }, { env: { ...env, CHAT_LOG_KEY: 'rotated' }, notices });
+  assert.equal(b.code, 200, JSON.stringify(b.body));
+  assert.equal(b.calls.sms.length, 0);
+  assert.ok(b.calls.board.every((x) => x === tok.sid));
+  assert.equal(b.body.key, a.body.key);
+});
+
+test('P1-5: 상담 번호 발급 호출 제한 — 같은 사람 1분 10회 넘으면 429(인스턴스 기억만, 공용 기록 안 씀)', async () => {
+  useEnv('quick'); delete process.env.RL_OFF;
+  const w = F.fakeWorld(rows);
+  const hits = [];
+  const fetch0 = w.fetch; w.fetch = async (u, o) => { hits.push(String(u)); return fetch0(u, o); };
+  const codes = [];
+  try {
+    for (let i = 0; i < 11; i++) {
+      const res = { status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+      const original = global.fetch; global.fetch = w.fetch;
+      try { await notify({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.79' }, body: { issueSid: 'quick' } }, res); } finally { global.fetch = original; }
+      codes.push(res.code);
+    }
+  } finally { useEnv('chat'); }
+  assert.deepEqual(codes, [...Array(10).fill(200), 429]);
+  assert.equal(hits.length, 0, '발급은 바깥 호출 없음(공용 제한 기록도 안 씀)');
 });

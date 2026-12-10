@@ -93,4 +93,16 @@ function sealedBy(state, bind) {
     || !!(c && typeof c === 'object' && !c.bad && openState(CMP_SCOPE, String(bind || ''), [c.in, c.base || null], c.seal, TTL_MS));
 }
 
-module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare, sealedBy };
+// 상담 id 봉인(sk, #279 재검수): 서버가 정한 상담 id를 그 응답의 봉인 묶음에 묶어 상태에 실어 둠.
+// 표가 없는 화면(배포 전 화면이 열린 채로 계속 상담)·상담 id 열쇠 교체 뒤에도 다음 요청에서 같은 상담 id로 이어지게 함
+const SID_SCOPE = 'chat-session-id';
+function sealSid(sid, bind) {
+  const seal = sid ? sealState(SID_SCOPE, String(bind || ''), [sid]) : null;
+  return seal ? { id: sid, seal } : null;
+}
+function openSid(state, bind) {
+  const k = state && typeof state === 'object' && !Array.isArray(state) ? state.sk : null;
+  return k && typeof k === 'object' && typeof k.id === 'string' && openState(SID_SCOPE, String(bind || ''), [k.id], k.seal, TTL_MS) ? k.id : '';
+}
+
+module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare, sealedBy, sealSid, openSid };

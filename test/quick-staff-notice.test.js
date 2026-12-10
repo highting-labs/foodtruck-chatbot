@@ -147,9 +147,10 @@ test('상담 id 계약 v2(#279): 서버 표의 id만 그대로, 서명 없는 �
   assert.equal(s.code, 200, JSON.stringify(s.body));
   assert.ok(s.board.length && s.board.every((x) => QUICK_RE.test(x) && x !== shaped), '서명 없는 UUID 모양은 서버 비밀값 UUID로');
   assert.ok(!JSON.stringify([s.board, s.sms]).includes('9145'));
-  // 위조 표(서명 틀림) → 표 안의 id를 쓰지 않음
+  // 위조 표(서명 틀림·열쇠 교체 전 표) → 표 안의 id를 쓰지 않고 표 전체를 서명 없는 값으로 보아 서버 비밀값 UUID
   handler._reset();
   const forged = shaped + '.' + 'A'.repeat(22);
   const f = await send(body(forged));
-  assert.deepEqual([f.code, f.body.reason, f.sms.length, f.board.length], [400, 'invalid_sid', 0, 0], '위조 표는 표로도 예전 모양으로도 인정하지 않음');
+  assert.equal(f.code, 200, JSON.stringify(f.body));
+  assert.ok(f.board.length && f.board.every((x) => QUICK_RE.test(x) && x !== shaped && x !== s.board[0]), '표 안의 id 안 씀');
 });

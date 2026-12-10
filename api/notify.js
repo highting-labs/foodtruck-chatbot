@@ -64,8 +64,11 @@ module.exports = async function handler(req, res) {
 
   if (!data || typeof data !== 'object') data = {};
 
-  // 상담 id 발급(#279): 화면은 견적을 보내기 전에 서버 표를 받아 둠(재시도·추가 정보가 같은 상담에 붙게). 저장·발송이 없어 호출 제한에서 뺌
+  // 상담 id 발급(#279): 화면은 견적을 보내기 전에 서버 표를 받아 둠(재시도·추가 정보가 같은 상담에 붙게).
+  // 저장·발송이 없어 접수 제한(notify)과 따로, 인스턴스 기억만 쓰는 넉넉한 제한(sid). 막히면 화면은 접수를 보내지 않고 "전송 실패" 안내
   if (data.issueSid === 'quick') {
+    const lim = await checkRate('sid', req);
+    if (!lim.ok) { res.status(429).json({ ok: false, reason: 'too many', limited: lim.why }); return; }
     const r = resolveSid('', 'quick');
     if (!r.token) { await alertFailure('error', { where: '간편 견적 상담 번호 발급', reason: '서버 비밀값 없음 — 접수 불가' }); res.status(503).json({ ok: false, reason: 'sid_unavailable' }); return; }
     res.status(200).json({ ok: true, sid: r.token });
@@ -78,7 +81,7 @@ module.exports = async function handler(req, res) {
 
   // ── 서버 검증·명세(#248): 화면이 보낸 금액·문구는 믿지 않고, quick 입력을 서버 메뉴판·공용 계산기로 다시 계산 ──
   // quick이 없는 요청(배포 전 화면이 캐시된 손님)은 '서버 검증 안 됨'으로 표시하고 금액을 확정 값으로 쓰지 않음
-  let v, rec, key;
+  let v, rec, key, sidTok = '';   // sidTok: 이 신청의 서버 상담 번호 표 — 응답에 실어 화면이 그 뒤(추가 정보·재시도)에 씀
   if (data.quick && typeof data.quick === 'object') {
     v = verifyQuick(data.quick, await getMenuData());
     // 연락처 오류는 가격 검증과 별개 — 접수하지 않고 손님에게 다시 입력하게 함(화면도 같은 검사를 먼저 함)
@@ -91,8 +94,9 @@ module.exports = async function handler(req, res) {
     const sr = resolveSid(v.sid, 'quick', { proves });
     if (!sr.sid) { await alertFailure('error', { where: '간편 견적 접수', reason: '서버 비밀값 없음 — 상담 번호를 만들 수 없어 접수 불가' }); res.status(503).json({ ok: false, reason: 'sid_unavailable' }); return; }
     // 서명 없는 값은 예전 화면이 만들던 모양(quick- + 영숫자)만 받음 — 그 밖(전화번호 등)은 어느 화면도 만들지 않는 값이라 거절
-    if (sr.how === 'derived' && !/^quick-[\w-]{6,60}$/.test(v.sid)) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
+    if (sr.how === 'derived' && !/^quick-[\w-]{6,60}(\.[\w-]{22})?$/.test(v.sid)) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
     v = { ...v, sid: sr.sid };
+    sidTok = sr.token;
     key = requestKey(v);
     rec = buildRecord(v, { retry: !!data.retry });
     // 담당자 알림·보드 원문 끝에 신청 키 앞부분 — 저장 실패 장애 알림(같은 키)과 맞춰 이 글로 보드·시트에 옮겨 복구
@@ -113,7 +117,7 @@ module.exports = async function handler(req, res) {
     while ((seen = recent.get(key)) && !seen.settled) await seen.promise;
     if (seen) {
       const prev = seen.result;
-      if (prev.complete) { res.status(200).json({ ...prev.body, duplicate: true }); return; }
+      if (prev.complete) { res.status(200).json({ ...prev.body, duplicate: true, ...(sidTok ? { sid: sidTok } : {}) }); return; }
       // 끝나지 않은 신청(필수 채널 실패): 이 인스턴스가 직접 확인한 성공 채널만 건너뛰고 나머지만 다시 보냄
       for (const [c, s] of Object.entries((prev.body && prev.body.channels) || {})) if (s === 'ok') done[c] = 'ok';
     }
@@ -131,7 +135,8 @@ module.exports = async function handler(req, res) {
   } finally {
     if (release) release(out || { complete: false, body: { channels: done } });
   }
-  res.status(out.status).json(out.body);
+  // 배포 전 접수(영수증으로 증명된 예전 번호)·열쇠 교체 뒤에도 화면이 서명된 표를 받아 추가 정보가 같은 상담에 붙게(#279 재검수)
+  res.status(out.status).json(sidTok && out.body && typeof out.body === 'object' ? { ...out.body, sid: sidTok } : out.body);
 };
 
 // 같은 신청 겹침 막기(인스턴스 기억, 10분). 끝난 기록만 500건까지 두고 정리 — 보내는 중인 항목은 상한에서 빠지며,

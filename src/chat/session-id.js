@@ -33,8 +33,10 @@ function readToken(raw, kind) {
  * 손님 화면이 보낸 상담 id(표·예전 값·빈 값) → { sid, token, how }
  *  how: 'signed'(서버 표) | 'new'(빈 값 → 새로 발급) | 'legacy'(예전 서버가 증명한 값 이어 씀) | 'derived'(서명 없는 값 → 비밀값 UUID) | 'no_key'
  *  proves(raw): 예전 서버가 이 값으로 봉인·영수증을 내줬는지(배포 전에 저장된 상담인지) — 호출한 쪽이 확인
+ *  known: 서버가 앞 응답에 봉인해 둔 상담 id(대화형 상태 sk) — 표가 없거나(배포 전 화면) 상담 id 열쇠를 바꿔 표가 안 맞아도 같은 상담으로
+ *  열쇠 교체(서명이 안 맞는 표): 표 앞부분 id는 known·proves(영수증 등 다른 열쇠의 증명)가 있을 때만 이어 씀, 없으면 비밀값 UUID
  */
-function resolveSid(raw, kind, { proves } = {}) {
+function resolveSid(raw, kind, { proves, known } = {}) {
   const k = sidKey(), kd = kindOf(kind);
   if (!k) return { sid: '', token: '', how: 'no_key' };
   let s = typeof raw === 'string' ? raw.trim() : '';
@@ -43,7 +45,9 @@ function resolveSid(raw, kind, { proves } = {}) {
   if (!s) return out((kd === 'quick' ? 'quick-' : '') + crypto.randomUUID(), 'new');
   const t = readToken(s, kd);
   if (t) return out(t, 'signed');
-  if (SHAPE[kd].test(s) && typeof proves === 'function' && proves(s)) return out(s, 'legacy');
+  if (typeof known === 'string' && SHAPE[kd].test(known)) return out(known, 'sealed');
+  const m = TOKEN[kd].exec(s), cand = m ? m[1] : s;
+  if (SHAPE[kd].test(cand) && typeof proves === 'function' && proves(cand)) return out(cand, 'legacy');
   const h = crypto.createHmac('sha256', k).update(`legacy:${kd}:${s}`).digest('hex');
   return out((kd === 'quick' ? 'quick-' : '') + asUuid(h), 'derived');
 }

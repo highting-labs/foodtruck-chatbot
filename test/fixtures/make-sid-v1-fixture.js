@@ -21,9 +21,9 @@ const ENV = {
 const UNSET = ['SLACK_WEBHOOK_LEAD', 'SLACK_WEBHOOK_QUOTE', 'STAFF_NOTIFY', 'RECEIPT_SECRET'];
 
 // 가짜 바깥 서비스 — 시험(test/session-id.test.js)도 같은 것을 씀
-function fakeWorld(rows, script = []) {
+// notices: 문자 선점 기록(가짜 staff_notices) — 여러 요청이 같은 DB를 보는 경우 넘겨서 같이 씀
+function fakeWorld(rows, script = [], notices = new Map()) {
   const calls = { sms: [], board: [], notices: [] };
-  const notices = new Map();
   const json = (value, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => value, text: async () => JSON.stringify(value) });
   const fetch = async (url, opts = {}) => {
     const u = String(url), body = opts.body ? JSON.parse(opts.body) : null;

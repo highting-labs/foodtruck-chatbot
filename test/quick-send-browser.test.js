@@ -57,7 +57,7 @@ function tab(store = new Map()) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(block + '\nthis.sendQuick = sendQuick; this.quickFlow = quickFlow;', ctx);
+  vm.runInContext(block + '\nthis.sendQuick = sendQuick; this.quickFlow = quickFlow; this.quickFp = quickFp;', ctx);
   return { ctx, store, send: (q) => ctx.sendQuick(JSON.parse(JSON.stringify(q))), flow: (q, hooks) => ctx.quickFlow(JSON.parse(JSON.stringify(q)), hooks), later: (ms) => { now += ms; }, reload: () => tab(store) };
 }
 
@@ -84,12 +84,13 @@ test('#252 화면: 저장소에는 연락처·입력 원문 없이 지문·상�
 
 test('#252 화면: 완료된 같은 신청을 다시 눌러도 화면이 혼자 판단하지 않고 서버에 물어 already', async () => {
   const t = tab();
-  await t.send({ ...base, sid: 'quick-browser-0002' });
+  const first = await t.send({ ...base, sid: 'quick-browser-0002' });   // 배포 전 화면 모양 번호 → 서버가 비밀값 번호 표를 돌려줌(#279)
+  assert.match(first.sid, /^quick-[0-9a-f-]{36}\.[\w-]{22}$/, '화면은 서버 표로 바꿔 저장');
   handler._reset();   // 다른 서버 인스턴스
   const t2 = t.reload();
   const again = await t2.send({ ...base, sid: 'quick-browser-9999' });   // 새로고침 뒤 새 번호로 눌러도 같은 신청
   assert.equal(t2.ctx.sent.length, 1, '화면 저장값으로 끝내지 않고 서버에 물음');
-  assert.equal(t2.ctx.sent[0].quick.sid, 'quick-browser-0002');
+  assert.equal(t2.ctx.sent[0].quick.sid, first.sid);
   assert.ok(t2.ctx.sent[0].retry.receipt);
   assert.equal(again.ok, true);
   assert.equal(again.again, true);
@@ -245,4 +246,24 @@ test('#252 GPT 최종: 추가 정보를 보낸 뒤 새 신청하면 추가 정�
   assert.equal(last.kind, 'extra');
   assert.notEqual(last.sid, first.sid());
   assert.equal(last.sid, again.sid());
+});
+
+test('#279 재검수 P0-2 화면: 배포 전 접수가 남은 탭을 새로고침 → 같은 견적 재확인 → 추가 정보 → 모두 배포 전 상담 번호로', async () => {
+  const V1 = require('./fixtures/sid-v1-quick.json');   // 배포 전 서버(9ddc1e1)가 실제로 낸 번호·영수증
+  const realNow = Date.now; Date.now = () => V1.now + 5 * 60 * 1000;   // 서버 시각: 배포 전 접수 5분 뒤
+  try {
+    const t = tab();
+    const q = JSON.parse(JSON.stringify(V1.quick));
+    const fp = await t.ctx.quickFp(JSON.parse(JSON.stringify(q)));
+    t.store.set('quickSend2', JSON.stringify({ [fp]: { sid: V1.sid, receipt: V1.receipt, at: t.ctx.Date.now() } }));   // 배포 전 화면이 남긴 저장값
+    const f = t.flow({ ...q, sid: '' });   // 새 화면: 같은 견적을 다시 계산
+    const r = await f.sendExtra(EXTRA);
+    assert.equal(r.ok, true);
+    assert.equal(t.ctx.issued.length, 0, '새 번호를 받지 않음');
+    assert.deepEqual(t.ctx.sent.map((b) => b.quick.kind), ['quote', 'extra']);
+    assert.ok(t.ctx.sent[0].retry && t.ctx.sent[0].retry.receipt, '본견적은 배포 전 영수증으로 재확인');
+    assert.equal(String(f.sid()).split('.')[0], V1.sid, '추가 정보는 서버가 돌려준 표(배포 전 번호)로');
+    assert.deepEqual([...new Set(boardSids())], [V1.sid], '본견적·추가 정보 모두 배포 전 상담');
+    assert.equal(calls.slack.length, 1, '본견적 알림 다시 안 감, 추가 정보 1건');
+  } finally { Date.now = realNow; }
 });

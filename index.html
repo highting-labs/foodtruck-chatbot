@@ -753,6 +753,7 @@ async function sendQuick(quick, opt){
     const r=await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({}));
     if(r.status===400&&d.reason==='invalid_contact') return {ok:false, contact:true, sid:quick.sid};
+    if(typeof d.sid==='string'&&d.sid) quick.sid=d.sid;   // 서버가 확인한 상담 번호 표(배포 전 번호를 이어받은 경우 등) — 추가 정보도 이 표로(#279)
     if(d.receipt) save({sid:quick.sid, receipt:d.receipt, at:first});
     return r.ok&&d.ok ? {ok:true, d, again:!!(d.already||d.duplicate), sid:quick.sid} : {ok:false, d, sid:quick.sid};
   }catch(e){ return {ok:false, net:true, sid:quick.sid}; }

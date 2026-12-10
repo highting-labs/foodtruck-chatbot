@@ -15,6 +15,8 @@ const num = (k, d) => { const v = Number(process.env[k]); return Number.isFinite
 const LIMITS = {
   chat:   { perMin: num('RL_CHAT_PER_MIN', 10), perDay: num('RL_CHAT_PER_DAY', 150), allDay: num('RL_CHAT_ALL_DAY', 2000) },
   notify: { perMin: num('RL_NOTIFY_PER_MIN', 3), perDay: num('RL_NOTIFY_PER_DAY', 20), allDay: num('RL_NOTIFY_ALL_DAY', 300) },
+  // 간편 견적 상담 번호 발급(#279): 저장·발송이 없는 서명뿐이라 인스턴스 기억만(공용 기록 안 씀). 접수(notify)보다 넉넉하게 — 재시도·새 신청마다 한 번
+  sid:    { perMin: 10, perDay: 60, memOnly: true },
 };
 
 function clientIp(req) {
@@ -69,6 +71,7 @@ async function checkRate(kind, req) {
   const memDay = memHit(`${kind}:${h}:d:${d}`, 24 * 3600 * 1000);
   if (memMin > L.perMin) return { ok: false, why: 'min' };
   if (memDay > L.perDay) return { ok: false, why: 'day' };
+  if (L.memOnly) return { ok: true };
   const c = await dbHit([`${kind}:ip:${h}:m:${m}`, `${kind}:ip:${h}:d:${d}`, `${kind}:all:d:${d}`]);
   if (c) {
     if (c[0] > L.perMin) return { ok: false, why: 'min' };
