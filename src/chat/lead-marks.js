@@ -10,9 +10,11 @@ const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐�
 const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
 const LEAD_FAIL = { ko: `죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `Sorry, your request could not be delivered just now. Please send it again in a moment or call us at ${PHONE_TEXT}.` };
-const leadMark = (state, kind, english) => { const M = state === 'stored' ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
+// 직원 문자 모드는 솔라피 '발송 요청 접수'까지만 알아 "전달됐어요" 표시를 쓰지 않음 — 보드 저장 확인 뒤 "접수 완료" 표시(GPT 검수 P0-2)
+const leadMark = (state, kind, english) => { const M = state === 'stored' || require('../notification/staff-notice.js').staffNoticeMode() ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
-const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.sheet === 'ok') ? 'stored' : 'pending');
+// 담당자 알림 'unknown'(솔라피 접수 여부 불명)은 다시 보내지 않도록 보낸 것으로 셈 — 보드 기록에는 unknown 그대로 남음(#264)
+const leadState = (ds) => (!ds.length ? null : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown') ? 'delivered' : ds.every((d) => d.alert === 'ok' || d.alert === 'unknown' || d.sheet === 'ok') ? 'stored' : 'pending');
 // 판단은 챗봇 답의 '마지막 줄'이 표시 줄과 정확히 같을 때만 — 모델이 문장 안에서 인용하거나 손님이 붙여 넣은 문구로 잘못 판단하지 않게
 // (예전의 "접수됐어요" 같은 문장 판단은 모델이 접수 없이 말해도 걸려서 쓰지 않음)
 const LEAD_MARKS = [...Object.values(LEAD_MARK), ...Object.values(LEAD_MARK_STORED)];
@@ -70,6 +72,7 @@ const priceComparison = (s = '') => (isQuestion(s) || /얼마|알려\s*주/.test
   && !DECISION.test(s);
 const quoteInquiry = (s = '') => !DECISION.test(s) && (priceComparison(s)
   || /비교\s*(?:해|하면|할|견적)|차이[^.!?\n]*(?:얼마|무엇|뭐|알려|있나)/.test(s)
+  || /견적도\s*(?:한\s*번\s*)?(?:보여|알려|뽑아|계산해)/.test(s)   // "300잔으로 계산한 견적도 보여주세요" — 기존 견적 옆에 하나 더 보는 비교(#113 v10 TC-04)
   || (isQuestion(s) && /현수막|배너/.test(s) && !/해\s*주실|변경\s*가능/.test(s)));
 const cancellationRequested = (s = '') => /취소\s*(?:해\s*(?:주세|줘|주실|주시기)|부탁|요청\s*(?:드|합)|할게)|\b(?:please cancel|cancel (?:my|our|the) (?:booking|event))\b/i.test(s)
   && !/취소[^.!?\n]*(?:하지\s*말|안\s*해|하면|한다면|할\s*경우|수수료만|방법만)|(?:don't|do not) cancel/i.test(s);
@@ -87,7 +90,8 @@ function staffFollowup(text = '') {
   parts.push(text.slice(start).trim());
   const calls = [], banners = [], event = [];
   for (const part of parts.filter(Boolean)) {
-    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁)|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
+    // "담당자에게 전화 받고 싶어요"·"통화 원해요"도 통화 요청(#113 v10 TC-03 — 통화 시각이 배식 일정으로 바뀌던 일)
+    if (/(?:전화|통화|연락)(?:\s*(?:를|을|은|는|로|한\s*번|해|드려|가능하면))*\s*(?:주(?:세|실|시|시면)|줘|부탁|받고\s*싶|받았으면|받을\s*수\s*있|원(?:해|합))|\b(?:please (?:call|phone)|(?:can|could) you call)\b/i.test(part)
         && !/(?:전화|통화|연락)[^.!?]{0,12}(?:하지\s*말|주시지\s*말|주지\s*말)|\b(?:don't|do not) call\b/i.test(part)) calls.push(part);
     else if (/현수막|배너|출력물|\bbanner\b/i.test(part)
       && /문구|글자|글귀|텍스트|카피|\b(?:text|wording|copy)\b/i.test(part)
@@ -123,28 +127,24 @@ function resolveStaffFollowup(texts, receipts = [], newContact = false) {
 const receiptOk = (v) => v === true || v === 'ok';
 // 끝난 전달: 필수 채널(담당자 알림·보드 상담 기록)은 실제 성공만, 선택 채널(시트)은 성공이거나 설정 없음.
 // 필수 채널이 설정 없음이면 끝난 것으로 보지 않음 — 설정을 고친 뒤 다음 턴에 그 채널만 다시 보냄
-const receiptDone = (r) => !!r && receiptOk(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
+// 담당자 알림 'unknown'(접수 여부 불명)도 다시 보내지 않음 — 중복 발송 방지(#264 검수)
+const alertDone = (v) => receiptOk(v) || v === 'unknown';
+// 이번 접수가 보드 저장까지 확인돼야 하는지: 알림·시트 모두 실패(pending)했거나, 직원 알림 모드(짧은 알림이라 상세는 보드에만 있음)면 접수가 있을 때 항상(#264)
+const boardRequired = (lstate) => lstate === 'pending' || (!!lstate && require('../notification/staff-notice.js').staffNoticeMode());
+const receiptDone = (r) => !!r && alertDone(r.alert) && receiptOk(r.board) && (receiptOk(r.sheet) || r.sheet === 'skip');
 const channelState = (ok, skipped) => (ok ? 'ok' : skipped ? 'skip' : 'fail');
 const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보류|취소|(?:라|이|하)면/.test(s)
   && /진행\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|예약\s*(?:해\s*(?:주|줘)|부탁|할게|하겠)|\b(?:please proceed|go ahead with)\b/i.test(s);
-// 같은 말을 다시 보낸 것인지: 앞서 같은 글(공백·문장부호 빼고 10자 이상)을 보냈고 그 답이 '담당자에게 전달됨' 표시로 끝났으면 이미 전달된 내용
-// (알림 실패로 기록에만 남은 답이면 아직 전달 전 — 다시 보냄)
+// 같은 말인지 비교용 정규화(공백·문장부호 제거). 같은 말 재전송 판단은 서버 전달 장부로(src/chat/state-trust.js, #235 후속)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
-function alreadyDelivered(messages) {
-  const lastIdx = messages.map((m) => m.role).lastIndexOf('user');
-  if (lastIdx < 0) return false;
-  const key = sameText(messages[lastIdx].content);
-  if (key.length < 10) return false;
-  const receipt = messages.slice(0, lastIdx).findLastIndex((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
-  if (receipt < 1 || !endsWithSentMark(messages[receipt].content)) return false;
-  return messages[receipt - 1].role === 'user' && sameText(messages[receipt - 1].content) === key;
-}
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText, alreadyDelivered };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;
 module.exports.resolveStaffFollowup = resolveStaffFollowup;
 module.exports.receiptOk = receiptOk;
 module.exports.receiptDone = receiptDone;
+module.exports.alertDone = alertDone;
+module.exports.boardRequired = boardRequired;
 module.exports.channelState = channelState;

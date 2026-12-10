@@ -3,5 +3,7 @@
 *.md
 # 사내 AI PoC(로컬 LLM·RAG 시험 코드·가짜 샘플) — 사이트에 필요 없음
 ai-research/
+# 고정 IP 소형 서버에서 도는 문자 중계 프로그램(#264) — 사이트에 필요 없음
+ops/
 .gitignore
 .vercelignore
