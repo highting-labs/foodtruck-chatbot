@@ -1,0 +1,55 @@
+{
+ "made": "v1 서버(출시 후보 9ddc1e1)",
+ "now": 1796266800000,
+ "sid": "quick-aaaaaaaa-2790-4000-8000-000000000002",
+ "quick": {
+  "kind": "quote",
+  "sid": "quick-aaaaaaaa-2790-4000-8000-000000000002",
+  "contact": {
+   "name": "시험회사",
+   "phone": "010-0000-0199"
+  },
+  "items": [
+   {
+    "name": "베이직세트(커피음료 7종)",
+    "qty": 300
+   }
+  ],
+  "region": "서울·경기남부",
+  "loc": "확정",
+  "elecOk": true,
+  "startH": 11,
+  "endH": 14,
+  "sides": {
+   "좌": false,
+   "우": false
+  },
+  "xbannerQty": 0,
+  "stickerBundles": 0,
+  "sectorQty": 0,
+  "monitorQty": 0,
+  "offMenu": "",
+  "inquiry": "",
+  "claimedSubtotal": 1150000
+ },
+ "key": "d53a5d0d1b6e1ea05f6ad6e4bcb3b854",
+ "receipt": {
+  "v": 1,
+  "at": 1796266800,
+  "ch": {
+   "slack": "ok",
+   "board": "ok"
+  },
+  "sig": "0e0842f383d92de1e40c22958d535da167c94a61c7be1f8e44aa9f99aa9722d5"
+ },
+ "sms": 1,
+ "board": [
+  "quick-aaaaaaaa-2790-4000-8000-000000000002"
+ ],
+ "notices": [
+  {
+   "notice_key": "6e5a754c094b40f4d7c11ee470491f0d4962bb5d:1",
+   "session_id": "quick-aaaaaaaa-2790-4000-8000-000000000002"
+  }
+ ]
+}

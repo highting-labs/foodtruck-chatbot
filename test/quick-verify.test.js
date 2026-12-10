@@ -340,7 +340,7 @@ test('#252 GPT 재검수: 보드만 실패 뒤 재시도로 보드 저장 — �
   const b = await send({ quick: q, retry: { receipt: a.body.receipt } });
   assert.equal(b.calls.slack.length, 0);
   assert.equal(b.body.complete, true);
-  assert.deepEqual(b.calls.board[0].p_rows.find((x) => x.meta).meta.retry.priorOk.sort(), ['sheet', 'slack']);
+  assert.deepEqual(b.calls.board[0].p_rows.find((x) => x.role === 'assistant').meta.retry.priorOk.sort(), ['sheet', 'slack']);
   handler._reset();
   const c = await send({ quick: q, retry: { receipt: b.body.receipt } });
   assert.equal(c.body.already, true);

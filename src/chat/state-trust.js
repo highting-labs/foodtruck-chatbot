@@ -84,4 +84,26 @@ function openCompare(c, sessionId, base) {
   return ok ? { input: c.in, bad: false } : { input: null, bad: true };
 }
 
-module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare };
+/** 이 묶음(bind)으로 서버가 봉인한 상태인지 — 상담 id 계약 v2(#279)에서 봉인 묶음 판별·예전 서버 봉인 확인용 */
+function sealedBy(state, bind) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
+  const { dseal, ...rest } = state;
+  const c = rest.cmp;
+  return (has(rest) && openState(SCOPE, String(bind || ''), part(rest), dseal, TTL_MS))
+    || !!(c && typeof c === 'object' && !c.bad && openState(CMP_SCOPE, String(bind || ''), [c.in, c.base || null], c.seal, TTL_MS));
+}
+
+// 상담 id 봉인(sk, #279 재검수): 서버가 정한 상담 id를 그 응답의 봉인 묶음에 묶어 상태에 실어 둠.
+// 표가 없는 화면(배포 전 화면이 열린 채로 계속 상담)·상담 id 열쇠 교체 뒤에도 다음 요청에서 같은 상담 id로 이어지게 함
+const SID_SCOPE = 'chat-session-id';
+// src: 상담 id 출처('server' | 'carried') — id와 함께 봉인(바꿔 끼울 수 없음)
+function sealSid(sid, src, bind) {
+  const seal = sid ? sealState(SID_SCOPE, String(bind || ''), [sid, src || 'server']) : null;
+  return seal ? { id: sid, src: src || 'server', seal } : null;
+}
+function openSid(state, bind) {
+  const k = state && typeof state === 'object' && !Array.isArray(state) ? state.sk : null;
+  return k && typeof k === 'object' && typeof k.id === 'string' && openState(SID_SCOPE, String(bind || ''), [k.id, k.src || 'server'], k.seal, TTL_MS) ? { id: k.id, src: k.src || 'server' } : null;
+}
+
+module.exports = { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, textKey, sealCompare, openCompare, sealedBy, sealSid, openSid };

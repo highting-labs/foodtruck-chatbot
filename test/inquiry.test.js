@@ -292,7 +292,7 @@ test('케이터링 회귀: 단서 없는 보통 문의는 분류 호출 없이 �
   const r = await run({ messages: [U('베이직세트 200잔 강남구 견적 주세요')], script: [text('연락처를 남겨 주세요.')] });
   assert.equal(r.calls.model.length, 1);
   assert.ok(r.calls.model[0].tools.some((t) => t.name === 'calculate_quote'));
-  assert.equal(r.body.state, undefined);
+  assert.deepEqual(Object.keys(r.body.state || {}).filter((k) => k !== 'sk'), [], '문의 유형 상태 없음(상담 id 봉인 sk만, #279)');
 });
 
 test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌탈 상담에만 안내하고 다른 유형에는 금액이 없음', () => {

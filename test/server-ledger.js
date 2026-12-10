@@ -16,7 +16,8 @@ function withServerLedger(messages, sessionId, state) {
     else if (m.role === 'assistant') dlv = ledgerFromOutcome(dlv, outcomeOf(String(m.content || '')), lastUser);
   }
   if (!dlv) return state;
-  return sealChatState({ ...(state || {}), dlv }, sessionId);
+  // 지금 서버의 봉인 묶음(상담 id 계약 v2, #279): 'v2:' + 화면이 보낸 값. 'v2:' 없는 봉인은 배포 전 서버 것으로만 취급
+  return sealChatState({ ...(state || {}), dlv }, 'v2:' + sessionId);
 }
 
 module.exports = { withServerLedger };

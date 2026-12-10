@@ -22,9 +22,11 @@ const V9 = '간편세트(커피음료 4종)';
 const coffee = (n, input = {}) => tool('calculate_quote', { items: [MENU(V9, n)], region: '용인', startTime: '12:00', eventDate: '2026-12-24', powerAvailable: true, ...input });
 const lead = (input = {}) => tool('submit_lead', { contactName: '미기재', phone: PHONE, ...input });
 const start = user('용인에서 간편세트 커피 400잔, 12월 24일 12시 시작, 전기 있어요. 좌우 현수막은 기본 디자인으로 해 주세요. ' + PHONE);
-const SID = 'aaaaaaaa-2640-4000-8000-000000000001';
+// 새 화면처럼 서버가 발급한 표로 대화(#279) — 저장·문자 바로가기·발송 기록의 상담 id는 표 안의 서버 id
+const ISSUED = require('../src/chat/session-id.js').resolveSid('', 'chat');
+const SID = ISSUED.sid;
 
-async function run(messages, script, state, { boardOK = true, solapi = 'ok', sessionId = SID } = {}) {
+async function run(messages, script, state, { boardOK = true, solapi = 'ok', sessionId = ISSUED.token } = {}) {
   const calls = { sms: [], slack: 0, sheet: [], board: [], noticeRows: [] };
   const json = (value, status = 200) => ({ ok: status === 200, status, json: async () => value, text: async () => JSON.stringify(value) });
   const original = global.fetch, now = Date.now;

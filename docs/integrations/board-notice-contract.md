@@ -10,7 +10,7 @@
 
 | 항목 | 저장 위치 · 필드 | 타입 | 값 / 설명 |
 |---|---|---|---|
-| 상담 ID | `chat_logs.session_id`, `staff_notices.session_id` | text(8~64) | 대화형: 손님 브라우저 UUID. 간편 견적: `quick-…`. 문자 속 바로가기 `?chat=<상담 ID>`와 같음(없으면 `all`) |
+| 상담 ID | `chat_logs.session_id`, `staff_notices.session_id` | text(8~64) | **개인정보 없는 불투명 소문자 UUID, 챗봇 서버가 발급**(계약 v2, `src/chat/session-id.js`, 보드 #152·#279): 대화형 `^[0-9a-f]{8}-…-[0-9a-f]{12}$`, 간편 견적 `quick-`+UUID(형식은 v1과 같음 — 보드 변경 없음). 새 id는 서버가 무작위로 만들고, 화면은 서버 서명 표만 들고 다님. 서명 없는 값(전화번호 모양·UUID 모양 포함)은 서버 비밀값 UUID로 바꿔 저장(원래 글자 저장 안 함). 예외: 배포 전 서버가 봉인·영수증을 내준 UUID(배포 전 상담)는 그대로 이어 씀. 서버 비밀값이 없으면 상담 id 없이 저장·문자 선점 안 함(간편 견적은 503). **보장 구분(#279 재검수)**: v2 배포 뒤 처음 기록된 상담 id = 서버 생성(무작위 또는 비밀값 UUID) → 개인정보 없음 보장. v2 배포 전에 처음 기록된 상담 id = 배포 전 서버가 받은 값을 이어 쓴 것(존재 증명일 뿐, 개인정보 없음 보장 아님). **출처 표시**: v2 서버는 그 상담의 모든 기록 줄(손님 말·답·견적·접수·중복 접수) `chat_logs.meta.sidSource`에 `'server'`(v2 서버가 무작위·비밀값으로 만든 id) 또는 `'carried'`(배포 전 id를 이어받음)를 남김. 표시 없는 줄 = 배포 전 기록. 출처는 표·상태 봉인에 id와 함께 서명돼 바꿔 끼울 수 없음. 'carried' 상담은 같은 화면에서 계속·재접수해도 'carried'. 새 대화·'새 견적으로 다시 신청'은 새 'server' id. 홈페이지 공개 조회(보드 #152, 사용자 결정 12-10)는 그 상담의 가장 이른 기록 줄이 'server'인 상담만. 문자 속 바로가기 `?chat=<상담 ID>`와 같음(없으면 `all`). 12-10 이전 기록에는 UUID가 아닌 시험 id가 남아 있을 수 있음 |
 | 접수 종류 | `chat_logs.meta.tools[name='submit_lead'].delivery.kind` | text | `new`(신규) · `change`(변경 요청) · `update`(추가 정보) |
 | 직원 알림 종류 | 같은 곳 `.delivery.notice`, `staff_notices.lead_kind` | text | `new` · `change` · `proceed`(진행 요청) |
 | 변경 요청 식별자 | `chat_logs.meta.leadSnap.requestKey` | text(32, hex) | 변경 요청 문장 지문. 같은 값이면 같은 요청(중복) |
@@ -33,7 +33,7 @@
 | 담당자 확인 필요 | `submit_lead.fields.needsCheck` | text[] | 손님이 안 말한 것·확인할 것. `fields.assumed`(챗봇이 기본으로 둔 값), `fields.multiSite`(다회 행사) |
 | 실제 접수 견적 | `submit_lead.fields.computed` | object | 담당자에게 접수된 서버 계산 견적(`subtotal`·`items`·`costs` …). `fromPreviousQuote: true`면 직전 견적 기준 |
 | 비교 견적 | 같은 행 `meta.tools`에 `calculate_quote`만 있고 `submit_lead`가 없음 | — | 손님이 "견적도 보여주세요"로 본 참고 견적. **접수 안 됨** — 접수 견적으로 표시하지 않음 |
-| 간편 견적 견적 | `meta.source='quick'`의 `tools[name='calculate_quote']` | object | `meta.verify='ok'`일 때만 서버 검증 견적. 그 밖은 "서버 미검증" |
+| 간편 견적 견적 | `meta.source='quick'`의 `tools[name='calculate_quote']` | object | 견적 줄(`calculate_quote`가 있는 줄)의 `meta.verify='verified'`일 때만 서버 검증 견적. `mismatch`는 서버가 다시 계산했지만 화면 금액과 달라 "확인 필요", `review`·`unverifiable`·`consult`는 "서버 미검증". `extra`는 추가 정보(날짜·주소·결제) 줄 표시라 금액 검증과 무관 — 검증 판정은 마지막 줄이 아니라 마지막 견적 줄로 함 |
 
 ## 2. 최신 상태 읽는 법
 - 한 상담의 직원 알림: `staff_notices`에서 `session_id = ?`의 행을 `event_key`별로 묶어 각 이벤트(신규·변경·진행)의 상태를 봄. **최신 한 행만 보면 앞선 이벤트의 실패를 놓침** — 상담 목록에는 이벤트 중 하나라도 `failed`·`unknown`이면 그 표시를 우선
