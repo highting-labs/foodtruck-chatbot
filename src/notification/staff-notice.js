@@ -68,7 +68,7 @@ function boardLink(sessionId) {
 /**
  * 알림 내용 만들기(보낼지 말지는 부르는 쪽 — 기존 전달 판단 그대로)
  * eventKey: 같은 접수를 다시 보낼 때 같은 값(대화형 = 상담 id + 알림 본문 지문, 간편 견적 = 신청 키). 중복 발송 방지 기록의 키
- * @param {{kind:'new'|'change'|'proceed', eventDate?:string, region?:string, items?:Array<{name:string,servings:number,unit?:string}>, subtotal?:number|null, needsCheck?:boolean, sessionId?:string, eventKey?:string, source?:string, now?:Date}} o
+ * @param {{kind:'new'|'change'|'proceed', eventDate?:string, region?:string, items?:Array<{name:string,servings:number,unit?:string}>, subtotal?:number|null, needsCheck?:boolean, menuCheck?:boolean, sessionId?:string, eventKey?:string, source?:string, now?:Date}} o
  */
 function buildNotice(o = {}) {
   const kind = KIND[o.kind] ? o.kind : 'new';
@@ -90,7 +90,7 @@ function buildNotice(o = {}) {
   const d = vars['#{행사일}'] === CHECK ? '날짜 확인' : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
   const time = safeTime(o.time);
   const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
-  const text = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'], link || '보드에서 확인'].join('\n');
+  const text = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');
   const sessionId = /^[A-Za-z0-9_-]{8,64}$/.test(sid) ? sid : '';
   // 키 재료: 원래 상담 id(모양 검사 전 값 — 긴 id도 구분) + 종류 + 접수 내용 전체(부르는 쪽이 넘긴 eventKey: 대화형 = 담당자용 접수 명세 전체, 간편 견적 = 신청 키).
