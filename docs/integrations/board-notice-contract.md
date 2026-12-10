@@ -33,7 +33,7 @@
 | 담당자 확인 필요 | `submit_lead.fields.needsCheck` | text[] | 손님이 안 말한 것·확인할 것. `fields.assumed`(챗봇이 기본으로 둔 값), `fields.multiSite`(다회 행사) |
 | 실제 접수 견적 | `submit_lead.fields.computed` | object | 담당자에게 접수된 서버 계산 견적(`subtotal`·`items`·`costs` …). `fromPreviousQuote: true`면 직전 견적 기준 |
 | 비교 견적 | 같은 행 `meta.tools`에 `calculate_quote`만 있고 `submit_lead`가 없음 | — | 손님이 "견적도 보여주세요"로 본 참고 견적. **접수 안 됨** — 접수 견적으로 표시하지 않음 |
-| 간편 견적 견적 | `meta.source='quick'`의 `tools[name='calculate_quote']` | object | `meta.verify='ok'`일 때만 서버 검증 견적. 그 밖은 "서버 미검증" |
+| 간편 견적 견적 | `meta.source='quick'`의 `tools[name='calculate_quote']` | object | 견적 줄(`calculate_quote`가 있는 줄)의 `meta.verify='verified'`일 때만 서버 검증 견적. `mismatch`는 서버가 다시 계산했지만 화면 금액과 달라 "확인 필요", `review`·`unverifiable`·`consult`는 "서버 미검증". `extra`는 추가 정보(날짜·주소·결제) 줄 표시라 금액 검증과 무관 — 검증 판정은 마지막 줄이 아니라 마지막 견적 줄로 함 |
 
 ## 2. 최신 상태 읽는 법
 - 한 상담의 직원 알림: `staff_notices`에서 `session_id = ?`의 행을 `event_key`별로 묶어 각 이벤트(신규·변경·진행)의 상태를 봄. **최신 한 행만 보면 앞선 이벤트의 실패를 놓침** — 상담 목록에는 이벤트 중 하나라도 `failed`·`unknown`이면 그 표시를 우선
