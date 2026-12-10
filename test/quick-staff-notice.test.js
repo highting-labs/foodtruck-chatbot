@@ -52,15 +52,15 @@ test.beforeEach(() => { notices = new Map(); handler._reset(); });
 const lines = (m) => m.text.split('\n');
 const noPii = (r) => { const all = JSON.stringify(r.sms); assert.ok(!all.includes(NAME) && !all.includes('0417'), '문자에 손님 이름·연락처 없음'); };
 
-test('검수 1·4·7: verified — 서버 계산 메뉴·수량 표시, 날짜 없는 첫 접수는 "날짜 확인", 지역은 키워드 하나, 개인정보 없음', async () => {
+test('검수 1·4·7: verified — 날짜·시간·지역·메뉴·수량 각 줄, 날짜 없는 첫 접수는 "날짜: 확인 필요", 지역은 키워드 하나, 개인정보 없음', async () => {
   const { menuName, ...q } = base;
   const r = await send({ quick: { ...q, claimedSubtotal: sub } });
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.equal(r.body.verify, 'verified');
   assert.equal(r.sms.length, 1);
-  assert.deepEqual(lines(r.sms[0]).slice(0, 3), ['[푸드트럭 간편 견적] 신규 상담', '날짜 확인 11:00~14:00 서울', `${menuName} 300잔`]);
-  assert.equal(lines(r.sms[0])[3], 'https://board.test/index.html?chat=quick-test-sms-0001');
-  assert.doesNotMatch(r.sms[0].text, /확인 필요/);
+  assert.equal(r.sms[0].text, ['[푸드트럭 간편 견적]', '', '신규 상담이 접수되었습니다.', '', '날짜: 확인 필요', '시간: 11:00~14:00', '지역: 서울',
+    `메뉴: ${menuName}`, '수량: 300잔', '', '보드 상담 바로가기', 'https://board.test/index.html?chat=quick-test-sms-0001'].join('\n'));
+  assert.doesNotMatch(r.sms[0].text, /금액 확인/);
   noPii(r);
 });
 
@@ -69,11 +69,11 @@ test('검수 2: mismatch — 서버 계산 메뉴·수량(화면 금액 아님)�
   const r = await send({ quick: { ...q, claimedSubtotal: sub - 1000 } });
   assert.equal(r.body.verify, 'mismatch');
   assert.equal(r.sms.length, 1);
-  assert.equal(lines(r.sms[0])[2], `${menuName} 300잔 · 금액 확인 필요`);
+  assert.deepEqual(lines(r.sms[0]).slice(7, 10), [`메뉴: ${menuName}`, '수량: 300잔', '※ 금액 확인 필요(화면 금액과 서버 계산이 다름)']);
   noPii(r);
 });
 
-test('검수 3: 검증 실패·검토 필요·상담 전환은 손님 입력을 확정처럼 쓰지 않고 "메뉴 확인"', async () => {
+test('검수 3: 검증 실패·검토 필요·상담 전환은 손님 입력을 확정처럼 쓰지 않고 메뉴·수량 "확인 필요"', async () => {
   const { menuName, ...q } = base;
   const cases = {
     unverifiable: { ...q, sid: 'quick-test-sms-0003', items: [{ name: '메뉴판에 없는 메뉴', qty: 300 }], claimedSubtotal: 1 },
@@ -85,7 +85,7 @@ test('검수 3: 검증 실패·검토 필요·상담 전환은 손님 입력을 
     const r = await send({ quick });
     assert.equal(r.body.verify, want, JSON.stringify(r.body));
     assert.equal(r.sms.length, 1, want);
-    assert.equal(lines(r.sms[0])[2], '메뉴 확인', want);
+    assert.deepEqual(lines(r.sms[0]).slice(7, 9), ['메뉴: 확인 필요', '수량: 확인 필요'], want);
     assert.doesNotMatch(r.sms[0].text, /메뉴판에 없는 메뉴|300잔|100잔/, want + ': 손님이 고른 메뉴·수량을 확정처럼 쓰지 않음');
     noPii(r);
   }
@@ -96,8 +96,8 @@ test('검수 5: 날짜 등 추가 정보 → 변경 상담 문자 1통(날짜 �
   const r = await send(extra);
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.equal(r.sms.length, 1);
-  assert.equal(lines(r.sms[0])[0], '[푸드트럭 간편 견적] 상담 변경 요청');
-  assert.match(lines(r.sms[0])[1], /^12\/24/);
+  assert.deepEqual(lines(r.sms[0]).slice(0, 5), ['[푸드트럭 간편 견적]', '', '상담 변경 요청이 접수되었습니다.', '', '날짜: 12/24']);
+  assert.deepEqual(lines(r.sms[0]).slice(7, 9), ['메뉴: 확인 필요', '수량: 확인 필요'], '추가 정보 접수는 메뉴를 확정처럼 쓰지 않음');
   assert.doesNotMatch(r.sms[0].text, /시험로|example/, '주소·이메일은 문자에 없음');
   noPii(r);
   handler._reset();   // 다른 인스턴스로 가정 — 선점 기록만으로도 막힘

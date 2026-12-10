@@ -15,6 +15,7 @@ const { REGION_KEYWORDS } = require('../quote/quote-engine.js');
 const KIND = { new: '신규 상담', change: '상담 변경 요청', proceed: '고객 진행 요청' };
 const TPL_ENV = { new: 'STAFF_TPL_NEW', change: 'STAFF_TPL_CHANGE', proceed: 'STAFF_TPL_PROCEED' };
 const CHECK = '확인 필요';
+const KIND_TAIL = '이 접수되었습니다.';
 
 // 수신자: 처음엔 담당자 1명만(12-09 결정). 여러 번호를 적어도 첫 유효 번호만 씀 — 수신자별 부분 실패가 보드 표시를 가리지 않게(GPT P0-4)
 const recipients = () => String(process.env.STAFF_ALERT_TO || '').split(',').map((x) => x.replace(/\D/g, '')).filter((x) => /^01\d{8,9}$/.test(x)).slice(0, 1);
@@ -54,6 +55,18 @@ function safeMenu(items) {
   return s.length > 40 ? s.slice(0, 39) + '…' : s;
 }
 
+// 문자용 메뉴·수량 줄: 한 가지면 "메뉴:"·"수량:" 두 줄, 여러 가지면 메뉴마다 한 줄씩 수량을 붙임(최대 5줄 + 외 N건). 없으면 둘 다 확인 필요
+const MAX_MENU_LINES = 5;
+function menuLines(items) {
+  const list = (Array.isArray(items) ? items : []).filter((i) => i && typeof i.name === 'string' && i.name && Number(i.servings) > 0);
+  const unit = (i) => i.unit || (/커피|음료|세트|라떼|에이드|차$/.test(i.name) ? '잔' : '인분');
+  const name = (i) => (i.name.length > 40 ? i.name.slice(0, 39) + '…' : i.name);
+  if (!list.length) return [`메뉴: ${CHECK}`, `수량: ${CHECK}`];
+  if (list.length === 1) return [`메뉴: ${name(list[0])}`, `수량: ${Number(list[0].servings)}${unit(list[0])}`];
+  const shown = list.slice(0, MAX_MENU_LINES).map((i) => `- ${name(i)}: ${Number(i.servings)}${unit(i)}`);
+  return ['메뉴·수량:', ...shown, ...(list.length > MAX_MENU_LINES ? [`- 외 ${list.length - MAX_MENU_LINES}건(보드에서 확인)`] : [])];
+}
+
 const won = (n) => Number(n).toLocaleString('ko-KR');
 
 // 상담 id → 바로가기 값. id가 없거나 모양이 이상하면 'all'(보드는 상담 목록을 엶 — 보드 #133)
@@ -86,16 +99,19 @@ function buildNotice(o = {}) {
     '#{확인}': o.needsCheck ? '필요' : '없음',
   };
   const link = boardLink(o.sessionId);
-  // 문자: 짧게(어디서 온 상담인지·종류·날짜·시간·지역·대표 메뉴·바로가기). 날짜는 M/D, 시간은 있을 때만(12-09 요청)
-  const d = vars['#{행사일}'] === CHECK ? '날짜 확인' : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  // 문자(12-10 가독성 개선 승인): 출처 / 안내 문구 / 날짜·시간·지역·메뉴·수량 각 줄 / 보드 바로가기. 모르는 값은 "확인 필요"
+  const d = vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
   const time = safeTime(o.time);
   const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
-  const text = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
+  const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${vars['#{지역}']}`,
+    ...menuLines(o.items), ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
+  // 중복 방지 키 재료는 예전 짧은 본문 그대로(양식 변경으로 키가 바뀌지 않게 — eventKey를 안 넘긴 호출만 해당)
+  const legacy = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d === CHECK ? '날짜 확인' : d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');
   const sessionId = /^[A-Za-z0-9_-]{8,64}$/.test(sid) ? sid : '';
   // 키 재료: 원래 상담 id(모양 검사 전 값 — 긴 id도 구분) + 종류 + 접수 내용 전체(부르는 쪽이 넘긴 eventKey: 대화형 = 담당자용 접수 명세 전체, 간편 견적 = 신청 키).
   // 짧은 문자 본문만 쓰면 본문에 안 보이는 변경(시간·주소·요청사항)이 앞 접수와 같은 키가 되어 조용히 빠짐(리뷰 지적)
-  const eventKey = crypto.createHash('sha256').update(['staff-notice', sid, kind, String(o.eventKey || text)].join('|')).digest('hex').slice(0, 40);
+  const eventKey = crypto.createHash('sha256').update(['staff-notice', sid, kind, String(o.eventKey || legacy)].join('|')).digest('hex').slice(0, 40);
   return { kind, vars, link, chat: chatParam(sid), text, sessionId, eventKey, source: o.source === 'quick' ? 'quick' : 'chat' };
 }
 
