@@ -69,8 +69,8 @@ test('비밀값 없음: 고정 문자열로 대신하지 않고 id 없음(no_key
   useEnv('chat');
   const t = resolveSid('', 'chat');
   delete process.env.CHAT_LOG_KEY;
-  assert.deepEqual(resolveSid('', 'chat'), { sid: '', token: '', how: 'no_key' });
-  assert.deepEqual(resolveSid(t.token, 'quick'), { sid: '', token: '', how: 'no_key' });
+  assert.deepEqual(resolveSid('', 'chat'), { sid: '', token: '', how: 'no_key', src: '' });
+  assert.deepEqual(resolveSid(t.token, 'quick'), { sid: '', token: '', how: 'no_key', src: '' });
   process.env.CHAT_LOG_KEY = 'rotated';
   const r = resolveSid(t.token, 'chat');
   assert.equal(r.how, 'derived', '예전 열쇠 표 → 새 id로 이어짐(이미 저장된 id는 무작위 값이라 영향 없음)');
@@ -113,7 +113,7 @@ async function runChat(body, script, opt = {}) {
   try { r = await F.call(chat, w, { page: 'test', ...body }); } finally { useEnv('chat'); }
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.equal(script.length, 0, '모델 응답 다 씀');
-  return { ...r.body, calls: w.calls, sids: [...new Set([...w.calls.board, ...w.calls.notices.map((n) => n.session_id)])] };
+  return { ...r.body, calls: w.calls, sids: [...new Set([...w.calls.board, ...w.calls.notices.map((n) => n.session_id)])], srcs: [...new Set(w.calls.rows.map((x) => x.meta && x.meta.sidSource))] };
 }
 
 test('새 화면: 빈 id로 시작 → 서버 표를 받아 다음 턴에 돌려줌, 저장·문자 바로가기는 표 안의 서버 id', async () => {
@@ -368,4 +368,43 @@ test('P1-5: 상담 번호 발급 호출 제한 — 같은 사람 1분 10회 넘�
   } finally { useEnv('chat'); }
   assert.deepEqual(codes, [...Array(10).fill(200), 429]);
   assert.equal(hits.length, 0, '발급은 바깥 호출 없음(공용 제한 기록도 안 씀)');
+});
+
+// ───────── 상담 id 출처 표시(보드 #152 합의: chat_logs.meta.sidSource, 그 상담의 모든 기록) ─────────
+const srcOf = (rows) => [...new Set(rows.map((x) => x.meta && x.meta.sidSource))];
+test('sidSource: 새 화면 상담·예전 비UUID 대체 id는 server, 손님·답 모든 줄에 남김', async () => {
+  const a = await turn({ messages: [], raw: '', state: undefined }, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'new');
+  assert.ok(a.calls.rows.length >= 2 && a.calls.rows.some((x) => x.role === 'user'));
+  assert.deepEqual(srcOf(a.calls.rows), ['server']);
+  const b = await turn({ messages: [], raw: 's' + 'lx3k9a2bq8w7e6r5', state: undefined }, START.content, [coffee(400), lead(), text('예상 견적이에요.')], 'old');
+  assert.deepEqual(srcOf(b.calls.rows), ['server'], '비밀값 UUID도 서버가 만든 id');
+});
+
+test('sidSource: 배포 전 상담 이어받기는 carried — 예전 화면 여러 턴·새로고침 뒤에도 계속 carried', async () => {
+  const base = { messages: V1_CHAT.messages.slice(0, -1), reply: '', raw: V1_CHAT.sid, state: V1_CHAT.state };
+  const t1 = await turn(base, GO200, [coffee(200), lead({ isUpdate: true }), text('200잔으로 바꿨어요.')], 'old');
+  const t2 = await turn(t1, GO250, [coffee(250), lead({ isUpdate: true }), text('250잔으로 바꿨어요.')], 'old');
+  const t3 = await turn(t2, GO200, [coffee(200), lead({ isUpdate: true }), text('200잔으로 바꿨어요.')], 'new');
+  const t4 = await turn(t3, GO250, [coffee(250), lead({ isUpdate: true }), text('250잔으로 바꿨어요.')], 'new');
+  assert.deepEqual(srcOf([t1, t2, t3, t4].flatMap((t) => t.calls.rows)), ['carried']);
+  assert.ok(/^[0-9a-f-]{36}\.c[\w-]{22}$/.test(t4.sessionId), '이어받은 id의 표는 출처까지 서명');
+  // 표의 출처 표시를 떼어 server로 바꿔 끼우면 서명이 안 맞음
+  const swapped = t4.sessionId.replace('.c', '.');
+  assert.equal(readToken(swapped, 'chat'), '');
+  assert.equal(resolveSid(t4.sessionId, 'chat').src, 'carried');
+});
+
+test('sidSource: 간편 견적 — 새 번호는 server, 배포 전 번호 재시도·추가 정보는 carried', async () => {
+  notify._reset();
+  useEnv('quick'); const tok = resolveSid('', 'quick'); useEnv('chat');
+  const n = await runQuick({ quick: { ...V1_QUICK.quick, items: [{ ...V1_QUICK.quick.items[0], qty: 302 }], sid: tok.token } });
+  assert.deepEqual(srcOf(n.calls.rows), ['server']);
+  notify._reset();
+  const realNow = Date.now; Date.now = () => F.NOW + 60 * 1000;
+  try {
+    const q = await runQuick({ quick: V1_QUICK.quick, retry: { receipt: V1_QUICK.receipt } });
+    const e = await runQuick({ quick: { kind: 'extra', sid: q.body.sid, contact: V1_QUICK.quick.contact, eventDate: '2026-12-24', payMethod: '세금계산서', address: '', email: '' } });
+    assert.deepEqual(srcOf(e.calls.rows), ['carried']);
+    assert.ok(e.calls.rows.every((x) => x.session_id === V1_QUICK.sid));
+  } finally { Date.now = realNow; }
 });

@@ -23,14 +23,14 @@ const UNSET = ['SLACK_WEBHOOK_LEAD', 'SLACK_WEBHOOK_QUOTE', 'STAFF_NOTIFY', 'REC
 // 가짜 바깥 서비스 — 시험(test/session-id.test.js)도 같은 것을 씀
 // notices: 문자 선점 기록(가짜 staff_notices) — 여러 요청이 같은 DB를 보는 경우 넘겨서 같이 씀
 function fakeWorld(rows, script = [], notices = new Map()) {
-  const calls = { sms: [], board: [], notices: [] };
+  const calls = { sms: [], board: [], rows: [], notices: [] };
   const json = (value, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => value, text: async () => JSON.stringify(value) });
   const fetch = async (url, opts = {}) => {
     const u = String(url), body = opts.body ? JSON.parse(opts.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { if (!script.length) throw new Error('모델 응답 큐 비었음'); return json(script.shift()); }
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(rows);
     if (u.includes('/rpc/capacity_check')) return json({}, 503);
-    if (u.includes('/rpc/chat_log_add')) { calls.board.push(...body.p_rows.map((x) => x.session_id)); return json({}); }
+    if (u.includes('/rpc/chat_log_add')) { calls.board.push(...body.p_rows.map((x) => x.session_id)); calls.rows.push(...body.p_rows); return json({}); }
     if (u.includes('/rpc/staff_notice_claim')) return json(body.p_rows.map((r) => {
       calls.notices.push({ notice_key: r.notice_key, session_id: r.session_id });
       if (notices.has(r.notice_key)) return { notice_key: r.notice_key, claimed: false, accept_state: 'accepted', message_id: 'M1' };

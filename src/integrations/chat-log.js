@@ -6,6 +6,12 @@ const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabas
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
 
 const { isSafeSid } = require('../chat/session-id.js');
+const { AsyncLocalStorage } = require('node:async_hooks');
+
+// 상담 id 출처(#279, 보드 #152): 요청 처리 동안 { sid, src }를 두고, 같은 상담 id 기록이면 모든 줄(손님·답) meta.sidSource에 남김.
+// 'server' = v2 서버가 만든 id, 'carried' = 배포 전 id를 이어 씀. 표시 없는 기록 = 배포 전 기록(보드가 홈페이지 공개에서 뺌)
+const sidCtx = new AsyncLocalStorage();
+const withSidSource = (sid, src, fn) => (sid && src ? sidCtx.run({ sid, src }, fn) : fn());
 
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
@@ -15,8 +21,10 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   const sid = String(sessionId || '');
   if (!isSafeSid(sid)) return { ok: false, skipped: 'no session' };   // 상담 id 계약: 불투명 UUID(또는 quick-UUID)만 저장(보드 #152)
   const rows = [];
-  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: null, page: cut(page, 30) || null });
-  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: meta || null, page: cut(page, 30) || null });
+  const ctx = sidCtx.getStore();
+  const src = ctx && ctx.sid === sid ? { sidSource: ctx.src } : null;
+  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: src, page: cut(page, 30) || null });
+  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: meta || src ? { ...(meta || {}), ...(src || {}) } : null, page: cut(page, 30) || null });
   if (!rows.length) return { ok: false };
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 3000);
   try {
@@ -30,4 +38,4 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   finally { clearTimeout(tm); }
 }
 
-module.exports = { logChat };
+module.exports = { logChat, withSidSource };

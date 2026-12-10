@@ -3,7 +3,7 @@
 // AI가 견적 도구를 부르면 quote-engine으로 계산해 다시 넘긴 뒤, 최종 답변만 프론트로 돌려준다.
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
-const { logChat } = require('../src/integrations/chat-log.js');
+const { logChat, withSidSource } = require('../src/integrations/chat-log.js');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
@@ -64,6 +64,8 @@ module.exports = async function handler(req, res) {
   const nextSid = req.body && req.body.sidV === 2 && sidRes.token ? sidRes.token : rawSid;
   const sid0 = nextSid ? 'v2:' + nextSid : '';
   if (req.body && typeof req.body === 'object') req.body.sessionId = sidRes.sid;
+  // 이 요청의 상담 기록에는 상담 id 출처(meta.sidSource)를 함께 남김(보드 #152 홈페이지 공개 기준)
+  return withSidSource(sidRes.sid, sidRes.src, async () => {
   const opened = openChatState(st0, bindIn);
   if (req.body && req.body.state !== undefined) req.body.state = opened;
   const prevLedger = opened && opened.dlv;
@@ -79,9 +81,9 @@ module.exports = async function handler(req, res) {
     // 봉인 묶음이 바뀌는 응답(예전 봉인 → v2, 첫 표 발급)은 받은 상태를 새 묶음으로 다시 봉인해 돌려줌 — 안 그러면 다음 요청에서 전달 근거를 잃어 중복 전달
     if (!state && bindIn !== sid0 && opened && typeof opened === 'object' && Object.keys(opened).length) state = opened;
     // 상담 id 봉인(sk)이 이번 묶음·id와 다르면 상태를 실어 새로 봉인(화면은 상태가 없는 응답이면 앞 상태를 그대로 둠)
-    if (!state && sidRes.sid && sid0 && openSid(st0, sid0) !== sidRes.sid) state = opened && typeof opened === 'object' && !Array.isArray(opened) ? opened : {};
+    if (!state && sidRes.sid && sid0 && (openSid(st0, sid0) || {}).id !== sidRes.sid) state = opened && typeof opened === 'object' && !Array.isArray(opened) ? opened : {};
     state = rebind(state);
-    if (state && typeof state === 'object' && sidRes.sid && sid0) { const sk = sealSid(sidRes.sid, sid0); if (sk) state = { ...state, sk }; }
+    if (state && typeof state === 'object' && sidRes.sid && sid0) { const sk = sealSid(sidRes.sid, sidRes.src, sid0); if (sk) state = { ...state, sk }; }
     const out = sidRes.token ? { ...body, sessionId: sidRes.token } : body;
     return sendSealed(state ? { ...out, state: sealChatState(state, sid0) } : out);
   };
@@ -465,6 +467,7 @@ module.exports = async function handler(req, res) {
     await alertFailure('error', { where: '서버 예외', reason: String((e && e.message) || e).slice(0, 300), sessionId: (req.body && req.body.sessionId) || '' });
     return res.status(500).json({ error: String(e) });
   }
+  });
 };
 module.exports.drinkRequest = drinkRequest;   // 시험용(손님 희망 음료 목록 파서)
 module.exports.extrasSaid = extrasSaid;   // 시험용(추가 요청 메뉴 찾기)

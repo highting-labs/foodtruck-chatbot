@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { resolveSid } = require('../src/chat/session-id.js');
 const { logLead } = require('../src/integrations/sheet-log.js');
-const { logChat } = require('../src/integrations/chat-log.js');
+const { logChat, withSidSource } = require('../src/integrations/chat-log.js');
 const { checkRate } = require('../src/utils/rate-limit.js');
 const { alertFailure, postLead, smsEnabled } = require('../src/notification/slack-alert.js');
 const { buildNotice, sendStaffNotice, staffNoticeMode } = require('../src/notification/staff-notice.js');
@@ -81,7 +81,7 @@ module.exports = async function handler(req, res) {
 
   // ── 서버 검증·명세(#248): 화면이 보낸 금액·문구는 믿지 않고, quick 입력을 서버 메뉴판·공용 계산기로 다시 계산 ──
   // quick이 없는 요청(배포 전 화면이 캐시된 손님)은 '서버 검증 안 됨'으로 표시하고 금액을 확정 값으로 쓰지 않음
-  let v, rec, key, sidTok = '';   // sidTok: 이 신청의 서버 상담 번호 표 — 응답에 실어 화면이 그 뒤(추가 정보·재시도)에 씀
+  let v, rec, key, sidTok = '', sidSrc = '';   // sidTok: 이 신청의 서버 상담 번호 표 — 응답에 실어 화면이 그 뒤(추가 정보·재시도)에 씀
   if (data.quick && typeof data.quick === 'object') {
     v = verifyQuick(data.quick, await getMenuData());
     // 연락처 오류는 가격 검증과 별개 — 접수하지 않고 손님에게 다시 입력하게 함(화면도 같은 검사를 먼저 함)
@@ -96,7 +96,7 @@ module.exports = async function handler(req, res) {
     // 서명 없는 값은 예전 화면이 만들던 모양(quick- + 영숫자)만 받음 — 그 밖(전화번호 등)은 어느 화면도 만들지 않는 값이라 거절
     if (sr.how === 'derived' && !/^quick-[\w-]{6,60}(\.[\w-]{22})?$/.test(v.sid)) { res.status(400).json({ ok: false, reason: 'invalid_sid' }); return; }
     v = { ...v, sid: sr.sid };
-    sidTok = sr.token;
+    sidTok = sr.token; sidSrc = sr.src;
     key = requestKey(v);
     rec = buildRecord(v, { retry: !!data.retry });
     // 담당자 알림·보드 원문 끝에 신청 키 앞부분 — 저장 실패 장애 알림(같은 키)과 맞춰 이 글로 보드·시트에 옮겨 복구
@@ -128,8 +128,10 @@ module.exports = async function handler(req, res) {
   let out;
   try {
     // 아주 예전 화면(quick 없음): 화면이 보낸 번호도 서버 상담 id로만(#279). 번호가 없거나 비밀값이 없으면 상담 기록 없이 알림만
-    const legacySid = !key && data.board && typeof data.board.sid === 'string' && data.board.sid.trim() ? resolveSid(data.board.sid, 'quick').sid : '';
-    out = await deliver({ v, rec, key, done, sid: v.sid || legacySid || undefined });
+    const lr = !key && data.board && typeof data.board.sid === 'string' && data.board.sid.trim() ? resolveSid(data.board.sid, 'quick') : null;
+    const sid = v.sid || (lr && lr.sid) || undefined;
+    // 상담 기록 meta.sidSource(보드 #152): 이 신청 상담 id의 출처
+    out = await withSidSource(sid, v.sid ? sidSrc : lr && lr.src, () => deliver({ v, rec, key, done, sid }));
   } catch (e) {
     out = { ok: false, complete: false, status: 502, body: { ok: false, reason: 'notify_error', verify: v.status, channels: done } };
   } finally {
