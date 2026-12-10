@@ -29,20 +29,26 @@ const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + ++tid, 
 const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구' };
 
 /** 가짜 바깥 서비스와 함께 대화 한 턴을 돌린다. */
-async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state }) {
+async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state, ledger = true }) {
+  // 앞 턴 접수 표시 = 그때 서버가 봉인한 장부(#235 후속). ledger:false는 화면 글만 있고 서버 장부가 없는 경우(이전 화면·위조)
+  if (ledger) state = require('./server-ledger.js').withServerLedger(messages, sessionId, state);
   const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [] };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
   const realFetch = global.fetch;
+  const claimed = new Set();
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://api.anthropic.com/')) { calls.model++; calls.bodies.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
-    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return solapi === 'ok' ? json(200, { statusCode: '2000' }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
+    if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text ?? body.message); if (solapi === 'timeout') throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); return solapi === 'ok' ? json(200, { statusCode: '2000', messageId: 'M' + calls.sms.length }) : json(400, { errorMessage: 'NotEnoughBalance' }); }
     if (u === 'https://slack.test/lead') { calls.slackLead.push(body.text); return json(slackLead === 'ok' ? 200 : 500, {}); }
     if (u === 'https://slack.test/quote') { calls.slackQuote.push(body.text); return json(200, {}); }
     if (u === 'https://sheet.test/hook') { calls.sheet.push(body); return json(sheet === 'ok' ? 200 : 500, {}); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/chat_log_add')) { calls.chatlog.push(body.p_rows); return json(chatlog === 'ok' ? 200 : 500, {}); }
+    // 직원 문자 선점·기록(#264): 선점이 확인돼야 보냄 — 이 실행 안에서 같은 키는 한 번만 선점
+    if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_claim')) return json(200, body.p_rows.map((r) => { const had = claimed.has(r.notice_key); claimed.add(r.notice_key); return { notice_key: r.notice_key, claimed: !had, accept_state: had ? 'accepted' : 'sending', message_id: null }; }));
+    if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_settle')) return json(200, body.p_rows.length);
     if (u.startsWith('https://sb.test/rest/v1/rpc/capacity_check')) return json(500, {});   // 여유 조회는 실패로(없어도 접수는 됨)
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(500, {});            // 메뉴는 저장소의 스냅숏으로
     throw new Error('시험이 모르는 주소로 나감: ' + u);
@@ -549,7 +555,7 @@ test('정상 번호로 접수: 문자 1건·시트 1건·"전달됐어요" 표�
   assert.match(r.calls.sms[0], /연락처: 010-5555-0199/);
   assert.match(r.calls.sms[0], /견적: 800,000원/);
   assert.equal(r.leads.length, 1);
-  assert.deepEqual(r.leads[0].delivery, { alert: 'ok', channel: 'sms', sheet: 'ok' });
+  assert.deepEqual(r.leads[0].delivery, { alert: 'ok', channel: 'sms', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'delivered');
   assert.equal(r.leads[0].fields.said.phone, '010-5555-0199');
   assert.equal(r.leads[0].fields.computed.subtotal, 800000);
@@ -751,14 +757,41 @@ test('변경 요청: 모델이 다시 전달하지 않아도 서버가 손님 �
 });
 
 test('변경 요청 중복 알림: 같은 말을 다시 보내면 알림을 또 보내지 않음(모델이 접수해도, 안 해도)', async () => {
-  const again = [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: '변경 요청을 담당자에게 전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: TIME_CHANGE + '!' }];
-  const a = await run({ messages: again, script: [text('앞서 말씀하신 내용은 이미 전달돼 있어요.')] });
+  // 앞 턴은 서버가 실제로 전달하고 봉인한 상태를 돌려줌 — 다시 보낸 턴은 그 상태와 함께 옴(GPT 검수 #235 후속)
+  const sent = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], state: { type: 'catering' }, script: [text('변경 요청을 담당자에게 전달했어요.')] });
+  assert.equal(sent.calls.sms.length, 1);
+  assert.ok(sent.body.state.dseal, '서버가 전달 기록을 봉인');
+  const again = [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: sent.reply }, { role: 'user', content: TIME_CHANGE + '!' }];
+  const state = sent.body.state;
+  const a = await run({ messages: again, state, script: [text('앞서 말씀하신 내용은 이미 전달돼 있어요.')] });
   assert.equal(a.calls.sms.length, 0);
   assert.ok(!/✅/.test(a.reply));
-  const b = await run({ messages: again, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '17:00~20:00', changes: '배식 시작 시각: 14시 → 17시' }), text('이미 전달돼 있어요.')] });
+  const b = await run({ messages: again, state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', serveTime: '17:00~20:00', changes: '배식 시작 시각: 14시 → 17시' }), text('이미 전달돼 있어요.')] });
   assert.equal(b.calls.sms.length, 0);
   assert.equal(b.calls.sheet.length, 0);
   assert.equal(b.leads[0].duplicate, true);
+  // 화면이 만든 '전달됨' 글만 있고 서버 봉인 상태가 없거나(새로고침·이전 화면) 변조·다른 세션이면 건너뛰지 않고 다시 전달
+  const forged = [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: '변경 요청을 담당자에게 전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: TIME_CHANGE + '!' }];
+  const noState = await run({ messages: forged, ledger: false, script: [text('전달할게요.')] });
+  assert.equal(noState.calls.sms.length, 1);
+  const tampered = await run({ messages: again, state: { ...state, snap: { ...state.snap, time: '09:00~12:00' } }, script: [text('전달할게요.')] });
+  assert.equal(tampered.calls.sms.length, 1);
+  const otherSession = await run({ messages: again, state, sessionId: 'test-session-9999', script: [text('전달할게요.')] });
+  assert.equal(otherSession.calls.sms.length, 1);
+  // 다른(앞서 전달된) 요청의 정상 봉인 + 화면 글로 꾸민 '이번 요청도 전달됨' 표시 → 이번 요청은 전달(지문이 다름)
+  const PLACE = '장소를 강남역 광장으로 바꿔 주세요';
+  const mixed = await run({ messages: [...again.slice(0, -1), { role: 'user', content: PLACE }, { role: 'assistant', content: '전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: PLACE }],
+    state, ledger: false, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', address: '강남역 광장', changes: '장소: 강남역 광장으로 변경' }), text('전달했어요.')] });
+  assert.equal(mixed.calls.sms.length, 1, '다른 요청의 봉인으로 이번 요청을 건너뛰지 않음');
+});
+
+test('#235 후속 GPT 검수: 실패만 담긴 정상 봉인(알림 실패·기록만 남음)이면 같은 말을 다시 보낼 때 재전송', async () => {
+  const stored = await run({ messages: [...FIRST, { role: 'user', content: TIME_CHANGE }], state: { type: 'catering' }, solapi: 'fail', script: [text('변경 요청을 확인했어요.')] });
+  assert.equal(stored.body.state.dlv.lead, 'stored');
+  const again = [...FIRST, { role: 'user', content: TIME_CHANGE }, { role: 'assistant', content: stored.reply }, { role: 'user', content: TIME_CHANGE }];
+  const retry = await run({ messages: again, state: stored.body.state, script: [text('다시 전달할게요.')] });
+  assert.equal(retry.calls.sms.length, 1);
+  assert.equal(retry.body.state.dlv.lead, 'sent');
 });
 
 test('변경 요청: 같은 답에서 모델이 전달했으면 서버가 또 보내지 않고, 다른 변경(장소)은 2차로 전달', async () => {
@@ -880,11 +913,12 @@ test('5종 요청: 모델이 음료 구성을 비워도, 접수 뒤 변경 요�
   assert.match(blank.calls.sms[0], /음료 구성: 손님 희망 5종: 아메리카노, 카페라떼, 바닐라라떼, 복숭아아이스티, 레몬에이드 \(손님 말: /);
   const first = [{ role: 'user', content: '간편세트 200잔 강남구 견적 주세요. 010-5555-0199' }, { role: 'assistant', content: '- 간편세트 3,300원 × 200잔 — 660,000원\n**합계 760,000원**\n\n' + MARK }];
   const later = '음료를 6종으로 변경해 주세요. 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드로요';
-  const chg = await run({ messages: [...first, { role: 'user', content: later }], script: [text('담당자가 확인해서 알려 드릴게요.')] });   // 모델이 전달을 빠뜨림 → 서버 자동 전달
+  const chg = await run({ messages: [...first, { role: 'user', content: later }], state: { type: 'catering' }, script: [text('담당자가 확인해서 알려 드릴게요.')] });   // 모델이 전달을 빠뜨림 → 서버 자동 전달
   assert.equal(chg.calls.sms.length, 1);
   assert.match(chg.calls.sms[0], /변경 요청 1차\]/);
   assert.match(chg.calls.sms[0], /⚠ 음료 구성 확인 필요 — 손님 희망 6종: 아메리카노, 카페라떼, 유자차, 핫초코, 레몬에이드, 청포도에이드/);
-  const resend = await run({ messages: [...first, { role: 'user', content: later }, { role: 'assistant', content: '전달했어요.\n\n' + MARK_CHANGE }, { role: 'user', content: later }], script: [text('이미 전달돼 있어요.')] });
+  // 다시 보낸 턴은 서버가 봉인해 돌려준 상태와 함께 옴(GPT 검수 #235 후속)
+  const resend = await run({ messages: [...first, { role: 'user', content: later }, { role: 'assistant', content: chg.reply }, { role: 'user', content: later }], state: chg.body.state, script: [text('이미 전달돼 있어요.')] });
   assert.equal(resend.calls.sms.length, 0);
 });
 
@@ -1031,7 +1065,7 @@ test('문자 실패 + 슬랙 접수 채널 성공: 전달된 것으로 봄', asy
 test('문자·슬랙 알림 실패 + 시트 기록 성공: "전달됐어요" 대신 "확인 후 연락", 장애 알림에는 손님 번호 없음', async () => {
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail' });
   assert.equal(lastLine(r.reply), MARK_STORED);
-  assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok' });
+  assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'stored');
   assert.equal(r.calls.slackQuote.length, 1);
   assert.match(r.calls.slackQuote[0], /접수 문자 발송 실패/);
@@ -1243,4 +1277,91 @@ test('대략 금액 답: "안팎"으로 바꾼 금액은 정해진 표기로, �
   const line = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 14시부터요' }, { role: 'assistant', content: first }, { role: 'user', content: '번호 없이 대략 금액만 보기' }],
     script: [tool('calculate_quote', BASIC200), text('배식 시간은 14:00~17:00로 잡았어요. 대략 80만 원(확정 전)이에요.')] });
   assert.equal(line.reply.split('\n')[0], '대략 80만 원(확정 전)이에요.');   // 계산기에 없는 "180만 원" 문장은 기존 보정이 빼고, 숫자가 "1대략 80만"으로 깨지지 않음
+});
+
+// ───────── #254 GPT 재검수: 장부는 서버의 실제 접수 결과로, 같은 문장이라도 중간에 다른 답이 끼면 새 요청 ─────────
+test('#254 GPT 재검수: 같은 문장을 다시 보내도 중간에 다른 답(비교 견적)이 있었으면 이전 성공으로 건너뛰지 않고 다시 전달', async () => {
+  const GO = '이 견적으로 진행해 주세요 부탁드립니다';
+  const sent = await run({ messages: [...FIRST, U(GO)], state: { type: 'catering' }, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('전달했어요.')] });
+  assert.equal(sent.calls.sms.length, 1);
+  assert.equal(sent.body.state.dlv.lead, 'sent');
+  assert.ok(sent.body.state.dlv.last);
+  // 바로 같은 말을 다시 보내면 같은 요청(재전송 안 함)
+  const again = await run({ messages: [...FIRST, U(GO), A(sent.reply), U(GO)], state: sent.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('이미 전달됐어요.')] });
+  assert.equal(again.calls.sms.length, 0);
+  // 중간에 비교 견적만 보여 준 답이 끼면 지문을 버림 → 같은 문장도 새 요청으로 다시 전달
+  const compare = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?')], state: sent.body.state, script: [text('클래식세트 200잔이면 대략 90만 원이에요.')] });
+  assert.equal(compare.calls.sms.length, 0);
+  assert.equal(compare.body.state.dlv.last, undefined);
+  // 비교를 계산 없이 답한 뒤 "이 견적"은 어느 견적인지 애매 → 이전 견적으로 보내지 않고 확인 질문(v10 실제 수신 TC-04b)
+  const go2 = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?'), A(compare.reply), U(GO)], state: compare.body.state, script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '클래식세트로 진행 요청' }), text('전달했어요.')] });
+  assert.equal(go2.calls.sms.length, 0, '확인 전에는 이전 견적으로 진행 전달 안 함');
+  assert.match(go2.reply, /메뉴와 수량을 한 번 더/);
+  // 손님이 메뉴·수량을 다시 말하면 같은 진행 요청도 이전 성공으로 건너뛰지 않고 다시 전달
+  const go3 = await run({ messages: [...FIRST, U(GO), A(sent.reply), U('클래식세트로 하면 얼마예요?'), A(compare.reply), U(GO), A(go2.reply), U('베이직세트 200잔으로 진행해 주세요 부탁드립니다')], state: go2.body.state, script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', isUpdate: true, changes: '진행 요청' }), text('전달했어요.')] });
+  assert.equal(go3.calls.sms.length, 1, '확인 뒤 다시 전달');
+});
+
+test('#254 GPT 재검수: 최소 주문 마무리 경로(답에 접수 표시 없음)도 실제 알림 결과로 장부 갱신 — 실패면 다음 요청에서 다시 보냄', async () => {
+  const asked = '최소 주문은 음식값 600,000원부터라, 이 금액에 못 미치면 행사 진행이 어려워요. 말씀하신 메뉴는 150,000원이라 450,000원이 모자라요. ① 모자란 금액을 더해 진행하거나 ② 메뉴나 수량을 늘려 맞추실 수 있어요. 어떻게 할까요?';
+  const msgs = [U('실속세트 50잔 강남구 견적 주세요. 010-5555-0199'), A('견적이에요.\n\n' + MARK), U('실속세트 50잔으로 할게요'), A(asked), U('그럼 안 할게요')];
+  const ok = await run({ messages: msgs, script: [] });
+  assert.equal(ok.meta.minDeclineClose, true);
+  assert.equal(ok.calls.sms.length, 1);
+  assert.doesNotMatch(lastLine(ok.reply), /전달됐어요|접수 완료/);   // 손님 안내 문구는 그대로(표시 줄 없음)
+  assert.ok(!ok.body.state || ok.body.state.dlv.lead === 'sent', '알림 성공이면 장부는 그대로 sent(바뀐 게 없으면 상태를 다시 보내지 않음)');
+  const fail = await run({ messages: msgs, solapi: 'fail', script: [] });
+  assert.equal(fail.calls.sms.length, 1);
+  assert.equal(fail.body.state.dlv.lead, 'stored', '알림 실패는 표시 줄이 없어도 장부에 기록만 남은 접수로');
+  // 다음 요청: 기록만 남은 접수 → 다시 보냄(유실 방지)
+  const next = await run({ messages: [...msgs, A(fail.reply), U('연락처는 010-5555-0199예요')], state: fail.body.state, script: [text('확인했어요.')] });
+  assert.equal(next.calls.sms.length, 1);
+});
+
+// ───────── #263 직원 알림톡: Slack 없이 담당자 알림·전달 상태·개인정보 제외·중복 방지 ─────────
+test('#263 직원 문자 켜짐(12-09 문자 전용): Slack 대신 문자 1건, 고객 연락처 없음, 같은 요청 반복 0건, 잔액 부족은 접수 보존·전달 실패, 응답 불명은 재발송 0, 예전 문자 설정이 켜져도 손님 정보 문자 없음', async () => {
+  const keep = { ...process.env };
+  Object.assign(process.env, { STAFF_ALERT_TO: '010-0000-0901', BOARD_URL: 'https://board.test' }); delete process.env.STAFF_NOTIFY;
+  try {
+    const sent = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], slackLead: 'ok', sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', email: 'a@b.co', address: '강남구 역삼로 123', region: '강남구', eventDate: '2026-12-20', menu: '베이직세트 200잔' }), text('전달했어요.')] });
+    assert.equal(sent.calls.slackLead.length, 0, 'Slack을 부르지 않음');
+    assert.equal(sent.calls.sms.length, 1, '문자 1건');
+    const m = sent.calls.sms[0];
+    const dl = sent.leads[0] && sent.leads[0].delivery;
+    assert.equal(dl && dl.noticeState, 'accepted', '문자 상태는 상담 기록과 따로 남김(보드·홈페이지 계약)');
+    assert.match(dl && dl.noticeKey, /^[0-9a-f]{40}$/, 'staff_notices.event_key와 같은 키');
+    assert.equal(typeof m, 'string', '알림톡 아님(문자 본문) — 수신 번호·SMS/LMS 구분은 staff-notice.test.js');
+    assert.equal(m, '[푸드트럭 챗봇 상담]\n\n신규 상담이 접수되었습니다.\n\n날짜: 12/20\n시간: 확인 필요\n지역: 강남\n메뉴: 베이직세트(커피음료 7종)\n수량: 200잔\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '지역 목록 지명·서버 메뉴·바로가기만');
+    assert.doesNotMatch(sent.reply, /전달됐어요/, '문자 접수는 수신 확인이 아니라 "접수 완료" 표시');
+    const all = JSON.stringify(m);
+    for (const pii of ['5555', '0199', '홍길동', 'a@b.co', '역삼로']) assert.ok(!all.includes(pii), '알림에 개인정보 없음: ' + pii);
+    assert.equal(sent.body.state.dlv.lead, 'sent', '문자 접수 = 다시 보내지 않음(장부)');
+    // 바로 같은 요청을 다시 보내면 중복 발송 없음(기존 전달 장부)
+    const again = await run({ messages: [U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199'), A(sent.reply), U('12월 20일 14시부터 베이직세트 200잔 강남구 역삼로 123 견적 주세요. 010-5555-0199')], state: sent.body.state, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444',
+      script: [tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', isUpdate: true }), text('이미 전달됐어요.')] });
+    assert.equal(again.calls.sms.length, 0, '같은 요청 반복은 재발송 안 함');
+    // 잔액 부족: 알림 실패여도 상담 기록은 저장, 손님에게 "전달됨"이라 하지 않음
+    const poor = await run({ messages: [U('12월 21일 베이직세트 200잔 강남구 견적이요. 010-5555-0199')], solapi: 'fail', sessionId: 'bbbbbbbb-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(poor.calls.sms.length, 1);
+    assert.ok(poor.calls.chatlog.length >= 1, '상담 기록 보존');
+    assert.notEqual(poor.body.state?.dlv?.lead, 'sent', '실패는 전달 성공으로 남기지 않음');
+    // 응답 불명(시간 초과): 손님에겐 접수까지만, 같은 요청 반복에도 다시 보내지 않음(실제로 나갔을 수 있음)
+    const T = U('12월 22일 베이직세트 200잔 강남구 견적이요. 010-5555-0199');
+    const slow = await run({ messages: [T], solapi: 'timeout', sessionId: 'cccccccc-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(slow.calls.sms.length, 1);
+    assert.equal(slow.leads[0].delivery.alert, 'unknown', '보드 기록에 접수 불명으로 남김');
+    assert.match(lastLine(slow.reply), /접수/, '손님 답 표시는 접수');
+    const slow2 = await run({ messages: [T, A(slow.reply), T], state: slow.body.state, solapi: 'ok', sessionId: 'cccccccc-1111-2222-3333-444444444444',
+      script: [tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', region: '강남구', isUpdate: true }), text('이미 접수됐어요.')] });
+    assert.equal(slow2.calls.sms.length, 0, '응답 불명 뒤 반복 요청에 재발송 없음');
+    // 예전 문자 설정(LEAD_SMS_ENABLED)이 켜져 있어도 직원 알림 모드에선 손님 정보 문자를 보내지 않음
+    process.env.LEAD_SMS_ENABLED = 'true';
+    const legacy = await run({ messages: [U('12월 23일 베이직세트 200잔 강남구 견적이요. 010-5555-0199')], solapi: 'fail', sessionId: 'dddddddd-1111-2222-3333-444444444444',
+      script: [tool('calculate_quote', BASIC200), tool('submit_lead', { contactName: '홍길동', phone: '010-5555-0199', region: '강남구' }), text('접수됐어요.')] });
+    assert.equal(legacy.calls.sms.length, 1, '직원 알림 1건만(예전 문자 경로 없음)');
+    assert.ok(!JSON.stringify(legacy.calls.sms).includes('5555') && !JSON.stringify(legacy.calls.sms).includes('홍길동'));
+  } finally { for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k]; Object.assign(process.env, keep); }
 });
