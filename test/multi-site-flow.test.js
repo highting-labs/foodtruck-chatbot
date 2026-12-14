@@ -9,6 +9,8 @@ test('35곳 견적: 장소 수와 인분 구분, 경기권 임시 출장비, 발
   assert.equal(q.subtotal,24500000);assert.equal(q.generator,0);assert.equal(q.generatorPendingSites,35);
   assert.match(customerReply(c,q),/24,500,000원/);
   assert.match(customerReply(c,q),/장소당 음식값 최소 600,000원/);
+  assert.match(customerReply(c,q),/간식 같은 다른 메뉴와 함께 구성하셔서 최소 금액만 맞춰 주시면/,'최소 금액 맞춤 안내(실무 시트 K1202 다회, 전수 검수 REQ-024·025)');
+  assert.match(customerReply(c,q,true),/adding other items such as snacks/);
   assert.match(customerReply(c,q),/출장비는 경기권 임시/);
   assert.match(staffQuote(c,q),/부가세 포함 26,950,000원/);
 });

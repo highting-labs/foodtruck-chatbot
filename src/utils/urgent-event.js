@@ -62,8 +62,8 @@ const STAFF_CHECK = /(?:가능\s?여부|가능한지|되는지).{0,30}담당(?:�
 function withUrgentEventGuidance(reply, english) {
   const print = PRINT_WORD.test(String(reply || '')) && STAFF_CHECK.test(String(reply || ''));   // 모델이 따로 담당자 확인을 말해 두 갈래가 될 때만(그 밖의 급건 안내는 기존 문구)
   const notice = (print ? PRINT_GUIDANCE : GUIDANCE)[english ? 'en' : 'ko'];
-  // 안내 문구는 서버가 한 번 붙인다. 일정·제작 확약만 빼고 다른 답과 견적은 보존한다.
-  const commitment = /(?:오늘|내일|모레|당일|행사|일정|배정|제작)(?:\s*(?:행사|일정|진행|예약|배정|제작|은|는|이|가|에|도|으로|로|까지|모두|바로))*\s*(?:가능(?:합니다|해요|해\s?드려요|해\s?드릴\s?수\s?있어요)|불가능(?:합니다|해요)|불가(?:입니다|해요)|(?:할|해\s?드릴)\s?수\s?(?:있|없)(?:어요|습니다)|해\s?드릴게요|확정(?:됐어요|입니다))|\b(?:event|date|truck|availability|printing|banners?)\s+(?:is confirmed|is (?:un)?available|can be (?:made|printed)|cannot be (?:made|printed))\b/i;
+  // 안내 문구는 서버가 한 번 붙인다. 일정·제작 확약만 빼고 다른 답과 견적은 보존한다("대부분 진행 가능해요"·"문제없이 진행하실 수 있어요"도 확약 — 실무 캡처, 전수 검수 REQ-092).
+  const commitment = /(?:오늘|내일|모레|당일|행사|일정|배정|제작)(?:\s*(?:행사|일정|진행|예약|배정|제작|은|는|이|가|에|도|으로|로|까지|모두|바로|대부분|거의|충분히|문제\s?없이|무리\s?없이))*\s*(?:가능(?:합니다|해요|해\s?드려요|해\s?드릴\s?수\s?있어요)|불가능(?:합니다|해요)|불가(?:입니다|해요)|(?:할|하실|해\s?드릴)\s?수\s?(?:있|없)(?:어요|습니다)|해\s?드릴게요|확정(?:됐어요|입니다))|\b(?:event|date|truck|availability|printing|banners?)\s+(?:is confirmed|is (?:un)?available|can be (?:made|printed)|cannot be (?:made|printed))\b/i;
   const bareCommitment = /^(?:네,?\s*)?(?:(?:불)?가능(?:합니다|해요)|불가입니다)[.!]?$/;
   // 평소 제작 기한("현수막은 행사 2일 전까지 제작 가능")은 오늘~모레 행사에 맞지 않아 첫 문장으로 나오면 앞뒤가 어긋남(#289 회귀 관찰 1)
   const usualLeadTime = /\d+\s*일\s*전까지(?:도|는)?\s*(?:제작|출력)/;
