@@ -10,13 +10,23 @@ const LEAD_MARK = { ko: '✅ 상담 접수 완료 — 담당자에게 전달됐�
 const LEAD_MARK_STORED = { ko: '✅ 상담 접수 완료 — 담당자가 확인 후 연락드려요', koUpdate: '✅ 추가 정보 접수 완료 — 담당자가 확인 후 연락드려요', koChange: '✅ 변경 요청 접수 완료 — 담당자가 확인 후 연락드려요', en: '✅ Your request has been received. Our staff will check and contact you.' };
 // 알림도 기록도 모두 실패 — 접수됐다고 하지 않고 다시 보내 달라고 안내(다음 턴에 다시 접수할 수 있게 ✅ 표시를 붙이지 않음)
 const LEAD_FAIL = { ko: `죄송해요, 지금 상담 신청이 담당자에게 전달되지 않았어요. 잠시 후 다시 보내 주시거나 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `Sorry, your request could not be delivered just now. Please send it again in a moment or call us at ${PHONE_TEXT}.` };
-// 직원 알림은 접수(또는 접수 여부 불명)됐는데 상담 기록 저장만 실패 — "전달 안 됨·다시 보내 달라"고 하면 사실과 다르고 손님이 다시 보내게 됨(#290).
-// 담당자가 받았다고도 하지 않음(보드 바로가기에 내용이 없을 수 있음), 접수 표시 줄도 붙이지 않음
-const LEAD_SAVE_LATE = { ko: `상담 신청은 받았어요. 다만 상담 내용 저장이 늦어지고 있어 담당자 확인이 늦어질 수 있어요. 급하시면 대표번호 ${PHONE_TEXT}로 연락 주세요.`, en: `We have received your request, but saving it is delayed, so our staff may take longer to check it. For urgent matters, please call ${PHONE_TEXT}.` };
-/** 상담 기록 저장 실패 때 손님 안내: 직원 알림이 접수(불명 포함)됐으면 늦어짐 안내, 아니면 전달 실패 안내 */
-const leadFailReply = (lstate, english) => (lstate === 'delivered' ? LEAD_SAVE_LATE : LEAD_FAIL)[english ? 'en' : 'ko'];
+// 직원 알림은 접수(또는 접수 여부 불명)됐는데 상담 기록 저장만 실패 — "전달 안 됨·다시 보내 달라"고 하면 사실과 다르고 손님이 다시 보내도 문자는 다시 안 나감(#290).
+// 직원 문자는 보드 바로가기만 담고 운영엔 시트 기록이 없어, 이 접수의 연락처는 담당자가 못 볼 수 있음 → 나중에 저장된다고 약속하지 않고 대표번호 연락을 부탁.
+// 담당자가 받았다고 하지 않고(문자는 사업자 접수까지만 앎), 불명이면 알림이 갔다고도 하지 않음. 접수 표시 줄도 붙이지 않음
+const LEAD_SAVE_FAIL = {
+  ko: `상담 신청 알림은 접수됐지만, 상담 내용을 저장하지 못해 담당자가 연락처를 확인하지 못할 수 있어요. 번거로우시겠지만 대표번호 ${PHONE_TEXT}로 연락 주세요.`,
+  en: `Your request notice was accepted, but we could not save your request, so our staff may not see your contact details. Please call us at ${PHONE_TEXT}.`,
+  koUnknown: `상담 신청 알림 전송 결과를 확인하지 못했고 상담 내용도 저장하지 못해, 담당자가 연락처를 확인하지 못할 수 있어요. 번거로우시겠지만 대표번호 ${PHONE_TEXT}로 연락 주세요.`,
+  enUnknown: `We could not confirm that your request notice was sent, and we could not save your request, so our staff may not see your contact details. Please call us at ${PHONE_TEXT}.`,
+};
+/** 상담 기록 저장 실패 때 손님 안내: 직원 알림이 접수(불명 포함)됐으면 저장 실패·대표번호 안내, 아니면 전달 실패 안내. ds = 이번 요청의 접수 결과 목록 */
+const leadFailReply = (lstate, english, ds = []) => {
+  if (lstate !== 'delivered') return LEAD_FAIL[english ? 'en' : 'ko'];
+  const unknown = ds.some((d) => d && d.alert === 'unknown');
+  return LEAD_SAVE_FAIL[(english ? 'en' : 'ko') + (unknown ? 'Unknown' : '')];
+};
 /** 장애 알림 사유(장소 이름은 ops-alert 코드표와 맞물려 바꾸지 않음) */
-const leadFailReason = (lstate) => (lstate === 'delivered' ? '직원 알림은 접수, 상담 기록 저장 실패(손님에게 저장 지연 안내)' : '손님에게 접수 실패를 안내함');
+const leadFailReason = (lstate) => (lstate === 'delivered' ? '직원 알림은 접수(또는 불명), 상담 기록 저장 실패 — 손님에게 대표번호 연락 안내' : '손님에게 접수 실패를 안내함');
 // 직원 문자 모드는 솔라피 '발송 요청 접수'까지만 알아 "전달됐어요" 표시를 쓰지 않음 — 보드 저장 확인 뒤 "접수 완료" 표시(GPT 검수 P0-2)
 const leadMark = (state, kind, english) => { const M = state === 'stored' || require('../notification/staff-notice.js').staffNoticeMode() ? LEAD_MARK_STORED : LEAD_MARK; return english ? M.en : kind === 'change' ? M.koChange : kind === 'update' ? M.koUpdate : M.ko; };
 // 이번 요청의 접수들이 어디까지 갔는지: delivered(모두 알림 감) / stored(알림은 실패, 시트에는 남음) / pending(시트도 안 됨 — 상담 기록 저장 결과로 정함)
@@ -145,7 +155,7 @@ const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보�
 // 같은 말인지 비교용 정규화(공백·문장부호 제거). 같은 말 재전송 판단은 서버 전달 장부로(src/chat/state-trust.js, #235 후속)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_LATE, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_FAIL, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;

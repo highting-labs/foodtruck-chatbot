@@ -68,12 +68,14 @@ test('#290 B2 문자는 사업자 접수, 상담 기록 저장 실패: "전달 �
   assert.equal(b.leadFailed, true, '대표번호 안내 허용 유지');
   assert.doesNotMatch(b.reply, /전달되지 않았어요|다시 보내/, '실제로는 문자 접수됨');
   assert.doesNotMatch(b.reply, /접수 완료/, '보드 기록이 없어 정상 접수로 안내하지 않음(#264 P0-2)');
-  assert.match(b.reply, /저장이 늦어지고/);
+  assert.match(b.reply, /알림은 접수됐지만, 상담 내용을 저장하지 못해[\s\S]*대표번호/, '나중에 저장된다고 약속하지 않고 대표번호 연락 부탁');
+  assert.doesNotMatch(b.reply, /늦어지/);
   assert.ok(b.state && b.state.snap, '전달한 상담 상태 유지(다음 턴 변경 판단)');
   // 다음 턴: 손님이 안내대로 기다리며 다시 물음·같은 말 반복 → 문자 0통
   const c = await run([...h, bot(b.reply), user('접수된 거 맞나요?')], { state: b.state, board: 'fail' });
   const d = await run([...h, bot(b.reply), user('연락처는 ' + PHONE + ' 입니다')], { state: b.state });
   assert.equal(c.calls.sms.length + d.calls.sms.length, 0, '재발송 0통');
+  for (const r of [c, d]) assert.doesNotMatch(r.reply, /전달되지 않았어요|다시 보내/, '다음 턴에도 실제와 다른 실패 안내 없음');
 });
 
 test('#290 B3 문자 접수 여부 불명 + 저장 실패: 자동 재발송 없음, 전달됐다고 하지 않음', async () => {
@@ -81,7 +83,9 @@ test('#290 B3 문자 접수 여부 불명 + 저장 실패: 자동 재발송 없�
   const h = [FIRST, bot(a.reply), user('연락처는 ' + PHONE + ' 입니다')];
   const b = await run(h, { state: a.state, board: 'fail', sms: 'timeout' });
   assert.equal(b.calls.sms.length, 1);
-  assert.doesNotMatch(b.reply, /전달됐어요|전달되지 않았어요|다시 보내/);
+  assert.equal(b.leadFailed, true);
+  assert.match(b.reply, /전송 결과를 확인하지 못했고[\s\S]*대표번호/, '불명은 알림이 갔다고도 하지 않음');
+  assert.doesNotMatch(b.reply, /전달됐어요|전달되지 않았어요|다시 보내|알림은 접수됐/);
   const c = await run([...h, bot(b.reply), user('네 기다릴게요')], { state: b.state });
   assert.equal(c.calls.sms.length, 0, '불명은 다시 보내지 않음');
 });
@@ -102,7 +106,10 @@ test('#290 B5 단일 행사도 같은 규칙: 문자 접수 + 저장 실패면 �
   const r = await run([start], { board: 'fail', script: script() });
   assert.equal(r.calls.sms.length, 1);
   assert.doesNotMatch(r.reply, /전달되지 않았어요|접수 완료/);
-  assert.match(r.reply, /저장이 늦어지고/);
+  assert.match(r.reply, /상담 내용을 저장하지 못해/);
+  // 다음 턴(저장 복구 후): 같은 말 다시 보내도 재발송 0통 — 단일 행사 상태(snap) 유지 확인
+  const again = await run([start, bot(r.reply), start], { state: r.state, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('이미 접수돼 있어요.')] });
+  assert.equal(again.calls.sms.length, 0, '단일 행사 다음 턴 재발송 0통');
   const n = await run([start], { sessionId: '', script: script() });
   assert.equal(n.calls.sms.length, 0, '상담 번호 없으면 문자 0통');
   assert.match(n.reply, /전달되지 않았어요/);

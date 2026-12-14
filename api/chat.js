@@ -396,7 +396,7 @@ module.exports = async function handler(req, res) {
           // 직원 알림이 접수된 경우 전달한 상담 상태(snap)를 유지 — 다음 턴 변경 판단이 신규로 되돌아가지 않게(#290)
           const keepSnap = lstate === 'delivered' && meta.leadSnap ? { snap: meta.leadSnap } : null;
           const state = (followupReceipt || keepSnap) && { type: 'catering', ...inState, ...(keepSnap || {}), ...(followupReceipt ? { followupReceipts: [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt] } : {}) };
-          return res.status(200).json({ reply: leadFailReply(lstate, english), usage, leadFailed: true, ...(state ? { state } : {}) });
+          return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), usage, leadFailed: true, ...(state ? { state } : {}) });
         }
       } else if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(logP); else await logP;
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
@@ -428,7 +428,7 @@ module.exports = async function handler(req, res) {
       const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply: doneReply, meta: Object.assign(meta, { usage, fallback: true, leadState: lstate }) }).catch(() => ({ ok: false }));
       if (boardRequired(lstate) && (!lg || !lg.ok)) {
         await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: leadFailReason(lstate), sessionId });
-        return res.status(200).json({ reply: leadFailReply(lstate, english), leadFailed: true });
+        return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), leadFailed: true });
       }
       return res.status(200).json({ reply: doneReply });
     }
