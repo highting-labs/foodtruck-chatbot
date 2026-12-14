@@ -20,6 +20,8 @@
 | 문자 이벤트 키(대화형) | `delivery.noticeKey` | text(40, hex) | `staff_notices.event_key`와 같은 값 — 같은 신규·변경·진행 이벤트를 두 테이블에서 잇는 키(12-09 추가) |
 | 문자 상태(대화형) | `delivery.noticeState` | text | 접수 당시 결과(참고용): `accepted` · `unknown` · `failed` · `held`(선점 확인 못 해 **보내지 않음** — 보통 `staff_notices` 행 없음. 선점 응답만 유실됐으면 `sending` 행이 남아 10분 뒤 `unknown`으로 닫힘) · `already`(재시도라 다시 안 보냄 — 상태는 `noticeKey`로 `staff_notices`에서). 표시는 2-1장 판정을 따름 |
 | 문자 이벤트 키(간편 견적) | `chat_logs.meta.noticeKey` (`meta.source='quick'`) | text(40, hex) | 직원 문자 모드에서 **문자 보내기 전에** 상담 기록과 함께 저장(12-09 추가). `staff_notices.event_key`와 같은 값. 이 칸이 없는 간편 견적 = 예전(Slack 시절) 기록 |
+| 기록 묶음 지문 | `chat_logs.meta.rk` (assistant 행, 복구 행은 user 행에도) | text(16, hex) | 한 턴의 손님 말·답 묶음 지문(12-14 추가, #292). 상담 기록 저장 실패 뒤 복구로 같은 묶음이 다시 들어오면 같은 값 — **같은 상담에서 rk가 같으면 같은 기록**(보드는 하나만 보이거나 "복구된 기록"으로 묶어 표시 권장). 예전 행에는 없음 |
+| 복구된 기록 | `chat_logs.meta.recovered.at` | text(ISO 시각) | 접수 턴 저장이 실패해 나중에 다시 넣은 행(12-14 추가, #292). `at` = 처음 저장하려던 시각 — 대화 순서는 `created_at` 대신 이 값으로 두는 것을 권장. 직원 문자는 처음 접수 때 한 번만 감(복구 때 문자 없음) |
 | 직원 알림 채널 | `delivery.channel`, `staff_notices.channel` | text | `sms` · `lms`(90바이트 기준 자동). 보존값 `alimtalk`, 예전 값 `slack`·`already` |
 | 알림 이벤트 | `staff_notices.event_key` | text(40, hex) | 같은 접수 이벤트(상담 ID·종류·알림 내용 지문, 간편 견적은 신청 키). 같은 값이면 같은 알림 |
 | 발송 요청 접수 여부 | `delivery.alert`, `staff_notices.accept_state` | text | delivery: `ok` · `unknown` · `fail` / staff_notices: `sending`(보내는 중) · `accepted`(솔라피 접수 — **수신 아님**) · `unknown`(불명, 다시 안 보냄) · `failed`(거절) |

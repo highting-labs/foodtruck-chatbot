@@ -349,6 +349,7 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const lg=await logChat({sessionId,page,userText:latest,reply,meta}).catch(()=>({ok:false}));
   if(boardRequired(lstate)&&!lg?.ok){
     await alertFailure('error',{where:'다회 행사 접수',reason:leadFailReason(lstate),sessionId});
+    res.logRec=lg;   // 못 넣은 기록은 화면에 암호화해 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
     // 직원 알림이 접수된 경우 전달한 상담 상태(snap)를 유지 — 다음 턴 변경 판단이 신규로 되돌아가지 않게(#290)
     return res.status(200).json({reply:leadFailReply(lstate,english,meta.tools.filter(t=>t.name==='submit_lead').map(t=>t.delivery)),usage,leadFailed:true,state:{type:'catering',...(lstate==='delivered'&&meta.leadSnap?{snap:meta.leadSnap}:{})}});
   }

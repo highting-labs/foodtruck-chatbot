@@ -193,6 +193,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
   if (boardRequired(lstate) && (!lg || !lg.ok)) {
     await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: leadFailReason(lstate), sessionId });
+    res.logRec = lg;   // 못 넣은 기록은 화면에 암호화해 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
     return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), usage, leadFailed: true, state: { type: T, ...(lstate === 'delivered' && meta.leadSnap ? { snap: meta.leadSnap } : {}) } });
   }
   return res.status(200).json(Object.assign({ reply, usage, state: { type: T, ...(meta.leadSnap ? { snap: meta.leadSnap } : inState.snap ? { snap: inState.snap } : {}) } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움

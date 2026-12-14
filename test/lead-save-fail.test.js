@@ -123,11 +123,11 @@ test('#290 B5 단일 행사도 같은 규칙: 문자 접수 + 저장 실패면 �
   const again = await run([start, bot(r.reply), user('추가로 문의드려요, 연락처는 ' + PHONE + ' 입니다')], { state: r.state, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true }), text('확인했어요.')] });
   assert.equal(again.calls.sms.length, 0, '단일 행사 다음 턴 재발송 0통');
   // 접수 여부를 물으면: 모델에게 "접수돼 있어요" 대신 대표번호 안내를 지시, 답의 대표번호 허용
-  const ask = await run([start, bot(r.reply), user('접수된 거 맞나요?')], { state: r.state, script: [text('담당자가 연락처를 확인하지 못할 수 있어 대표번호 1877-6901로 연락 부탁드려요.')] });
+  const ask = await run([start, bot(r.reply), user('접수된 거 맞나요?')], { state: r.state, board: 'fail', script: [text('담당자가 연락처를 확인하지 못할 수 있어 대표번호 1877-6901로 연락 부탁드려요.')] });
   assert.match(ask.calls.model[0], /상담 내용 저장에 실패해/);
   assert.doesNotMatch(ask.calls.model[0], /네, 접수돼 있어요/);
   assert.match(ask.reply, /1877-6901/, '대표번호가 지워지지 않음');
-  assert.equal(ask.state.dlv.nb, true, '접수 없는 턴에도 표시 유지');
+  assert.equal(ask.state.dlv.nb, true, '접수 없는 턴에도 표시 유지(저장 복구도 실패한 동안)');
   const n = await run([start], { sessionId: '', script: script() });
   assert.equal(n.calls.sms.length, 0, '상담 번호 없으면 문자 0통');
   assert.match(n.reply, /전달되지 않았어요/);
