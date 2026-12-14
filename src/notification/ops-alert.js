@@ -91,15 +91,10 @@ async function deliver(row, kind, place, count) {
  *  record: 'ok'(DB 기록됨) | 'fail'
  * 예외를 던지지 않음
  */
-// 생명주기 시험용(#288 격리 Preview): 미리보기(VERCEL_ENV=preview)에서만 기록 전에 일부러 기다려 손님 응답(1.5초) 뒤에도 waitUntil 작업이 끝까지 도는지 봄. 운영·로컬에서는 무시
-const testDelay = () => { const d = Number(process.env.OPS_ALERT_TEST_DELAY_MS); return process.env.VERCEL_ENV === 'preview' && d > 0 ? Math.min(d, 5000) : 0; };
-
 async function sendOps({ kind, where } = {}) {
   try {
     if (kind !== 'error' && kind !== 'store') return { state: 'off', record: 'fail' };
     const place = placeCode(where);
-    const delay = testDelay();
-    if (delay) { await new Promise((r) => setTimeout(r, delay)); console.log('ops alert test: delay done', delay); }
     const row = oneRow(await opsClaim({ kind, place, send: opsSendOn() }));
     if (!row) { console.warn('ops alert: 선점 확인 못 함 — 보내지 않음', kind, place); return { state: 'not_claimed', record: 'fail' }; }
     if (!row.claimed) return { state: 'duplicate', record: 'ok' };

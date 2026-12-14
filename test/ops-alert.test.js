@@ -313,10 +313,3 @@ test('접수 문자 실패 요약: 장애 문자 꺼짐(기록만)·상한이어
   db.tick(6 * MIN);
   assert.deepEqual(await leadFailDigest(), { ok: true, count: 2, state: 'recorded', record: 'ok' });
 }));
-
-test('생명주기 시험용 지연은 미리보기에서만 — 운영·로컬은 무시', () => withEnv({ ...ON, OPS_ALERT_TEST_DELAY_MS: '3000', VERCEL_ENV: 'production' }, async () => {
-  mock();
-  const t = Date.now();
-  await sendOps({ kind: 'error', where: 'AI 호출' });
-  assert.ok(Date.now() - t < 500);
-}));
