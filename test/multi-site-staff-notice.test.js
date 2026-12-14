@@ -205,3 +205,19 @@ test('#293 최종 검수 A14 "오전 말고 오후에 전화 주세요"는 행�
   assert.equal(field(t.calls.sms[0], '날짜'), '12/24');
   assert.equal(field(t.calls.sms[0], '시간'), '14:00');
 });
+
+test('#293 최종 검수 A15 한 문장에서 한 칸은 유지·다른 칸은 변경 — 바뀐 칸만 새 값', async () => {
+  const cases = [
+    ['날짜는 그대로, 시간만 오후 2시로 변경해 주세요', ['12/24', '14:00']],
+    ['장소는 동일하고 날짜만 12월 26일로 변경해 주세요', ['12/26', '12:00']],
+    ['행사 시간 오후 2시로 변경, 연락 부탁드려요', ['12/24', '14:00']],
+  ];
+  for (const [said, want] of cases) {
+    const say = convo();
+    await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+    await say('연락받을 곳: ' + PHONE);
+    const r = await say(said);
+    assert.equal(r.calls.sms.length, 1, said);
+    assert.deepEqual([field(r.calls.sms[0], '날짜'), field(r.calls.sms[0], '시간')], want, said);
+  }
+});

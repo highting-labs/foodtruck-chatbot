@@ -238,6 +238,8 @@ const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|�
 const TIME_VALUE=/\d{1,2}\s*시(?!간)|\d{1,2}:\d{2}/;
 const DATE_VALUE=/\d{1,2}\s*(?:월|일(?!정))|\d{1,2}\/\d{1,2}|내일|모레/;
 const KEEP_WHEN=/그대로|동일|같아요|같습니다|같게|유지/;
+// 유지·연락 시각 판정은 마디마다("날짜는 그대로, 시간만 오후 2시로" — 바뀐 칸만 읽음, #293 최종 검수)
+const parts=t=>String(t).split(/[,.!?\n]|(?<=하고|이고)\s+/).map(x=>x.trim()).filter(Boolean);
 function eventWhen(texts,now){
   const today=new Date(now+9*3600e3).toISOString().slice(0,10);
   const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d&&d>=today;};
@@ -252,9 +254,9 @@ function eventWhen(texts,now){
     const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t);
     // 처음 말한 값은 읽히면 씀. 정해진 뒤에는 그 칸을 바꾸는 변경 요청일 때만 — 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(null)
     if(date===null)date=readDate(t);
-    else if(change&&DATE_VALUE.test(t)&&!KEEP_WHEN.test(t))date=readDate(t);
+    else if(change){const c=parts(t).filter(x=>DATE_VALUE.test(x)&&!KEEP_WHEN.test(x));if(c.length)date=readDate(c.join(' '));}
     if(time===null)time=readTime(t);
-    else if(change&&TIME_VALUE.test(t)&&!KEEP_WHEN.test(t)&&!CONTACT_TIME.test(t))time=readTime(t);
+    else if(change){const c=parts(t).filter(x=>TIME_VALUE.test(x)&&!KEEP_WHEN.test(x)&&!CONTACT_TIME.test(x));if(c.length)time=readTime(c.join(' '));}
   }
   return {date,time};
 }
