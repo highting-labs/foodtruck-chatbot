@@ -57,7 +57,14 @@ function withGasNotice(reply,texts,english=false,tail='') {
 // 전기 조건을 읽을 때 가스 이야기 구절은 뺌 — "가스 사용은 불가하고 전기는 있어요"의 '불가'를 전기 불가로 읽어
 // 자가발전기 비용이 붙던 일(12-14 출시 전 시험 REQ-089). 구절은 연결 어미·쉼표로 나누고, 전기를 함께 말한 구절은 그대로 둠
 const POWER_WORD_RE = /(?<!발)전기|220\s?V|콘센트|power|electric/i;
-const withoutGasClauses = (s = '') => String(s).split(/(?<=(?:하고|이고|지만|는데|인데|고))\s+|,\s*|;\s*|\s+(?:and|but)\s+/i)
-  .filter((c) => !GAS.test(c) || POWER_WORD_RE.test(c)).join(' ');
+// 가스 구절을 빼고 남은 말에 전기 판정어가 없으면("전기, 가스 다 안 돼요"·"가스는 불가하고 전기도 마찬가지예요") 원문 그대로 —
+// 서술어가 가스 쪽에만 붙은 말에서 전기 없음이 사라져 발전기 비용이 빠지지 않게(#302 독립 검수)
+// 판정어 = 전기 상태를 읽는 쪽(conversation-state·multi-site-flow)이 쓰는 말과 같게 — "확인하니"처럼 판정에 안 쓰이는 말은 제외
+const POWER_VERDICT_RE = /불가|없|안\s?(?:돼|되|들어|나와)|못\s?(?:써|쓰)|가능|됩니다|돼요|되요|돼\b|있|지원|쓸\s?수\s?있|몰라|모르|모름|미정|확인\s?(?:중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know|no power|not available|\bok\b|available/i;
+const withoutGasClauses = (s = '') => {
+  const kept = String(s).split(/(?<=(?:하고|이고|지만|는데|인데|고))\s+|,\s*|;\s*|\s+(?:and|but)\s+/i)
+    .filter((c) => !GAS.test(c) || POWER_WORD_RE.test(c)).join(' ');
+  return POWER_VERDICT_RE.test(kept.replace(/발전기/g, '')) ? kept : String(s);
+};
 
 module.exports = { withoutGasClauses, gasTurn, gasCondition, gasChanged, GAS_NOTE, GAS_NOTICE, withGasNotice };

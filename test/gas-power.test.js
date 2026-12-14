@@ -54,6 +54,8 @@ test('가스 구절을 빼고 전기 조건을 읽음', () => {
   assert.equal(withoutGasClauses('전기도 안 되고 가스도 불가해요'), '전기도 안 되고');
   assert.equal(withoutGasClauses('가스랑 전기 둘 다 안 돼요'), '가스랑 전기 둘 다 안 돼요');
   assert.equal(withoutGasClauses('전기 없어요'), '전기 없어요');
+  // 서술어가 가스 쪽에만 붙으면 원문 그대로(전기 없음이 사라지지 않게, #302 독립 검수)
+  for (const t of ['전기, 가스 다 안 돼요', '전기, 가스 모두 불가예요', '전기, 가스 둘 다 없어요', '가스는 불가하고 전기도 마찬가지예요', '가스도 안 되고 전기도요', 'power, gas not available']) assert.equal(withoutGasClauses(t), t, t);
 });
 
 test('가스 불가 + 전기 있음: 발전기 비용 없음, 가스 메모는 유지(단일 행사)', async () => {
@@ -64,6 +66,13 @@ test('가스 불가 + 전기 있음: 발전기 비용 없음, 가스 메모는 �
   assert.match(r.leadTool.input?.note || JSON.stringify(r.leadTool), /가스 사용 불가/, '담당자 메모에 가스 불가');
   const no = await run([user(`강남 베이직세트 200잔, 12월 22일 12시, 전기도 안 되고 가스도 불가해요. ${PHONE}`)], [tool('calculate_quote', { items: [{ name: BASIC, servings: 200 }], region: '강남구', startTime: '12:00', eventDate: '2026-12-22', powerAvailable: true }), text('예상 견적이에요.')], undefined, 'test-gas-power-2');
   assert.ok(genCost(no.quote) > 0, '전기 없음이면 발전기 비용 유지');
+  // 앞 턴 '전기 돼요' 뒤 정정 — 전기 없음으로 바뀌고 발전기 비용 유지
+  for (const [i, fix] of ['다시 확인하니 전기, 가스 다 안 돼요.', '정정할게요, 가스는 불가하고 전기도 마찬가지예요.'].entries()) {
+    const start = user(`강남 베이직세트 200잔, 12월 22일 12시, 전기 돼요. ${PHONE}`);
+    const r2 = await run([start, bot('예상 견적이에요.'), user(fix)], [tool('calculate_quote', { items: [{ name: BASIC, servings: 200 }], region: '강남구', startTime: '12:00', eventDate: '2026-12-22', powerAvailable: false }), text('바꾼 견적이에요.')], undefined, 'test-gas-power-fix-' + i);
+    assert.equal(r2.state.cond.power, 'no', fix);
+    assert.ok(genCost(r2.quote) > 0, fix + ' → 발전기 비용');
+  }
 });
 
 test('다회 행사: "모든 장소 가스 불가, 전기는 있어요"는 전기 가능', () => {
@@ -72,4 +81,5 @@ test('다회 행사: "모든 장소 가스 불가, 전기는 있어요"는 전�
   assert.equal(c.power, 'yes');
   const n = readMultiSite(['경기권 35곳 간편세트 각 장소 200잔', '모든 장소 전기 사용 불가입니다'], data);
   assert.equal(n.power, 'no');
+  assert.equal(readMultiSite(['경기권 35곳 간편세트 각 장소 200잔', '모든 장소 전기, 가스 다 안 돼요'], data).power, 'no');
 });
