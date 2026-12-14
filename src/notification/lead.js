@@ -7,6 +7,7 @@ const { sendLeadAlert } = require('./lead-notify.js');
 const { buildNotice, staffNoticeMode } = require('./staff-notice.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
+const { sessionOk } = require('../integrations/chat-log.js');
 const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState, alertDone } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
@@ -478,7 +479,11 @@ async function handleLead(input, ctx = {}) {
     subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
   // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
-  const res = alertDone(receipt?.alert) ? (receipt.alert === 'unknown' ? { ok: false, state: 'unknown', channel: 'already' } : { ok: true, channel: 'already' }) : await sendLeadAlert(lines.join('\n'), notice);
+  // 직원 문자는 내용 대신 보드 바로가기만 담음 — 상담 번호가 없으면 보드에 기록도 바로가기도 없고, 응답 봉인도 못 해 턴마다 신규로 다시 보내게 됨(#290 관찰 B).
+  // 이때는 보내지 않고 실패로 둠(손님에게는 전달 실패 안내)
+  const noSession = staffNoticeMode() && !sessionOk(ctx.sessionId);
+  const res = alertDone(receipt?.alert) ? (receipt.alert === 'unknown' ? { ok: false, state: 'unknown', channel: 'already' } : { ok: true, channel: 'already' })
+    : noSession ? { ok: false, reason: 'no_session' } : await sendLeadAlert(lines.join('\n'), notice);
   // 직원 문자는 '발송 요청 접수'(2000)까지만 앎 — 담당자가 받았다고 말하지 않음
   const staffSms = !!staffNoticeMode();
   // 직원 알림 접수 여부 불명(시간 초과 등): 실제로 나갔을 수 있어 다시 보내지 않음 — 손님에겐 "접수됨"까지만, 보드에 'unknown'으로 남김(#264 검수)

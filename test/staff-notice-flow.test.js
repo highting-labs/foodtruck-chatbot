@@ -96,7 +96,9 @@ test('#264 흐름: 중요 변경 1건(변경 템플릿), 계산 실패한 비교
 test('#264 보드 저장 실패: 알림이 갔어도 정상 접수로 안내하지 않음(직원 알림은 상세가 보드에만 있음)', async () => {
   const r = await run([start], [coffee(400), lead(), text('예상 견적이에요.')], undefined, { boardOK: false, sessionId: 'aaaaaaaa-2640-4000-8000-000000000002' });
   assert.equal(r.leadFailed, true);
-  assert.match(r.reply, /전달되지 않았어요/);
+  // #290: 문자는 접수됐으므로 "전달되지 않았어요·다시 보내 주세요"는 사실과 다름(다시 보내면 중복 문자) → 저장 지연 안내, 접수 완료 표시 없음
+  assert.doesNotMatch(r.reply, /접수 완료|전달되지 않았어요|다시 보내/);
+  assert.match(r.reply, /저장이 늦어지고/);
 });
 
 test('#264 알림 실패(잔액 부족): 상담 기록은 저장, 손님에겐 접수까지만, 기록에 실패·잔액 부족 표시', async () => {

@@ -6,7 +6,7 @@ const {RULES} = require('../quote/quote-calc.js');
 const {SKIP_TEXT, SKIP_SAID} = require('./contact-card.js');
 const MULTI_CARD = {ko:'담당자와 장소별 상세 견적을 조율하시려면 아래에 연락받으실 곳을 남겨 주세요. 예상 견적만 확인하셔도 괜찮아요.',en:'Leave your contact details below if you would like our team to coordinate a detailed quote for each site.'};
 const {vetContact} = require('../inquiry/contact.js');
-const {leadState, leadMark, LEAD_FAIL, looksLikeChange, boardRequired} = require('./lead-marks.js');
+const {leadState, leadMark, leadFailReply, leadFailReason, looksLikeChange, boardRequired} = require('./lead-marks.js');
 const {cleanLeadValue} = require('./text-fixes.js');
 const {handleLead} = require('../notification/lead.js');
 const {logChat} = require('../integrations/chat-log.js');
@@ -287,8 +287,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   meta.usage=usage;
   const lg=await logChat({sessionId,page,userText:latest,reply,meta}).catch(()=>({ok:false}));
   if(boardRequired(lstate)&&!lg?.ok){
-    await alertFailure('error',{where:'다회 행사 접수',reason:'알림·시트·상담 기록 실패',sessionId});
-    return res.status(200).json({reply:LEAD_FAIL[english?'en':'ko'],usage,leadFailed:true,state:{type:'catering'}});
+    await alertFailure('error',{where:'다회 행사 접수',reason:leadFailReason(lstate),sessionId});
+    // 직원 알림이 접수된 경우 전달한 상담 상태(snap)를 유지 — 다음 턴 변경 판단이 신규로 되돌아가지 않게(#290)
+    return res.status(200).json({reply:leadFailReply(lstate,english),usage,leadFailed:true,state:{type:'catering',...(lstate==='delivered'&&meta.leadSnap?{snap:meta.leadSnap}:{})}});
   }
   // 단일 행사 cond를 유지하지 않는다. 다음 턴에도 사용자 메시지로 다회 조건을 재구성한다.
   return res.status(200).json({reply,usage,state:{type:'catering',...(meta.leadSnap?{snap:meta.leadSnap}:inState.snap?{snap:inState.snap}:{})},...(card?{card,cardKind:'inquiry'}: {})});
