@@ -118,3 +118,18 @@ test('D1-5 "접수된 거 맞나요?"에 모델이 변경 접수(isUpdate, 바�
   const ch = await run([start, bot(r.reply), user('시간을 15시로 바꿔도 연락 주실 수 있나요?')], { state: r.state, script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남', startTime: '15:00', eventDate: '2026-12-23', powerAvailable: true }), tool('submit_lead', { contactName: '시험회사', phone: PHONE, isUpdate: true, changes: '시간: 14:00 → 15:00' }), text('변경 요청을 담당자에게 전달했어요.')] });
   assert.equal(ch.calls.sms.length, 1, '실제 변경은 1통');
 });
+
+test('D1-6 접수 여부를 묻더라도 새 정보(장소·이메일·담당자)가 함께 있으면 변경 접수는 그대로 1통(#298 재검수)', async () => {
+  const start = user('강남에서 12월 23일 14시에 베이직세트 200잔 견적 부탁해요. 전기 있어요. ' + PHONE);
+  const first = () => [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남', startTime: '14:00', eventDate: '2026-12-23', powerAvailable: true }), tool('submit_lead', { contactName: '시험회사', phone: PHONE }), text('예상 견적이에요.')];
+  const cases = [
+    ['장소가 역삼동 GS타워인데 접수됐나요?', { address: '서울 강남구 역삼동 GS타워', changes: '장소: 강남 → 역삼동 GS타워' }],
+    ['이메일 test@example.com 도 전달됐나요?', { email: 'test@example.com' }],
+    ['담당자 이름은 김철수 과장인데 전달됐나요?', { contactPerson: '김철수 과장' }],
+  ];
+  for (const [said, extra] of cases) {
+    const r = await run([start], { script: first() });
+    const x = await run([start, bot(r.reply), user(said)], { state: r.state, script: [tool('submit_lead', { contactName: '시험회사', phone: PHONE, isUpdate: true, ...extra }), text('전달했어요.')] });
+    assert.equal(x.calls.sms.length, 1, said + ' → 1통');
+  }
+});

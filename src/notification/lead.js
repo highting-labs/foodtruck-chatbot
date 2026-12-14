@@ -57,7 +57,7 @@ async function handleLead(input, ctx = {}) {
   const gasNow = catering && gasCondition(ctx.userTexts);
   const gasChanged = gasNow && gasNow !== prevSnap?.gas;
   const falseCancellation = isQuestion(lastText) && /취소/.test(p.changes || '') && !looksLikeChange(lastText);
-  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation || (p.isUpdate && receiptQuestion(lastText))) && !cancel && !gasChanged
+  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation || (receiptQuestion(lastText) && !p.changes && !p.email && !p.address && !p.contactPerson)) && !cancel && !gasChanged
       && !(ctx.powerState && ctx.powerState !== pc.power && /전기|콘센트|220\s*V/i.test(lastText))) {
     if (!ctx.alertPending) return { status: 'not_sent', fields: null, skippedQuestion: true };
     // 이전 접수만 재전송: 이번 턴의 비교 계산은 대기 중인 접수 조건에 쓰지 않는다.

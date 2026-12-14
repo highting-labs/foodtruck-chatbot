@@ -86,7 +86,9 @@ const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|p
 const isQuestion = (s) => /[?？]\s*$|(나요|가요|까요|ㄹ까요|을까요|는지요?|can i|could i|is it possible|how much)[\s.!~]*$/i.test(String(s || '').trim());
 const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''));
 // 접수 여부·연락 시점만 묻는 말(새 값 없음): 모델이 변경 접수를 다시 불러도 내용 없는 변경 문자를 보내지 않음(#298 재확인 D1-a)
-const receiptQuestion = (s = '') => isQuestion(s) && !hasNewValue(s) && /접수|전달|연락|received|submitted/i.test(String(s));
+// 짧은 확인 물음만(다른 정보·요청이 섞인 말은 제외 — "장소가 ○○인데 접수됐나요?"·"이메일 ○○도 전달됐나요?"는 그대로 접수, #298 재검수)
+const RECEIPT_OTHER = /@|장소|주소|위치|이메일|메일|담당|이름|성함|메뉴|추가|현수막|배너|스티커|발전기|전기|인원|수량|변경|바꾸|바꿔|넣|빼|\badd\b|change|email|address/i;
+const receiptQuestion = (s = '') => { s = String(s); return isQuestion(s) && !hasNewValue(s) && /접수|전달|연락|received|submitted/i.test(s) && !RECEIPT_OTHER.test(s) && s.replace(/\s/g, '').length <= 20; };
 const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
 // 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
 const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
