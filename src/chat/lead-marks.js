@@ -19,6 +19,11 @@ const LEAD_SAVE_FAIL = {
   koUnknown: `상담 신청 알림 전송 결과를 확인하지 못했고 상담 내용도 저장하지 못해, 담당자가 연락처를 확인하지 못할 수 있어요. 번거로우시겠지만 대표번호 ${PHONE_TEXT}로 연락 주세요.`,
   enUnknown: `We could not confirm that your request notice was sent, and we could not save your request, so our staff may not see your contact details. Please call us at ${PHONE_TEXT}.`,
 };
+// 앞선 접수의 상담 기록이 아직 저장되지 않은(장부 nb) 대화의 다음 답들: 모델이 대표번호 안내를 빠뜨려도 서버가 붙임(#291 회귀 D1)
+const LEAD_SAVE_PENDING = {
+  ko: `앞서 남기신 상담 내용을 아직 저장하지 못해 담당자가 연락처를 확인하지 못할 수 있어요. 번거로우시겠지만 대표번호 ${PHONE_TEXT}로 연락 주세요.`,
+  en: `We have not been able to save your earlier request yet, so our staff may not see your contact details. Please call us at ${PHONE_TEXT}.`,
+};
 /** 상담 기록 저장 실패 때 손님 안내: 직원 알림이 접수(불명 포함)됐으면 저장 실패·대표번호 안내, 아니면 전달 실패 안내. ds = 이번 요청의 접수 결과 목록 */
 const leadFailReply = (lstate, english, ds = []) => {
   if (lstate !== 'delivered') return LEAD_FAIL[english ? 'en' : 'ko'];
@@ -155,7 +160,7 @@ const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보�
 // 같은 말인지 비교용 정규화(공백·문장부호 제거). 같은 말 재전송 판단은 서버 전달 장부로(src/chat/state-trust.js, #235 후속)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_FAIL, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_FAIL, LEAD_SAVE_PENDING, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;
