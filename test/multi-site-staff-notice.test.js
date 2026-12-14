@@ -180,3 +180,28 @@ test('#293 재검수 A12 변경 요청인데 새 값을 확정할 수 없으면 
   assert.equal(d.calls.sms.length, 1, '월 없는 날짜 변경도 놓치지 않음');
   assert.equal(field(d.calls.sms[0], '날짜'), '확인 필요');
 });
+
+test('#293 최종 검수 A13 다른 변경에 "일정은 동일/날짜는 그대로"를 붙이면 날짜·시간 유지', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+  await say('연락받을 곳: ' + PHONE);
+  const a = await say('장소를 40곳으로 변경해 주세요. 일정은 동일합니다');
+  assert.equal(a.calls.sms.length, 1);
+  assert.deepEqual([field(a.calls.sms[0], '날짜'), field(a.calls.sms[0], '시간'), field(a.calls.sms[0], '장소 수')], ['12/24', '12:00', '40곳']);
+  const b = await say('장소를 45곳으로 바꿔 주세요, 날짜와 시간은 그대로요');
+  assert.deepEqual([field(b.calls.sms[0], '날짜'), field(b.calls.sms[0], '시간')], ['12/24', '12:00']);
+});
+
+test('#293 최종 검수 A14 "오전 말고 오후에 전화 주세요"는 행사 시간 변경이 아님 — 통화 요청 알림만, 시간 유지', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+  await say('연락받을 곳: ' + PHONE);
+  const r = await say('오전 말고 오후에 전화 주세요');
+  // 통화 요청은 기존 규칙대로 담당자에게 알림(실제 요청). 행사 시간은 지우지 않음
+  assert.ok(r.calls.sms.length <= 1);
+  for (const s of r.calls.sms) assert.deepEqual([field(s, '날짜'), field(s, '시간')], ['12/24', '12:00'], '연락 시각이 행사 시간을 지우지 않음');
+  assert.match(leadNote(r), /담당자 통화 요청/, '알림 사유 = 통화 요청');
+  const t = await say('시간은 오후 2시로요');
+  assert.equal(field(t.calls.sms[0], '날짜'), '12/24');
+  assert.equal(field(t.calls.sms[0], '시간'), '14:00');
+});

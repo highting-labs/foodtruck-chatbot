@@ -232,9 +232,12 @@ function customerReply(ctx,q,english=false) {
 const CONTACT_TIME=/전화|통화|연락|회신|콜백|답변/;
 const NOT_EVENT_DATE=/결제|입금|계약|회신|답\s*(?:을|좀)?\s*(?:주|부탁|드)|마감|작년|지난\s*(?:해|번|달)|예전/;
 // 변경 요청: 변경 동사가 있는 말 + "시간은 오후 2시로요"·"○ 말고 ○"처럼 값을 (으)로 바꾸는 말(#293 재검수 — 동사 없는 변경이 묻히던 일)
-const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|도)?[^.?!\n]{0,20}(?:으로|로)(?:\s*(?:요|해|할게|부탁|변경|바꿔|진행)|\s*[.!~]*\s*$)|말고/;
-const ABOUT_TIME=/시간|시각|\d{1,2}\s*시(?!간)|오전|오후|\d{1,2}:\d{2}/;
-const ABOUT_DATE=/날짜|일정|요일|\d{1,2}\s*월|\d{1,2}\s*일(?!정)|\d{1,2}\/\d{1,2}|내일|모레/;
+// "말고"는 날짜·시각 값 바로 뒤일 때만("24일 말고", "12시 말고") — "오전 말고 오후에 전화"는 변경 아님(#293 최종 검수)
+const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|도)?[^.?!\n]{0,20}(?:으로|로)(?:\s*(?:요|해|할게|부탁|변경|바꿔|진행)|\s*[.!~]*\s*$)|\d{1,2}\s*(?:일|시|:\d{2})\s*(?:은|는)?\s*말고/;
+// 다시 읽는 건 새 값(숫자 날짜·시각)이 있을 때만, "그대로·동일·유지"면 건드리지 않음 — 확정값이 확인 필요로 지워지지 않게
+const TIME_VALUE=/\d{1,2}\s*시(?!간)|\d{1,2}:\d{2}/;
+const DATE_VALUE=/\d{1,2}\s*(?:월|일(?!정))|\d{1,2}\/\d{1,2}|내일|모레/;
+const KEEP_WHEN=/그대로|동일|같아요|같습니다|같게|유지/;
 function eventWhen(texts,now){
   const today=new Date(now+9*3600e3).toISOString().slice(0,10);
   const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d&&d>=today;};
@@ -249,9 +252,9 @@ function eventWhen(texts,now){
     const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t);
     // 처음 말한 값은 읽히면 씀. 정해진 뒤에는 그 칸을 바꾸는 변경 요청일 때만 — 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(null)
     if(date===null)date=readDate(t);
-    else if(change&&ABOUT_DATE.test(t))date=readDate(t);
+    else if(change&&DATE_VALUE.test(t)&&!KEEP_WHEN.test(t))date=readDate(t);
     if(time===null)time=readTime(t);
-    else if(change&&ABOUT_TIME.test(t))time=readTime(t);
+    else if(change&&TIME_VALUE.test(t)&&!KEEP_WHEN.test(t)&&!CONTACT_TIME.test(t))time=readTime(t);
   }
   return {date,time};
 }
