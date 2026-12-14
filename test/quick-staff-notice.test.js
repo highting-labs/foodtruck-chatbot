@@ -7,7 +7,11 @@ Object.assign(process.env, {
   SMS_RELAY_URL: 'https://relay.test', SMS_RELAY_TOKEN: 'x'.repeat(64), BOARD_URL: 'https://board.test',
 });
 for (const k of ['SHEET_WEBHOOK_URL', 'SLACK_WEBHOOK_LEAD', 'SLACK_WEBHOOK_QUOTE', 'LEAD_SMS_ENABLED', 'STAFF_NOTIFY', 'STAFF_ALERT_TO']) delete process.env[k];
-const rows = require('../src/menu/menu-snapshot.json').rows;
+const rows = [...require('../src/menu/menu-snapshot.json').rows,
+  // 실제 운영 명칭과 분류를 재현한 모의 메뉴: 사본에 없는 분식 세트와 겨울 음료.
+  { category: '분식류', name: '떡튀 세트(떡볶이, 튀김4ea)', type: 'menu', unit_price: 6000, spec: '인' },
+  { category: '겨울간식', name: '뱅쇼', type: 'menu', unit_price: 4000, spec: '인' },
+];
 const handler = require('../api/notify.js');
 const { getMenuData } = require('../src/menu/menu-source.js');
 const QuoteCalc = require('../src/quote/quote-calc.js');
@@ -112,4 +116,37 @@ test('검수 6: 같은 신청 반복 — 같은 인스턴스·다른 인스턴�
   assert.equal(again.sms.length, 0);
   handler._reset();
   assert.equal((await send(body)).sms.length, 0);
+});
+
+test('#277: 간편 견적 분식 세트·계절 음료 단위는 서버 메뉴 분류 기준(화면 단위 무시)', async () => {
+  const { verifyQuick, requestKey } = require('../src/quote/quick-verify.js');
+  const { buildNotice } = require('../src/notification/staff-notice.js');
+  const { menuName, ...q } = base;
+  const names = ['떡튀 세트(떡볶이, 튀김4ea)', '수박주스', '뱅쇼', menuName];
+  const quick = { ...q, items: names.map(name => ({ name, qty: 300, unit: '개' })) };
+  quick.claimedSubtotal = verifyQuick(quick, D).calc.subtotal;
+  const v = verifyQuick(quick, D);
+  assert.equal(v.status, 'verified');
+  const expectedKey = buildNotice({ kind: 'new', sessionId: quick.sid, source: 'quick', eventKey: 'quick:' + requestKey(v) }).eventKey;
+  const r = await send({ quick });
+  assert.equal(r.body.verify, 'verified');
+  assert.equal(r.sms.length, 1);
+  assert.ok(lines(r.sms[0]).includes('- 떡튀 세트(떡볶이, 튀김4ea): 300인분'));
+  assert.ok(lines(r.sms[0]).includes('- 수박주스: 300잔'));
+  assert.ok(lines(r.sms[0]).includes('- 뱅쇼: 300잔'));
+  assert.ok(lines(r.sms[0]).includes('- ' + menuName + ': 300잔'));
+  assert.ok([...notices.values()].every(n => n.event_key === expectedKey), '문자 선점 키 불변');
+  noPii(r);
+  handler._reset();
+  assert.equal((await send({ quick })).sms.length, 0, '다른 인스턴스 재전송 없음');
+});
+
+test('#277: 분식 단독 mismatch도 인분 표시 및 금액 확인 필요 유지', async () => {
+  const { menuName, ...q } = base;
+  const quick = { ...q, items: [{ name: '떡튀 세트(떡볶이, 튀김4ea)', qty: 300 }], claimedSubtotal: 1 };
+  const r = await send({ quick });
+  assert.equal(r.body.verify, 'mismatch');
+  assert.equal(r.sms.length, 1);
+  assert.deepEqual(lines(r.sms[0]).slice(7, 10), ['메뉴: 떡튀 세트(떡볶이, 튀김4ea)', '수량: 300인분', '※ 금액 확인 필요(화면 금액과 서버 계산이 다름)']);
+  noPii(r);
 });
