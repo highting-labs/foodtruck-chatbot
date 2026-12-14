@@ -10,6 +10,7 @@ const { staffFollowup } = require('./lead-marks.js');
 const { cleanLedger, textKey } = require('./state-trust.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { sidesFromText } = require('./side-banner-consent.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
 // 바깥에 쓰는 것: 메뉴판 읽기(getMenuData)와 meta.setsOff 기록뿐. 요청별로 쌓는 값(계산 결과·접수 대기열)은 handler에 있다.
@@ -97,7 +98,8 @@ async function readConversation({ req, messages, meta }) {
   let powerState = (() => {
     let st = null;
     for (const t of eventTexts) for (const sn of t.split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
-      if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
+      // '발전기' 속 '전기'는 전기 이야기로 보지 않음 — "발전기는 필요 없어요"를 전기 없음으로 읽어 자가발전기 비용이 붙던 일(시험장 #271 R4)
+      if (!/전기|220\s?V|콘센트|power|electric/i.test(sn.replace(/발전기/g, ''))) continue;
       const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
       if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
       else if (/없|안\s?(돼|되|들어|나와)|불가|못\s?(써|쓰)|no power|not available/i.test(s2)) st = 'no';
@@ -127,12 +129,8 @@ async function readConversation({ req, messages, meta }) {
   })();
   // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
   const sidesSaid = (() => {
-    const t = staffFollowup(lastUser?.content).eventText;
-    if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
-    if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
-    // 한쪽만: '좌측·왼쪽·좌 현수막'처럼 쪽을 말한 경우만 — 글자 하나로 보면 문구 속 "푸드트럭하우스"의 '우'를 우측으로 읽음(6차 검수: 급건 현수막 문구 알림에 '우측 따로 제작')
-    if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌측|왼쪽|좌\s?(?:면|쪽|현수막)/.test(t) ? ['좌'] : /우측|오른쪽|우\s?(?:면|쪽|현수막)/.test(t) ? ['우'] : undefined;
-    return undefined;
+    // 문구만 말한 경우는 따로 제작 동의로 보지 않음(#261) — 판정은 side-banner-consent.js sidesFromText
+    return sidesFromText(staffFollowup(lastUser?.content).eventText);
   })();
   // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
   // 물어본 사실만으로는 답한 것으로 보지 않음 — 메뉴만 말한 손님에게 첫 안내의 질문 목록 때문에 카드가 뜨던 일

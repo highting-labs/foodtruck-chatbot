@@ -30,6 +30,11 @@ async function postAlert(text, url = process.env.SLACK_WEBHOOK_QUOTE, max = 1500
 const smsEnabled = () => process.env.LEAD_SMS_ENABLED === 'true';
 // kind: 'sms'(접수 알림 실패) | 'error'(손님에게 오류 답)
 function alertFailure(kind, { where, reason, sessionId, summary } = {}) {
+  // Slack 없는 운영(#264): 장애 채널이 없고 직원 알림 모드면 손님에게 오류 답·저장 실패만 직원 번호로 짧은 문자(손님 정보 없음, 10분에 1건).
+  // 접수 알림 실패('sms')는 같은 경로로 다시 보내 봐야 실패·중복이라 보내지 않음 — 보드 알림 상태로 확인
+  if (!process.env.SLACK_WEBHOOK_QUOTE && require('./staff-notice.js').staffNoticeMode()) {
+    return kind === 'error' || kind === 'store' ? require('./staff-notice.js').sendOpsAlert(kind, where) : Promise.resolve({ ok: false, skipped: true });
+  }
   const head = kind === 'sms'
     ? (smsEnabled() ? '🚨 [견적 챗봇] 접수 문자 발송 실패 — 구글 시트·보드 상담 기록을 확인해 주세요' : '🚨 [견적 챗봇] Slack 접수 알림 실패 — 구글 시트·보드 상담 기록의 저장 여부를 확인해 주세요')
     : kind === 'store' ? '🚨 [간편 견적] 접수 알림은 갔지만 상담 기록 저장 실패 — 접수 채널 글로 보드·시트에 옮겨 주세요'   // #248
