@@ -80,8 +80,10 @@ end $$;
 
 -- 챗봇(정기 점검): 직원 접수 문자 실패·불명 집계 + 요약 선점을 한 번에
 --   셀 대상 = 최근 7일 안에 바뀐 실패·불명 접수 문자 중, 보내는 중·접수·불명인 요약에 아직 안 들어간 건(3일 미확인으로 unknown이 된 건 포함)
---   직전 1시간 안에 보내는 중·접수·불명인 요약, 또는 직전 30분 안에 거절(failed)된 요약이 있으면 새로 만들지 않음(claimed=false)
---     — 동시 Cron·1시간 1통, 중계가 계속 거절할 때 점검마다 상한을 먹지 않게(보드 검수 P3)
+--   직전 1시간 안에 요약 행(보내는 중·접수·불명·기록만·상한)이 있거나, 직전 30분 안에 거절(failed)된 요약이 있으면 새로 만들지 않음(claimed=false)
+--     — 동시 Cron·1시간 1통, 중계가 계속 거절할 때 점검마다 상한을 먹지 않게(보드 검수 P3),
+--       장애 문자 꺼짐(기록만)·상한일 때 5분 점검마다 행이 쌓이지 않게(GPT 검수 22dd949). 기록만·상한 요약에 든 건은 다음 요약(1시간 뒤)에 다시 셈
+--   7일 범위: 7일 넘게 어느 요약에도 보고되지 않은 실패·불명은 요약에서 빠짐(보드 staff_notices 목록에는 남음). 상한·꺼짐이 7일 내내 이어지는 경우만 해당
 --   0건이면 행을 만들지 않음(claimed=false, fail_count=0). 보내다 멈춘 장애 기록(sending 10분)은 unknown으로 닫음
 create or replace function public.ops_lead_fail_claim(p_key text, p_send boolean default true)
 returns table (id bigint, claimed boolean, send_state text, fail_count int)
@@ -94,7 +96,7 @@ begin
   update ops_alerts o set send_state = 'unknown', fail_reason = 'send_interrupted', updated_at = now()
     where o.send_state = 'sending' and o.updated_at < now() - interval '10 minutes';
   if exists (select 1 from ops_alerts o where o.kind = 'lead_fail' and (
-       (o.send_state in ('sending','accepted','unknown') and o.first_at > now() - interval '1 hour')
+       (o.send_state in ('sending','accepted','unknown','recorded','suppressed') and o.first_at > now() - interval '1 hour')
        or (o.send_state = 'failed' and o.first_at > now() - interval '30 minutes'))) then
     return query select null::bigint, false, null::text, 0; return;
   end if;

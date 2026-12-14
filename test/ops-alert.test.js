@@ -41,7 +41,7 @@ function fakeDb() {
       return [{ id: r.id, claimed: true, send_state: st }];
     },
     leadFailClaim(b) {
-      if (rows.some((r) => r.kind === 'lead_fail' && ((['sending', 'accepted', 'unknown'].includes(r.send_state) && r.at > clock - HOUR) || (r.send_state === 'failed' && r.at > clock - 30 * MIN)))) return [{ id: null, claimed: false, send_state: null, fail_count: 0 }];
+      if (rows.some((r) => r.kind === 'lead_fail' && ((['sending', 'accepted', 'unknown', 'recorded', 'suppressed'].includes(r.send_state) && r.at > clock - HOUR) || (r.send_state === 'failed' && r.at > clock - 30 * MIN)))) return [{ id: null, claimed: false, send_state: null, fail_count: 0 }];
       notices.forEach((x, i) => { if (!x.key) x.key = 'n' + i; });
       const live = (a) => ['sending', 'accepted', 'unknown'].includes(rows.find((r) => r.id === a).send_state);
       const pick = notices.filter((x) => x.at > clock - 7 * 24 * HOUR && !items.some((it) => it.key === x.key && live(it.alert)));
@@ -301,4 +301,22 @@ test('직접 모드(중계 없음): OPS_ALERT_TO로만 — 접수 담당 번호�
   ({ calls } = mock());
   assert.equal((await sendOps({ kind: 'error', where: 'AI 호출' })).reason, 'relay_not_ready');
   assert.equal(calls.solapi.length, 0);
+}));
+
+test('접수 문자 실패 요약: 장애 문자 꺼짐(기록만)·상한이어도 5분 점검마다 행이 쌓이지 않음 — 1시간에 1행, 그 건수는 다음 요약에 다시 셈', () => withEnv({ OPS_ALERT: undefined }, async () => {
+  const db = fakeDb();
+  mock({ db });
+  db.notices.push({ at: db.now() - MIN }, { at: db.now() - MIN });
+  assert.deepEqual(await leadFailDigest(), { ok: true, count: 2, state: 'recorded', record: 'ok' });
+  for (let i = 0; i < 11; i++) { db.tick(5 * MIN); assert.equal((await leadFailDigest()).state, 'none'); }
+  assert.equal(db.rows.length, 1, '1시간 동안 기록만 1행');
+  db.tick(6 * MIN);
+  assert.deepEqual(await leadFailDigest(), { ok: true, count: 2, state: 'recorded', record: 'ok' });
+}));
+
+test('생명주기 시험용 지연은 미리보기에서만 — 운영·로컬은 무시', () => withEnv({ ...ON, OPS_ALERT_TEST_DELAY_MS: '3000', VERCEL_ENV: 'production' }, async () => {
+  mock();
+  const t = Date.now();
+  await sendOps({ kind: 'error', where: 'AI 호출' });
+  assert.ok(Date.now() - t < 500);
 }));
