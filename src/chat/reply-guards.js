@@ -29,6 +29,14 @@ function buffetDisplayNames(text) {
 
 // 조합 없이 "분식 2종·3종"만 말한 손님: 모델이 조합을 묻지 않았으면 정해진 조합 질문 한 줄(테스터 #240 ①: 낱개 메뉴 2가지를 묻고 도구를 안 부름)
 const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
+// 간식 주문 방식 질문(이슈 #265): 간식·분식 이야기 + "현장에서 골라 먹나요"·"메뉴별로 몇 인분씩"·"나눠서/섞어서 N인분" 같은 방식·배분 질문
+const SNACK_WORD = /간식|분식|떡볶이|츄러스|핫바|소떡|어묵|튀김|순대|호떡|붕어빵|snack/i;
+const SNACK_HOW = /(?:현장|그\s?자리|당일)에서.{0,12}(?:골라|고르|선택|가져|드시|먹)|자유롭게|골라\s?(?:먹|드시|가)|(?:메뉴|간식|분식)\s?(?:별로|마다)|(?:몇\s?인분|인분)\s?씩|(?:나눠|나누어|섞어|섞어서|나눠서)\s?.{0,12}(?:인분|주문|구성|준비)|(?:간식|분식).{0,10}(?:어떻게|방식)\s?(?:준비|제공|나가|운영|진행|주문)?|pick\s+(?:freely|on\s+site)|per\s+menu/i;
+function snackOrderQuestion(text) {
+  const t = String(text || '');
+  return SNACK_WORD.test(t) && SNACK_HOW.test(t);
+}
+
 function bunsikComboAsk(reply, lastUserText, english) {
   const m = String(lastUserText || '').match(/분식\s?([23])\s?(?:종|가지)/);
   // 손님이 조합을 풀어 말했거나("떡볶이랑 튀김") 이미 접수한 답이면 묻지 않음(리뷰 #240 3번)
@@ -153,7 +161,11 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   // 계산 전이라도 손님이 50보다 적은 수량을 말했고(예: "츄러스 30인분") 답이 최소 인분으로 계산할지 묻는 경우도 그대로 — 이유 문장만 빠져 "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)
   const fewSaid = [...String(lastUserText || '').matchAll(/(?<![\d,])(\d{1,2})\s?(?:인분|잔|개|명|인)(?![가-힣]*\s?(?:이상|넘))/g)].some((m) => Number(m[1]) < 50);
   const minProposal = /(?:50|100|200)\s?(?:인분|잔|개)\s?(?:으로|로)\s?(?:계산|늘|맞|진행|바꿔|주문)/.test(reply);
-  if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
+  // 간식 주문 방식(현장에서 골라 먹는지, 메뉴별로 몇 인분씩 나누는지)을 물으면 메뉴별 최소 50인분까지 설명하는 게 정책(12-14 확정, 이슈 #265)
+  // — "커피랑 분식 같이 되나요?" 같은 일반 혼합 문의·메뉴 소개는 해당 없음(#85 유지)
+  const snackOrderAsk = snackOrderQuestion(lastUserText);
+  if (snackOrderAsk) meta.snackOrderAsk = true;
+  if (!snackOrderAsk && !/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
     const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
     const cut = reply.split('\n').map((l) => {
       if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
@@ -432,4 +444,4 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   return { reply, hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk };
 }
 
-module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk };
+module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk, snackOrderQuestion };
