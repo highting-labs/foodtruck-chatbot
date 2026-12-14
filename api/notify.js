@@ -158,7 +158,13 @@ function quickNotice(v, rec, sid, key) {
   const lead = (rec.board && rec.board.lead) || {};
   const calc = !!(q && v && (v.status === 'verified' || v.status === 'mismatch') && Array.isArray(q.items));
   return buildNotice({ kind: lead.isUpdate ? 'change' : 'new', eventDate: lead.eventDate || (rec.sheet && rec.sheet.datetime) || '', time: lead.serveTime || '', region: (q && q.region) || (rec.sheet && rec.sheet.region) || '',
-    items: calc ? q.items : [], subtotal: calc ? q.subtotal : null, menuCheck: calc && v.status === 'mismatch',
+    // 수량 단위는 서버가 검증한 메뉴 분류로만 결정(#277). 계절 음료 두 메뉴는 보드 분류가 간식/디저트라 명시적으로 구분.
+    // 문자 표시용 복사본만 변경: buildRecord/requestKey 및 보드 저장값·문자 선점 키는 그대로.
+    items: calc ? q.items.map((item, i) => {
+      const m = v.calc && v.calc.items && v.calc.items[i];
+      const drink = m && m.label === item.name && (m.cat === '커피음료' || (m.cat === '겨울간식' && m.label === '뱅쇼') || (m.cat === '컵과일&아이스크림' && m.label === '수박주스'));
+      return { ...item, unit: drink ? '잔' : '인분' };
+    }) : [], subtotal: calc ? q.subtotal : null, menuCheck: calc && v.status === 'mismatch',
     needsCheck: !(calc && v.status === 'verified'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
 }
 
