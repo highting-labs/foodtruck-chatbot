@@ -90,3 +90,12 @@ test('D1-3 다음 말에서 복구 성공(nb 지움): 서버 문장을 붙이지
   assert.ok(!(c.state && c.state.dlv && c.state.dlv.nb), '복구로 nb 지움');
   assert.doesNotMatch(c.reply, /아직 저장하지 못해/);
 });
+
+test('D1-4 영어 손님: 저장 실패 중 접수 여부 질문에 영어 안내 문장(LEAD_SAVE_PENDING.en)', async () => {
+  const start = user('Coffee truck in Gangnam on Dec 23 at 2pm, Basic set 200 cups, power available. ' + PHONE);
+  const r = await run([start], { board: 'fail', script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남', startTime: '14:00', eventDate: '2026-12-23', powerAvailable: true }), tool('submit_lead', { contactName: 'Test Co', phone: PHONE }), text('Here is your estimate.')] });
+  assert.equal(r.state.dlv.nb, true);
+  const ask = await run([start, bot(r.reply), user('Is my request received?')], { state: r.state, board: 'fail', script: [text('I cannot confirm that right now.')] });
+  assert.match(ask.reply, /We have not been able to save your earlier request yet[\s\S]*call us/);
+  assert.doesNotMatch(ask.reply, /[가-힣]/, '한국어 문장이 섞이지 않음');
+});
