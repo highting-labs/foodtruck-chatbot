@@ -2,6 +2,7 @@
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { getMenuData, menuPromptText } = require('../menu/menu-source.js');
 const { knowledgeText } = require('../knowledge/knowledge.js');
+const { withoutGasClauses } = require('./gas-policy.js');
 const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgent-event.js');
 const { ownContacts } = require('../inquiry/contact.js');
 const { PHONE_TEXT } = require('../config/company-contact.js');
@@ -103,7 +104,7 @@ async function readConversation({ req, messages, meta }) {
     for (const t of eventTexts) for (const sn of t.split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
       // '발전기' 속 '전기'는 전기 이야기로 보지 않음 — "발전기는 필요 없어요"를 전기 없음으로 읽어 자가발전기 비용이 붙던 일(시험장 #271 R4)
       if (!/전기|220\s?V|콘센트|power|electric/i.test(sn.replace(/발전기/g, ''))) continue;
-      const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
+      const s2 = withoutGasClauses(sn).replace(/가능\s?(여부|한지|할지)/g, '');
       if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
       else if (/없|안\s?(돼|되|들어|나와)|불가|못\s?(써|쓰)|no power|not available/i.test(s2)) st = 'no';
       else if (/가능|됩니다|돼요|되요|돼\b|있어요|있습니다|있음|쓸\s?수\s?있|ok|available/i.test(s2)) st = 'yes';

@@ -54,4 +54,10 @@ function withGasNotice(reply,texts,english=false,tail='') {
   const body = end ? s.slice(0,-end.length).trim() : s.trim();
   return [body,notice,end].filter(Boolean).join('\n\n');
 }
-module.exports = { gasTurn, gasCondition, gasChanged, GAS_NOTE, GAS_NOTICE, withGasNotice };
+// 전기 조건을 읽을 때 가스 이야기 구절은 뺌 — "가스 사용은 불가하고 전기는 있어요"의 '불가'를 전기 불가로 읽어
+// 자가발전기 비용이 붙던 일(12-14 출시 전 시험 REQ-089). 구절은 연결 어미·쉼표로 나누고, 전기를 함께 말한 구절은 그대로 둠
+const POWER_WORD_RE = /(?<!발)전기|220\s?V|콘센트|power|electric/i;
+const withoutGasClauses = (s = '') => String(s).split(/(?<=(?:하고|이고|지만|는데|인데|고))\s+|,\s*|;\s*|\s+(?:and|but)\s+/i)
+  .filter((c) => !GAS.test(c) || POWER_WORD_RE.test(c)).join(' ');
+
+module.exports = { withoutGasClauses, gasTurn, gasCondition, gasChanged, GAS_NOTE, GAS_NOTICE, withGasNotice };
