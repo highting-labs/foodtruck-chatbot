@@ -5,13 +5,14 @@ const {resolveRegion, travelFee, REGION_KEYWORDS} = require('../quote/quote-engi
 const {RULES} = require('../quote/quote-calc.js');
 const {SKIP_TEXT, SKIP_SAID} = require('./contact-card.js');
 const MULTI_CARD = {ko:'담당자와 장소별 상세 견적을 조율하시려면 아래에 연락받으실 곳을 남겨 주세요. 예상 견적만 확인하셔도 괜찮아요.',en:'Leave your contact details below if you would like our team to coordinate a detailed quote for each site.'};
-const {vetContact} = require('../inquiry/contact.js');
+const {vetContact, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ} = require('../inquiry/contact.js');
+const {timeFromRequest} = require('./request-parsers.js');
 const {leadState, leadMark, LEAD_FAIL, looksLikeChange, boardRequired} = require('./lead-marks.js');
 const {cleanLeadValue} = require('./text-fixes.js');
 const {handleLead} = require('../notification/lead.js');
 const {logChat} = require('../integrations/chat-log.js');
 const {alertFailure} = require('../notification/slack-alert.js');
-const {withUrgentEventGuidance} = require('../utils/urgent-event.js');
+const {withUrgentEventGuidance, eventDates} = require('../utils/urgent-event.js');
 const {gasTurn, withGasNotice, GAS_NOTICE} = require('./gas-policy.js');
 const {PHONE_TEXT} = require('../config/company-contact.js');
 const SITE = /(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/;
@@ -213,11 +214,43 @@ function customerReply(ctx,q,english=false) {
     q.foodPendingSites?'장소당 음식값 최소 '+won(RULES.MIN_FOOD)+' 기준으로 잡은 예상 금액이에요. 실제 메뉴 구성과 인분에 따라 달라질 수 있어요.':q.menu+' 장소당 '+ctx.servingsPerSite+ctx.servingUnit+' 기준으로 계산했어요.'];
   if(q.travelPendingSites)lines.push('출장비는 장소별 지역 확인이 필요해 합계에 포함하지 않았어요.');
   else if(q.provisionalSites)lines.push('출장비는 경기권 임시 기준으로 적용했으며 세부 지역에 따라 조정될 수 있어요.');
-  if(q.generatorPendingSites)lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+  if(q.generatorPendingSites){
+    // 일부 장소만 전기 조건을 말한 경우 나눠 안내(#259) — 금액은 그대로(발전기 미포함), 나머지 장소는 담당자 확인
+    const part=/^(\d+)곳 전기 (사용 가능|사용 불가)/.exec(ctx.powerDetail||''), n=part?Number(part[1]):0, rest=q.siteCount-n;
+    if(part&&n>0&&rest>0)lines.push(part[2]==='사용 가능'?n+'곳은 전기 사용이 가능하다고 하셨어요. 나머지 '+rest+'곳은 전기 사용 여부와 발전기 필요 여부·비용을 담당자가 확인해 안내드려요. 발전기 비용은 예상 금액에 포함하지 않았어요.':n+'곳은 전기 사용이 어렵다고 하셨어요. 이 장소들의 발전기 비용과 나머지 '+rest+'곳의 전기 조건은 담당자가 확인해 안내드려요. 발전기 비용은 예상 금액에 포함하지 않았어요.');
+    lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+  }
   else if(partialOwn)lines.push('발전기 대여 비용은 우선 전체 장소 기준으로 포함했어요. '+partialOwn+(ctx.partialGenerator.held?'은 발전기가 있다고 하셔서, 실제 사용 가능 여부와 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.':'은 고객님이 발전기를 준비하신다고 하셔서, 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.'));
   else if(q.generator)lines.push('확인된 발전기 대여 비용을 포함했어요.');
   lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
   return lines.join('\n\n');
+}
+// 직원 문자 칸(#262·#289 관찰 A): 손님이 말한 행사 날짜·시간(가장 최근에 말한 것). 한 말에 날짜가 여럿이면 'multiple'(보드 확인).
+// 연락·회신 시각("3시에 전화 주세요")은 행사 시간으로 보지 않음. 달력에 없는 날짜는 버림
+const CONTACT_TIME=/전화|통화|연락|회신|콜백|답변/;
+const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d;};
+function eventWhen(texts,now){
+  let date=null,time=null;
+  for(let i=texts.length-1;i>=0&&(!date||!time);i--){
+    const t=String(texts[i]||'');
+    if(!date){const ds=[...new Set(eventDates(t,now).filter(realDate))];if(ds.length)date=ds.length>1?'multiple':ds[0];}
+    if(!time&&!CONTACT_TIME.test(t)){const v=timeFromRequest(t).value;if(v)time=v;}
+  }
+  return {date,time};
+}
+// 직원 문자에 넣을 다회 행사 값: 모르는 칸은 null(문자에서 확인 필요). 지역·메뉴는 서버가 정한 목록 값만
+function staffNoticeInfo(ctx,when){
+  const area=ctx.mixed?'장소별 지역 다름(보드 확인)':ctx.region==='경기권(임시)'?'경기권(세부 지역 확인 필요)':ctx.region||null;
+  return {...when,area,menu:ctx.menuUnconfirmed?null:ctx.menu||null,sites:ctx.siteCount||null,perSite:ctx.servingsPerSite||null,unit:ctx.servingUnit||null};
+}
+// 연락처와 함께 남긴 말(이름·회사·메모 — #262): 모델 없이 이름을 추측하지 않고, 손님 본인 연락처가 든 말에서 연락처만 빼고 그대로 담당자 전달에 남김
+function contactNote(texts,own){
+  const mine=[...own.phones,...own.emails].map(String);
+  const digits=s=>String(s).replace(/\D/g,'');
+  return texts.filter(t=>mine.some(c=>String(t).includes(c)||(digits(c).length>=9&&digits(t).includes(digits(c)))))
+    .map(t=>String(t).replace(new RegExp(PHONE_SRC,'g'),' ').replace(new RegExp(EMAIL_SRC,'g'),' ').split(CARD_SUBMIT).join(' ').split(CARD_SUBMIT_INQ).join(' ')
+      .replace(/(?:연락처|전화번호|번호|이메일|메일)\s*(?:는|은|:)?\s*(?:입니다|이에요|예요|요)?/g,' ').replace(/[\s.,:/]+/g,' ').trim())
+    .filter(t=>/[가-힣A-Za-z]{2,}/.test(t)).slice(-2).join(' / ');
 }
 function staffSummary(ctx,q){
   return staffQuote(ctx,q)+'\n전기 조건: '+powerLabel(ctx)+(ctx.ownGenerator===true&&ctx.power!=='no'?'\n고객 자체 발전기 준비':'')+(ctx.gasDetail?'\n장소별 가스 조건: '+ctx.gasDetail:'')+(ctx.callback?'\n담당자 통화 요청':'');
@@ -243,7 +276,9 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const callbackAsk=CALLBACK.test(latest)&&!NO_CALLBACK.test(latest)&&!CALLBACK_INFO.test(latest);
   const callbackInfo=CALLBACK_INFO.test(latest)&&/알려|어디|몇\s*번|뭐|무엇|[?？]|what|where|give me/i.test(latest);
   const callbackChanged=ctx.callback!==!!prev?.callback;
-  const conditionChanged=summary!==prevSummary || gasChange;
+  const when=eventWhen(allUserTexts,conv.requestTime), prevWhen=eventWhen(allUserTexts.slice(0,-1),conv.requestTime);
+  const whenChanged=when.date!==prevWhen.date||when.time!==prevWhen.time;   // 날짜·시간은 견적 요약에 없어 따로 봄(#262)
+  const conditionChanged=summary!==prevSummary || gasChange || whenChanged;
   const change=leadBefore && !isComparison(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
   if(callbackAsk||callbackInfo){
     reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
@@ -265,12 +300,12 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   // 이전에 전달한 문장이라도 중간에 조건이 바뀌었다면 실제 복귀 요청이다.
   // 같은 상태의 중복 전송은 handleLead의 마지막 전달 스냅샷에서 차단한다.
   if(canSend&&(!leadBefore||alertPending||change&&(!resent||conditionChanged||callbackChanged))){
-    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / '+(ctx.callback?'담당자 통화 요청 / ':'')+'전기 조건: '+powerLabel(ctx)+' / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
+    const input={contactName:leadBefore?'(앞 접수와 같은 손님)':'미기재',phone:own.phones.at(-1)||'',email:own.emails.at(-1)||'',region:ctx.region||'',menu:[ctx.siteCount?ctx.siteCount+'곳':'장소 수 미정',ctx.servingsPerSite?'장소당 '+ctx.servingsPerSite+ctx.servingUnit:'장소별 인분 미정',ctx.menu].filter(Boolean).join(' · '),note:cleanLeadValue('중요 거래처 · 다회 행사 — 장소별 조건/최종 견적 확인 / '+(ctx.callback?'담당자 통화 요청 / ':'')+(contactNote(allUserTexts,own)?'연락처와 함께 남긴 말: '+contactNote(allUserTexts,own)+' / ':'')+(when.date||when.time?'손님이 말한 일정: '+[when.date==='multiple'?'여러 날짜':when.date,when.time].filter(Boolean).join(' ')+' / ':'')+'전기 조건: '+powerLabel(ctx)+' / 고객 요청: '+allUserTexts.filter(t=>EVENT.test(t)||/전기|가스|발전기|지역|날짜|시간|현수막|\d+\s*곳/.test(t)).slice(-5).join(' / '),900),isUpdate:leadBefore&&!retryAsNew,...(change?{changes:cleanLeadValue('손님 말 그대로: '+latest,200)}:{})};
     const vet=vetContact(input,messages);
     if(!vet.status){
       if(vet.dropPhone)delete input.phone;
       if(vet.dropEmail)delete input.email;
-      const out=await handleLead(input,{sessionId,userTexts:allUserTexts,botTexts:[],history:messages.filter(m=>m.role==='assistant').map(m=>m.content),calcs:[],prevCond:{},prevSnap:inState.snap,lastUserText:latest,multiSite:{quote:summary,context:ctx,estimate:q}});
+      const out=await handleLead(input,{sessionId,userTexts:allUserTexts,botTexts:[],history:messages.filter(m=>m.role==='assistant').map(m=>m.content),calcs:[],prevCond:{},prevSnap:inState.snap,lastUserText:latest,multiSite:{quote:summary,context:ctx,estimate:q,notice:staffNoticeInfo(ctx,when)}});
       if(out.snap)meta.leadSnap=out.snap;
       meta.tools.push({name:'submit_lead',input,status:out.status,delivery:out.delivery,fields:out.fields});
       meta.lead=true;

@@ -12,26 +12,35 @@ const RELATIVE = { 오늘: 0, 내일: 1, 모레: 2, 글피: 3, today: 0, tomorro
 const CONTACT_DEADLINE = /^\s*(?:까지|쯤|에|은|는|도|만)?[\s,]*(?:견적서?\s*(?:(?:을|를)?\s*(?:받|보내|주)|먼저|만)|전화|통화|연락|회신|답변|콜백|call\b|send\b|reply\b)/i;
 const CONTACT_BEFORE = /(?:견적서?|전화|통화|연락|회신|답변|call|send it|reply|(?:send|receive|get)\s+(?:the\s+)?quote)\s*(?:은|는|을|를)?\s*$/i;
 
-function urgentEventDays(text, now = Date.now()) {
+// 손님 말의 행사 날짜(YYYY-MM-DD, 말한 순서). 연락·견적서 수신 날짜와 "○일 말고"는 뺌. 달력에 없는 날짜도 그대로(쓰는 쪽에서 거름)
+function eventDates(text, now = Date.now()) {
   const today = dayString(koreaDay(now));
   const input = String(text || '');
+  const out = [];
   const dates = [...input.matchAll(/(?<![가-힣A-Za-z])(?:오늘(?!날)|내일|모레|글피)|\b(?:the day after tomorrow|tomorrow|today)\b|(?<![\d/])(?:(\d{4})[-./])?(\d{1,2})\/(\d{1,2})(?![\d/])|(?<!\d)(\d{4})[-.](\d{1,2})[-.](\d{1,2})(?!\d)|(?<!\d)(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일(?!\d)/gi)];
-  for (let i = dates.length - 1; i >= 0; i--) {
+  for (let i = 0; i < dates.length; i++) {
     const m = dates[i];
     const before = input.slice(0, m.index).split(/[.!?,\n]/).pop();
     const after = input.slice(m.index + m[0].length, dates[i + 1]?.index);
     if (CONTACT_DEADLINE.test(after) || CONTACT_BEFORE.test(before) || /^\s*(?:(?:은|는|이|가)\s*)?(?:말고|아니)/.test(after)) continue;
     const relative = RELATIVE[m[0].toLowerCase()];
-    if (relative !== undefined) return relative <= 2 ? relative : null;
+    if (relative !== undefined) { out.push(dayString(koreaDay(now, relative))); continue; }
     const year = m[1] || m[4] || m[7];
     const month = m[2] || m[5] || m[8];
     const day = m[3] || m[6] || m[9];
     const monthDay = `${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
     let date = `${year || today.slice(0, 4)}-${monthDay}`;
     if (!year && date < today) date = `${Number(today.slice(0, 4)) + 1}-${monthDay}`;
-    return [0, 1, 2].find((offset) => dayString(koreaDay(now, offset)) === date) ?? null;
+    out.push(date);
   }
-  return null;
+  return out;
+}
+
+// 마지막으로 말한 행사 날짜가 오늘·내일·모레면 그 날수(0~2), 아니면 null
+function urgentEventDays(text, now = Date.now()) {
+  const date = eventDates(text, now).at(-1);
+  if (!date) return null;
+  return [0, 1, 2].find((offset) => dayString(koreaDay(now, offset)) === date) ?? null;
 }
 
 const PROMPT = '[봇에게] 이번 행사는 한국 시간 기준 오늘·내일·모레에 해당하는 급건이에요. 기존대로 계산 가능한 견적을 안내하고 상담을 접수하세요. 견적이나 차량 여유 조회만으로 일정 가능·불가, 출력물 제작 가능·불가를 확약하지 마세요. 대표번호와 제작 제한 가능성은 서버가 별도로 안내합니다.';
@@ -63,4 +72,4 @@ function withUrgentEventGuidance(reply, english) {
   return [clean, notice].filter(Boolean).join('\n\n');
 }
 
-module.exports = { koreaDay, urgentEventDays, withUrgentEventGuidance, PROMPT };
+module.exports = { koreaDay, eventDates, urgentEventDays, withUrgentEventGuidance, PROMPT };
