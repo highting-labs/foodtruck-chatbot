@@ -382,3 +382,29 @@ test('v8 TC-08: 케이터링 지식에 스티커 단가를 보드 값으로 채�
   assert.match(knowledgeText({ fees: { print: 20000, sticker: 40000 } }), /컵홀더 로고 스티커 제작은 1,000장 단위 40,000원이고 제작 기간은 약 1주일/);
   assert.doesNotMatch(knowledgeText({ fees: {} }), /\{\{스티커\}\}/);
 });
+
+test('#267 렌탈 브랜딩·영상(12-14 확정): 랩핑 2주·현수막 2일·영상 되묻기·비용은 담당자 확인, 렌탈 상담에만', () => {
+  const rental = inquiry.systemFor('rental_event');
+  assert.match(rental, /랩핑: 차량 외관 전체를 디자인으로 감싸는 방식, 행사일 최소 2주 전까지 요청/);
+  assert.match(rental, /현수막: 행사 2일 전까지도 제작 가능/);
+  assert.match(rental, /단기 행사는 예산에 맞춰 현수막으로/);
+  assert.match(rental, /실제 제작 가능 여부는 담당자가 확인/);
+  assert.match(rental, /비교 자료는 담당 매니저가 안내해 드린다고만/);
+  assert.match(rental, /브랜딩 위치 참고 사진은 아직 없으니/);
+  assert.match(rental, /스탠바이미 영상 출력 모니터를 별도로 보유/);
+  assert.match(rental, /영상을 송출해 브랜딩하는 방식을 원하는지 한 번 되묻습니다/);
+  assert.match(rental, /모니터 비용은 담당자가 조건을 확인해서 안내드려요/);
+  assert.match(rental, /렌탈 조건.{0,40}짧게 요약해 확인/);
+  assert.match(rental, /1일 1,000,000원/);   // 기존 렌탈 비용 그대로
+  assert.equal(inquiry.WRAP_RENTAL.bannerLeadDays, 2);
+  for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /스탠바이미|행사 2일 전까지/, t);
+  assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /스탠바이미|행사 2일 전까지/);
+  // 렌탈 답의 브랜딩·영상 문장은 케이터링 누출로 지워지지 않음
+  const ans = '브랜딩은 랩핑과 현수막 두 가지가 있어요.\n현수막은 행사 2일 전까지도 제작이 가능해요. 단기 행사는 예산에 맞춰 현수막으로 진행하시는 경우가 많아요.\n네, 영상도 가능해요! 스탠바이미 영상 출력 모니터를 별도로 보유하고 있어요.';
+  assert.deepEqual(inquiry.stripCatering(ans, 'rental_event'), { reply: ans, hit: false });
+});
+
+test('#267 스탠바이미는 케이터링 옵션 "모니터"와 같은 상품 — 지식에 연결, 금액은 보드 값', () => {
+  const { knowledgeText } = require('../src/knowledge/knowledge.js');
+  assert.match(knowledgeText({ fees: {} }), /'스탠바이미'·영상 출력 모니터를 원하면 '모니터' 옵션/);
+});
