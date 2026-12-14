@@ -99,3 +99,22 @@ test('D1-4 영어 손님: 저장 실패 중 접수 여부 질문에 영어 안�
   assert.match(ask.reply, /We have not been able to save your earlier request yet[\s\S]*call us/);
   assert.doesNotMatch(ask.reply, /[가-힣]/, '한국어 문장이 섞이지 않음');
 });
+
+test('D1-5 "접수된 거 맞나요?"에 모델이 변경 접수(isUpdate, 바뀐 값 없음)를 다시 불러도 변경 문자 0통 — 저장 실패 중·정상 모두', async () => {
+  const start = user('강남에서 12월 23일 14시에 베이직세트 200잔 견적 부탁해요. 전기 있어요. ' + PHONE);
+  const first = () => [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남', startTime: '14:00', eventDate: '2026-12-23', powerAvailable: true }), tool('submit_lead', { contactName: '시험회사', phone: PHONE }), text('예상 견적이에요.')];
+  for (const board of ['fail', 'ok']) {
+    const r = await run([start], { board, script: first() });
+    assert.equal(r.calls.sms.length, 1, board + ': 신규 1통');
+    const rep = user('연락받을 곳: ' + PHONE + ' / 이름: 시험회사');
+    const again = await run([start, bot(r.reply), rep], { state: r.state, board, script: [tool('submit_lead', { contactName: '시험회사', phone: PHONE }), text('항목별 견적이에요.')] });
+    assert.equal(again.calls.sms.length, 0, board + ': 같은 연락처 반복 0통');
+    const ask = await run([start, bot(r.reply), rep, bot(again.reply), user('접수된 거 맞나요?')], { state: again.state, board, script: [tool('submit_lead', { contactName: '시험회사', phone: PHONE, isUpdate: true, region: '서울 강남구 역삼동', note: '접수 여부 확인 요청', datetime: '2026-12-23 14:00' }), text('확인해 드릴게요.')] });
+    assert.equal(ask.calls.sms.length, 0, board + ': 접수 여부 질문에 변경 문자 0통');
+    if (board === 'fail') { assert.equal(ask.state.dlv.nb, true, '보드 미저장 표시 유지'); assert.ok(hasPhone(ask), '대표번호 안내'); }
+  }
+  // 새 값이 있는 말은 그대로 변경 접수(막지 않음)
+  const r = await run([start], { script: first() });
+  const ch = await run([start, bot(r.reply), user('시간을 15시로 바꿔도 연락 주실 수 있나요?')], { state: r.state, script: [tool('calculate_quote', { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남', startTime: '15:00', eventDate: '2026-12-23', powerAvailable: true }), tool('submit_lead', { contactName: '시험회사', phone: PHONE, isUpdate: true, changes: '시간: 14:00 → 15:00' }), text('변경 요청을 담당자에게 전달했어요.')] });
+  assert.equal(ch.calls.sms.length, 1, '실제 변경은 1통');
+});

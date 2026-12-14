@@ -85,6 +85,8 @@ const FIELD_EN = /\b(time|date|day|venue|address|location|place|menu|servings?|p
 // ("14시에서 17시로 변경 가능할까요?"처럼 바꿀 값이 있으면 질문 모양이어도 변경 요청)
 const isQuestion = (s) => /[?？]\s*$|(나요|가요|까요|ㄹ까요|을까요|는지요?|can i|could i|is it possible|how much)[\s.!~]*$/i.test(String(s || '').trim());
 const hasNewValue = (s) => /\d|[가-힣]\s?(으로|로)\s/.test(String(s || ''));
+// 접수 여부·연락 시점만 묻는 말(새 값 없음): 모델이 변경 접수를 다시 불러도 내용 없는 변경 문자를 보내지 않음(#298 재확인 D1-a)
+const receiptQuestion = (s = '') => isQuestion(s) && !hasNewValue(s) && /접수|전달|연락|received|submitted/i.test(String(s));
 const looksLikeChange = (s) => { s = String(s || ''); if (isQuestion(s) && !hasNewValue(s)) return false; return (CHANGE_VERB.test(s) && CHANGE_FIELD.test(s)) || (CHANGE_EN.test(s) && FIELD_EN.test(s)); };
 // 접수 뒤 옵션(좌·우 현수막·X배너·발전기 등)을 넣거나 빼 달라고 정한 말 — "넣으면 얼마예요?" 같은 비교 질문과 구분
 const optionDecided = (s) => { s = String(s || ''); return !isQuestion(s) && /추가|넣어|빼\s?(주|줘|고)|제외|포함|할게요|해\s?주세요|\b(add|remove|include|without)\b/i.test(s); };
@@ -160,7 +162,7 @@ const proceedIntent = (s = '') => !isQuestion(s) && !/안\s*(?:할|해)|않|보�
 // 같은 말인지 비교용 정규화(공백·문장부호 제거). 같은 말 재전송 판단은 서버 전달 장부로(src/chat/state-trust.js, #235 후속)
 const sameText = (s) => String(s || '').replace(/[\s.,!?~…·]/g, '');
 
-module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_FAIL, LEAD_SAVE_PENDING, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
+module.exports = { LEAD_MARK, LEAD_MARK_STORED, LEAD_FAIL, LEAD_SAVE_FAIL, LEAD_SAVE_PENDING, leadFailReply, leadFailReason, leadMark, leadState, LEAD_MARKS, endsWithLeadMark, endsWithSentMark, LEAD_MARK_ANY, DELIVERED_CLAIM, fixDeliveredClaim, RELAY_PROMISE, dropRelayPromise, RELAY_ASK, URGENT_CONTACT, fixNoLeadReply, CHANGE_VERB, CHANGE_FIELD, CHANGE_EN, FIELD_EN, isQuestion, hasNewValue, receiptQuestion, looksLikeChange, optionDecided, priceComparison, quoteInquiry, proceedIntent, sameText };
 module.exports.cancellationRequested = cancellationRequested;
 module.exports.staffRequest = staffRequest;
 module.exports.staffFollowup = staffFollowup;
