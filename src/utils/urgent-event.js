@@ -56,9 +56,11 @@ function withUrgentEventGuidance(reply, english) {
   // 안내 문구는 서버가 한 번 붙인다. 일정·제작 확약만 빼고 다른 답과 견적은 보존한다.
   const commitment = /(?:오늘|내일|모레|당일|행사|일정|배정|제작)(?:\s*(?:행사|일정|진행|예약|배정|제작|은|는|이|가|에|도|으로|로|까지|모두|바로))*\s*(?:가능(?:합니다|해요|해\s?드려요|해\s?드릴\s?수\s?있어요)|불가능(?:합니다|해요)|불가(?:입니다|해요)|(?:할|해\s?드릴)\s?수\s?(?:있|없)(?:어요|습니다)|해\s?드릴게요|확정(?:됐어요|입니다))|\b(?:event|date|truck|availability|printing|banners?)\s+(?:is confirmed|is (?:un)?available|can be (?:made|printed)|cannot be (?:made|printed))\b/i;
   const bareCommitment = /^(?:네,?\s*)?(?:(?:불)?가능(?:합니다|해요)|불가입니다)[.!]?$/;
+  // 평소 제작 기한("현수막은 행사 2일 전까지 제작 가능")은 오늘~모레 행사에 맞지 않아 첫 문장으로 나오면 앞뒤가 어긋남(#289 회귀 관찰 1)
+  const usualLeadTime = /\d+\s*일\s*전까지(?:도|는)?\s*(?:제작|출력)/;
   const clean = reply.split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sentence) => {
     const text = sentence.trim();
-    return !COMPANY_PHONE_RE.test(text) && !commitment.test(text) && !bareCommitment.test(text) && (!text || !notice.includes(text)) && !(print && STAFF_CHECK.test(text));
+    return !COMPANY_PHONE_RE.test(text) && !commitment.test(text) && !bareCommitment.test(text) && !usualLeadTime.test(text) && (!text || !notice.includes(text)) && !(print && STAFF_CHECK.test(text));
   }).join(' ')).join('\n').trim();
   return [clean, notice].filter(Boolean).join('\n\n');
 }
