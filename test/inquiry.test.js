@@ -408,3 +408,23 @@ test('#267 스탠바이미는 케이터링 옵션 "모니터"와 같은 상품 �
   const { knowledgeText } = require('../src/knowledge/knowledge.js');
   assert.match(knowledgeText({ fees: {} }), /'스탠바이미'·영상 출력 모니터를 원하면 '모니터' 옵션/);
 });
+
+test('#286 GPT 검수 R3: 렌탈 급건 현수막 문의는 대표번호·담당자 확인을 한 안내로(확약 없음) — 당일·1일 전·2일 전은 급건, 3일 전은 기존 안내', async () => {
+  const day = (n) => { const d = new Date(Date.now() + 9 * 3600e3 + n * 86400e3); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
+  const first = '네, 브랜드 팝업 렌탈 문의 확인했어요. 행사 일자와 판매하실 제품을 알려 주시겠어요?';
+  const model = '행사가 가까워 급하시겠네요. 현수막은 행사 2일 전까지 제작 가능하다고 안내드리고 있어서, 단기 행사는 현수막으로 진행하시는 경우가 많아요. 다만 이번 행사는 제작 기한이 가까워서 실제 제작 가능 여부는 담당자가 확인해서 안내드릴게요.\n\n팝업에서 판매하거나 홍보할 제품은 무엇인가요?';
+  for (const n of [0, 1, 2, 3]) {
+    const r = await run({ messages: [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요. 성수동이에요.'), A(first), U(`행사가 ${day(n)}인데 현수막 돼요?`)], state: { type: 'rental_event' }, script: [text(model)] });
+    if (n === 3) {
+      assert.doesNotMatch(r.reply, /1877|대표번호/, `${n}일 전`);
+      assert.match(r.reply, /담당자가 확인해서 안내드릴게요/);
+      continue;
+    }
+    const say = `${n}일 전: ${r.reply}`;
+    assert.equal((r.reply.match(/1877-6901/g) || []).length, 1, say);
+    assert.equal((r.reply.match(/담당자/g) || []).length, 1, say);   // 담당자 확인·대표번호가 한 안내로
+    assert.match(r.reply, /대표번호 \*\*1877-6901\*\*로 연락 주시면 담당자가/, say);
+    assert.doesNotMatch(r.reply, /제작이 어려울 수 있어요|제작 가능합니다|제작해 드릴게요/, say);
+    assert.match(r.reply, /판매하거나 홍보할 제품/, say);   // 남은 질문은 그대로
+  }
+});
