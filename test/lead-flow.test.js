@@ -32,7 +32,7 @@ const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', serving
 async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state, ledger = true }) {
   // 앞 턴 접수 표시 = 그때 서버가 봉인한 장부(#235 후속). ledger:false는 화면 글만 있고 서버 장부가 없는 경우(이전 화면·위조)
   if (ledger) state = require('./server-ledger.js').withServerLedger(messages, sessionId, state);
-  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [] };
+  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [], ops: [] };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -49,6 +49,8 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     // 직원 문자 선점·기록(#264): 선점이 확인돼야 보냄 — 이 실행 안에서 같은 키는 한 번만 선점
     if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_claim')) return json(200, body.p_rows.map((r) => { const had = claimed.has(r.notice_key); claimed.add(r.notice_key); return { notice_key: r.notice_key, claimed: !had, accept_state: had ? 'accepted' : 'sending', message_id: null }; }));
     if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_settle')) return json(200, body.p_rows.length);
+    // 개발자 장애 알림 기록(#287): 장애 문자 꺼짐(OPS_ALERT 없음) → 기록만
+    if (u.startsWith('https://sb.test/rest/v1/rpc/ops_alert_claim')) { calls.ops.push(body); return json(200, [{ alert_key: body.p_alert_key, claimed: true, send_state: body.p_send ? 'sending' : 'recorded' }]); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/capacity_check')) return json(500, {});   // 여유 조회는 실패로(없어도 접수는 됨)
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(500, {});            // 메뉴는 저장소의 스냅숏으로
     throw new Error('시험이 모르는 주소로 나감: ' + u);
@@ -1048,8 +1050,8 @@ test('기본 Slack 전용: 문자 API 호출 없이 접수 전달, 실패·미�
       } else {
         assert.equal(lastLine(r.reply), MARK_STORED);
         assert.equal(r.leads[0].delivery.alert, 'fail');
-        assert.match(r.calls.slackQuote[0], /Slack 접수 알림 실패/);
-        assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+        // 접수 알림 실패는 Slack 장애 채널로 보내지 않음(#287 — 정기 점검 요약)
+        assert.equal(r.calls.slackQuote.length, 0);
       }
     }
   } finally { if (old === undefined) delete process.env.LEAD_SMS_ENABLED; else process.env.LEAD_SMS_ENABLED = old; }
@@ -1067,10 +1069,9 @@ test('문자·슬랙 알림 실패 + 시트 기록 성공: "전달됐어요" 대
   assert.equal(lastLine(r.reply), MARK_STORED);
   assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'stored');
-  assert.equal(r.calls.slackQuote.length, 1);
-  assert.match(r.calls.slackQuote[0], /접수 문자 발송 실패/);
-  assert.match(r.calls.slackQuote[0], /구글 시트 기록: 됨/);
-  assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+  // 장애 알림은 Slack을 쓰지 않고(#287), 접수 문자 실패는 즉시 알리지 않음(정기 점검 요약) — 장애 기록에도 손님 번호 없음
+  assert.equal(r.calls.slackQuote.length, 0);
+  assert.ok(!/5555/.test(JSON.stringify(r.calls.ops)));
 });
 
 test('시트 기록 실패 + 문자 성공: 접수는 전달됨, 기록 실패가 남음', async () => {
@@ -1084,7 +1085,7 @@ test('알림·시트 실패 + 상담 기록 성공: 접수는 남았으므로 "�
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail', sheet: 'fail' });
   assert.equal(lastLine(r.reply), MARK_STORED);
   assert.equal(r.meta.leadState, 'pending');
-  assert.match(r.calls.slackQuote[0], /구글 시트 기록: 실패/);
+  assert.equal(r.calls.slackQuote.length, 0);   // 장애 알림은 Slack을 쓰지 않음(#287)
 });
 
 test('알림·시트·상담 기록 모두 실패: 접수됐다고 하지 않고 다시 보내 달라고 안내', async () => {
@@ -1094,7 +1095,10 @@ test('알림·시트·상담 기록 모두 실패: 접수됐다고 하지 않고
   assert.match(r.reply, /전달되지 않았어요/);
   assert.match(r.reply, /1877-6901/);
   assert.equal(r.body.leadFailed, true);
-  assert.equal(r.calls.slackQuote.length, 2);   // 문자 실패 알림 + 모두 실패 알림
+  assert.equal(r.calls.slackQuote.length, 0);   // 장애 알림은 Slack을 쓰지 않음(#287)
+  // 손님에게 오류 답(모두 실패)은 개발자 장애 기록 1건 — 손님 번호·상담 id 없음
+  assert.deepEqual(r.calls.ops.map((o) => o.p_kind), ['error']);
+  assert.ok(!/5555|test-session/.test(JSON.stringify(r.calls.ops)));
 });
 
 // ───────── 영어 대화 ─────────

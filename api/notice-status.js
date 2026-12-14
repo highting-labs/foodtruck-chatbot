@@ -6,18 +6,26 @@
 // DB·솔라피 조회 실패는 502로 돌려 Vercel 로그에 실패로 남김(0건 성공으로 숨기지 않음 — GPT 검수 P0-3). 응답에는 건수만
 const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js');
 const { lookupStatus, solapiConfigured } = require('../src/notification/solapi.js');
+const { leadFailDigest } = require('../src/notification/ops-alert.js');
 
 const MAX_CHECKS = 48;
+
+// 끝날 때마다(성공·실패 모두) 직원 접수 문자 실패·불명 건수를 모아 개발자 장애 요약(#287) — 건수만 응답에 붙임
+async function withDigest(res, status, body) {
+  const d = await leadFailDigest().catch(() => ({ ok: false }));
+  // alert: 사업자 결과(accepted = 사업자 접수, 수신 완료 아님), record: DB 결과 기록 — 둘을 따로 보여 줌
+  return res.status(status).json({ ...body, leadFail: d.ok ? { count: d.count, ...(d.state && d.state !== 'none' ? { alert: d.state, record: d.record } : {}) } : { error: 'count_failed' } });
+}
 
 module.exports = async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ ok: false });
-  if (!solapiConfigured()) return res.status(200).json({ ok: true, checked: 0, skipped: 'solapi_not_configured' });
+  if (!solapiConfigured()) return withDigest(res, 200, { ok: true, checked: 0, skipped: 'solapi_not_configured' });
   const due = await dueNotices(50);
-  if (!due.ok || !Array.isArray(due.data)) return res.status(502).json({ ok: false, error: 'due_failed' });
-  if (!due.data.length) return res.status(200).json({ ok: true, checked: 0 });
+  if (!due.ok || !Array.isArray(due.data)) return withDigest(res, 502, { ok: false, error: 'due_failed' });
+  if (!due.data.length) return withDigest(res, 200, { ok: true, checked: 0 });
   const found = await lookupStatus(due.data.map((d) => d.message_id));
-  if (!found.ok) return res.status(502).json({ ok: false, error: 'lookup_failed', checked: 0 });
+  if (!found.ok) return withDigest(res, 502, { ok: false, error: 'lookup_failed', checked: 0 });
   const rows = due.data.map((d) => {
     const r = found.list[d.message_id];
     const tries = (Number(d.check_count) || 0) + 1;
@@ -27,7 +35,7 @@ module.exports = async function handler(req, res) {
     return { notice_key: d.notice_key, final_state: 'pending', status_code: (r && r.code) || null };
   });
   const up = await updateNotices(rows);
-  if (!up.ok) return res.status(502).json({ ok: false, error: 'update_failed', checked: rows.length });
+  if (!up.ok) return withDigest(res, 502, { ok: false, error: 'update_failed', checked: rows.length });
   const count = (s) => rows.filter((x) => x.final_state === s).length;
-  return res.status(200).json({ ok: true, checked: rows.length, delivered: count('delivered'), failed: count('failed'), pending: count('pending'), unknown: count('unknown') });
+  return withDigest(res, 200, { ok: true, checked: rows.length, delivered: count('delivered'), failed: count('failed'), pending: count('pending'), unknown: count('unknown') });
 };

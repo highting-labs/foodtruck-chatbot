@@ -23,7 +23,8 @@ test('간편 견적: Slack 성공/실패/미설정에서 SOLAPI 호출 없음', 
       assert.equal(calls.filter(c => c.url === 'https://sheet.test/hook').length, 1);
       assert.equal(calls.filter(c => c.url === 'https://slack.test/lead').length, mode === 'missing' ? 0 : 1);
       if (mode === 'ok') { assert.equal(res.code, 200); assert.equal(res.body.channel, 'slack'); }
-      else { assert.equal(res.code, 502); assert.equal(res.body.ok, false); const fault = calls.find(c => c.url === 'https://slack.test/quote'); assert.ok(fault); assert.ok(!fault.body.includes('5555')); }
+      // 접수 알림 실패는 Slack 장애 채널로 보내지 않음(#287 — 정기 점검이 건수 요약)
+      else { assert.equal(res.code, 502); assert.equal(res.body.ok, false); assert.equal(calls.filter(c => c.url === 'https://slack.test/quote').length, 0); }
     }
   } finally { global.fetch = original; }
 });
