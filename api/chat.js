@@ -9,7 +9,7 @@ const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
 const { hideManagers } = require('../src/inquiry/popup-contacts.js');
-const { unifyPhone } = require('../src/config/company-contact.js');
+const { unifyPhone, companyPhoneRe } = require('../src/config/company-contact.js');
 const { PHONE_ALLOWED, PHONE_ASKED } = require('../src/chat/contact-card.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
@@ -30,7 +30,7 @@ const { readMultiSite, runMultiSite } = require('../src/chat/multi-site-flow.js'
 const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
-const { leadFailReply, leadFailReason, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState, boardRequired } = require('../src/chat/lead-marks.js');
+const { LEAD_SAVE_PENDING, leadFailReply, leadFailReason, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState, boardRequired } = require('../src/chat/lead-marks.js');
 const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
@@ -82,6 +82,10 @@ module.exports = async function handler(req, res) {
     // 전달 장부: 이번 요청에서 서버가 실제로 보낸 접수 결과로 갱신(답 글의 표시 줄은 보지 않음 — 번호 후처리 등이 글을 바꿔도 결과 기준),
     // 어느 응답 경로든(최소 주문 안내처럼 상태 없이 끝나는 경로 포함) 잃지 않게 실어 보냄
     const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk, !!body.leadFailed) : cleanLedger(prevLedger);
+    // 상담 기록이 아직 저장되지 않은 채 답하는 턴(복구도 실패): 대표번호 안내가 빠졌으면 서버 문장을 붙임 — 같은 접수 반복·접수 여부 질문에서 안내가 사라지던 일(#291 회귀 D1)
+    if (dlv && dlv.nb && typeof body.reply === 'string' && !body.leadFailed && !body.limited && !companyPhoneRe().test(body.reply)) {
+      body = { ...body, reply: body.reply.replace(/\s+$/, '') + '\n\n' + LEAD_SAVE_PENDING[/[가-힣]/.test(body.reply + lastAsk) ? 'ko' : 'en'] };
+    }
     let state = body.state;
     if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(ledgerIn))) state = { ...(state || opened || {}), dlv };
     // 아직 못 넣은 상담 기록(앞서 맡긴 것 + 이번 접수 턴에서 저장 실패한 것)을 암호화해 다시 맡김(#292)

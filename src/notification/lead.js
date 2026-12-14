@@ -8,7 +8,7 @@ const { buildNotice, staffNoticeMode } = require('./staff-notice.js');
 const { logLead } = require('../integrations/sheet-log.js');
 const { alertFailure } = require('./slack-alert.js');
 const { sessionOk } = require('../integrations/chat-log.js');
-const { endsWithLeadMark, isQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState, alertDone } = require('../chat/lead-marks.js');
+const { endsWithLeadMark, isQuestion, receiptQuestion, looksLikeChange, quoteInquiry, proceedIntent, cancellationRequested, staffRequest, sameText, staffFollowup, receiptOk, receiptDone, channelState, alertDone } = require('../chat/lead-marks.js');
 const { INDOOR_SAID, trucksAsked, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, siteSaid } = require('../chat/site-checks.js');
 const { STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, milkWish, milkAskPending, endTimeChange, TIME_MENTION, timeFromRequest } = require('../chat/request-parsers.js');
 const { cleanLeadValue, sheetSafe, fixPastDate, fixWeekdays } = require('../chat/text-fixes.js');
@@ -57,7 +57,7 @@ async function handleLead(input, ctx = {}) {
   const gasNow = catering && gasCondition(ctx.userTexts);
   const gasChanged = gasNow && gasNow !== prevSnap?.gas;
   const falseCancellation = isQuestion(lastText) && /취소/.test(p.changes || '') && !looksLikeChange(lastText);
-  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation) && !cancel && !gasChanged
+  if (structured && !followup && (quoteInquiry(lastText) || falseCancellation || (receiptQuestion(lastText) && !p.changes && !p.email && !p.address && !p.contactPerson)) && !cancel && !gasChanged
       && !(ctx.powerState && ctx.powerState !== pc.power && /전기|콘센트|220\s*V/i.test(lastText))) {
     if (!ctx.alertPending) return { status: 'not_sent', fields: null, skippedQuestion: true };
     // 이전 접수만 재전송: 이번 턴의 비교 계산은 대기 중인 접수 조건에 쓰지 않는다.

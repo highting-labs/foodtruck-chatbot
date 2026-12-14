@@ -46,7 +46,9 @@ function ledgerFromOutcome(prev, deliveries, lastUserText, boardFail = false) {
   }
   const sent = leadState(ds) === 'delivered';
   const last = sent ? textKey(lastUserText) : null;
-  return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}), ...(sent && boardFail ? { nb: true } : {}) };
+  // 이미 보낸 것과 같은 접수(channel already)만 있으면 새로 저장된 기록이 없으므로 앞선 보드 미저장 표시를 그대로 둠(#291 회귀 D1)
+  const keepNb = !!(p && p.nb) && ds.every((d) => d.channel === 'already');
+  return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}), ...((sent && boardFail) || keepNb ? { nb: true } : {}) };
 }
 /** 이번 요청 도구 기록(meta.tools)에서 전달 결과(delivery)가 있는 접수만 — 건너뛴 접수(같은 말·물음만)는 lead.js가 delivery 없이 돌려주고,
  *  이미 같은 내용은 channel already. duplicate 표시는 보드 중복 기록 방지용이라 보지 않음(보드 저장 성공 + 알림 재전송 성공도 장부에 남김) */
