@@ -181,20 +181,4 @@ async function sendStaffNotice(notice) {
     ...(settled ? {} : { logged: false }) };
 }
 
-// Slack 없는 운영 장애 알림(손님에게 오류 답·접수 저장 실패 등) — 직원 번호로 짧은 문자. 손님 정보 없음.
-// 같은 종류는 인스턴스당 10분에 1건만(장애가 이어져도 문자 폭주·비용 방지)
-const lastOps = new Map();
-async function sendOpsAlert(kind, where, now = Date.now()) {
-  if (!staffNoticeMode()) return { ok: false, state: 'off' };
-  if (now - (lastOps.get(kind) || 0) < 10 * 60 * 1000) return { ok: false, state: 'throttled' };
-  const from = String(process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
-  const to = recipients();
-  if (!ready(from, to, 'sms')) return { ok: false, state: 'failed', reason: 'env_missing' };
-  lastOps.set(kind, now);
-  const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
-  const text = [`[푸드트럭 챗봇 장애] ${String(where || '-').slice(0, 30)}`, /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
-  const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), type: textType(text), ...(textType(text) === 'LMS' ? { subject: '챗봇 장애' } : {}), text });
-  return { ok: r.state === 'accepted', state: r.state };
-}
-
-module.exports = { buildNotice, sendStaffNotice, sendOpsAlert, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };
+module.exports = { buildNotice, sendStaffNotice, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };

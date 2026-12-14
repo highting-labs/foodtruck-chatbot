@@ -84,7 +84,9 @@ GitHub Actions는 `dev` 또는 `main`을 대상으로 하는 PR의 병합 결과
 | `SUPABASE_URL` · `SUPABASE_ANON_KEY` | 행사 보드 DB |
 | `CHAT_LOG_KEY` | 대화 기록 · 호출 횟수 저장용 키 |
 | `SLACK_WEBHOOK_LEAD` | 담당자 전용 접수 채널(연락처 포함) |
-| `SLACK_WEBHOOK_QUOTE` | 운영 장애 알림 채널(접수 채널과 분리) |
+| `SLACK_WEBHOOK_QUOTE` | 더 이상 쓰지 않음(#287 — 장애 알림은 Slack을 쓰지 않음). 운영 값 정리는 새 경로 검증 뒤 별도 승인 |
+| `OPS_ALERT` | `sms`면 개발자 장애 문자 켬(중계 서버 `OPS_TO` 준비됐을 때만 보냄). 없으면 장애는 보드 `ops_alerts`에 기록만(#287, `ops/sms-relay/README.md`) |
+| `OPS_ALERT_TO` | 중계 없이 직접 보낼 때만 개발자 번호(중계 모드에서는 중계 서버 `OPS_TO`) |
 | `LEAD_SMS_ENABLED` | 기본 미설정 또는 `false`: Slack만 발송. `true`일 때만 기존 SOLAPI 경로 사용 |
 | `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER` · `ALERT_TO` | 문자 재활성화 시에만 필요 |
 | `KAKAO_PFID` · `KAKAO_TEMPLATE_ID` | 카카오 알림톡 |

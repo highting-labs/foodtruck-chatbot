@@ -29,7 +29,8 @@ async function send(body) {
       if (mode.slackDelay) await new Promise((r) => setTimeout(r, mode.slackDelay));
       return reply(mode.slack !== 'fail');
     }
-    if (u === 'https://slack.test/quote') { calls.fault.push(b.text); return reply(true); }
+    // 개발자 장애 알림은 Slack이 아니라 보드 기록(ops_alert_claim, #287) — Slack 장애 채널로 가면 모르는 주소로 실패
+    if (u.includes('/rpc/ops_alert_claim')) { calls.fault.push(JSON.stringify(b)); return reply(true, [{ alert_key: b.p_alert_key, claimed: true, send_state: 'recorded' }]); }
     calls.other.push(u);
     throw new Error('시험이 모르는 주소: ' + u);
   };
@@ -267,7 +268,7 @@ test('#248 보드 저장 실패(알림은 감): 손님에게는 접수, 담당�
     const r = await send({ quick: { ...base, claimedSubtotal: serverSubtotal(base) } });
     assert.equal(r.code, 200);
     assert.equal(r.body.channels.board, 'fail');
-    assert.match(r.calls.fault[0], /상담 기록 저장 실패/);
+    assert.match(r.calls.fault[0], /"p_kind":"store"/);
     assert.ok(!r.calls.fault[0].includes('0000-0007'));
   }
 });

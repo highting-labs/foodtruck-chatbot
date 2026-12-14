@@ -3,6 +3,7 @@
 // 하는 일: 챗봇이 보낸 문자 본문을 솔라피로 전달(수신자·발신번호는 이 서버 설정으로 고정 — 다른 번호로는 못 보냄), 결과 조회 전달
 // 의존성 없음(Node 20+ 내장 모듈만). 앞단 Caddy가 HTTPS를 맡고 이 프로그램은 127.0.0.1에서만 받음
 // 환경변수(/etc/sms-relay.env, 저장소에 적지 않음): SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, STAFF_TO, RELAY_TOKEN, PORT(기본 8080), MAX_PER_HOUR(기본 60)
+//   개발자 장애 문자(#287): OPS_TO(개발자 번호 — 없으면 장애 문자는 거절하고 담당자 번호로 보내지 않음), MAX_OPS_PER_HOUR(기본 6, 손님 접수 문자 한도와 따로)
 const http = require('http');
 const crypto = require('crypto');
 
@@ -12,6 +13,8 @@ const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR || 60);
 const digits = (s) => String(s || '').replace(/\D/g, '');
 const SENDER = digits(process.env.SOLAPI_SENDER);
 const STAFF_TO = digits(process.env.STAFF_TO);
+const OPS_TO = /^01\d{8,9}$/.test(digits(process.env.OPS_TO)) ? digits(process.env.OPS_TO) : '';
+const MAX_OPS_PER_HOUR = Number(process.env.MAX_OPS_PER_HOUR || 6);
 const TOKEN = String(process.env.RELAY_TOKEN || '');
 const KEY = String(process.env.SOLAPI_API_KEY || '');
 const SECRET = String(process.env.SOLAPI_API_SECRET || '');
@@ -33,10 +36,11 @@ function authorized(req) {
 }
 
 // 발송 폭주 방지(직원 알림은 하루 수십 건 — 넘으면 이상 상황)
-const sent = [];
-function overLimit(now = Date.now()) {
-  while (sent.length && now - sent[0] > 3600 * 1000) sent.shift();
-  return sent.length >= MAX_PER_HOUR;
+// 장애 문자는 따로 셈 — 장애가 몰려도 손님 접수 문자 한도를 먹지 않게(#287)
+const sent = [], opsSent = [];
+function overLimit(now = Date.now(), list = sent, max = MAX_PER_HOUR) {
+  while (list.length && now - list[0] > 3600 * 1000) list.shift();
+  return list.length >= max;
 }
 
 const reply = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
@@ -57,10 +61,14 @@ async function send(req, res) {
   const text = String(m.text || '');
   const type = m.type === 'LMS' ? 'LMS' : m.type === 'SMS' ? 'SMS' : '';
   if (!type || !text || text.length > 1000) return reply(res, 400, { errorCode: 'BadRequest', errorMessage: 'type/text' });
-  if (overLimit()) return reply(res, 429, { errorCode: 'RelayRateLimit', errorMessage: 'too many messages' });
-  sent.push(Date.now());
+  // purpose: 'ops'(개발자 장애 문자)면 OPS_TO, 그 밖은 STAFF_TO. 다른 값은 거절(#287)
+  const ops = m.purpose === 'ops';
+  if (m.purpose !== undefined && !ops) return reply(res, 400, { errorCode: 'BadRequest', errorMessage: 'purpose' });
+  if (ops && !OPS_TO) return reply(res, 400, { errorCode: 'OpsRecipientMissing', errorMessage: 'OPS_TO' });
+  if (ops ? overLimit(Date.now(), opsSent, MAX_OPS_PER_HOUR) : overLimit()) return reply(res, 429, { errorCode: 'RelayRateLimit', errorMessage: 'too many messages' });
+  (ops ? opsSent : sent).push(Date.now());
   // 수신자·발신번호는 이 서버 설정만 씀(요청에 들어온 번호는 무시)
-  const message = { to: STAFF_TO, from: SENDER, type, text, ...(type === 'LMS' ? { subject: String(m.subject || '푸드트럭 상담').slice(0, 40) } : {}) };
+  const message = { to: ops ? OPS_TO : STAFF_TO, from: SENDER, type, text, ...(type === 'LMS' ? { subject: String(m.subject || (ops ? '챗봇 장애' : '푸드트럭 상담')).slice(0, 40) } : {}) };
   try {
     const r = await fetch(API + '/messages/v4/send', { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message }), signal: AbortSignal.timeout(8000) });
     const j = await r.json().catch(() => null);
@@ -97,7 +105,7 @@ async function list(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://relay');
-  if (req.method === 'GET' && url.pathname === '/health') return reply(res, 200, { ok: true });
+  if (req.method === 'GET' && url.pathname === '/health') return reply(res, 200, { ok: true, ops: !!OPS_TO });   // ops: 장애 문자 수신자 준비 여부(번호는 알려 주지 않음)
   if (!authorized(req)) return reply(res, 401, { errorCode: 'Unauthorized', errorMessage: 'token' });
   if (req.method === 'POST' && url.pathname === '/v1/send') return send(req, res);
   if (req.method === 'GET' && url.pathname === '/v1/list') return list(req, res, url);

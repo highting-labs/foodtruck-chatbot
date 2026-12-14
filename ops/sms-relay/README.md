@@ -24,10 +24,17 @@ sudo mkdir -p /opt/sms-relay && sudo useradd -r -s /usr/sbin/nologin smsrelay ||
   `SOLAPI_API_KEY`, `SOLAPI_API_SECRET`, `SOLAPI_SENDER`, `STAFF_TO`(담당자 번호), `RELAY_TOKEN`(`openssl rand -hex 32`)
 - `sms-relay.service`를 `/etc/systemd/system/`에, `Caddyfile`의 `<고정IP>`를 바꿔 `/etc/caddy/Caddyfile`에 두고:
   `sudo systemctl daemon-reload && sudo systemctl enable --now sms-relay && sudo systemctl reload caddy`
-- 확인: `curl https://<고정IP>.sslip.io/health` → `{"ok":true}`
+- 확인: `curl https://<고정IP>.sslip.io/health` → `{"ok":true,"ops":false}`(개발자 장애 번호 `OPS_TO`를 넣으면 `ops:true`)
+
+## 개발자 장애 문자(#287 — 손님 접수 문자와 분리)
+- `/etc/sms-relay.env`에 `OPS_TO`(개발자 번호 — 출시 직전 사용자가 서버에서 직접 입력), 선택 `MAX_OPS_PER_HOUR`(기본 6, 손님 접수 문자 한도 `MAX_PER_HOUR`와 따로 셈)
+- 챗봇이 `purpose: "ops"`로 보낸 문자만 `OPS_TO`로 감. 요청의 번호는 무시. `OPS_TO`가 없으면 장애 문자는 400으로 거절(접수 담당 번호로 보내지 않음)
+- 반영 순서(각각 별도 승인): ① 이 서버 코드 갱신·재시작 → ② `OPS_TO` 입력·재시작 → `/health`가 `ops:true` → ③ Vercel `OPS_ALERT=sms` → 새 배포
+  - 챗봇은 `/health`가 `ops:true`일 때만 장애 문자를 보냄 — 순서가 바뀌어도 예전 서버로 장애 문자가 나가 접수 담당 번호로 가는 일은 없음(보드에 실패로 기록)
 
 ## 챗봇 쪽 설정 (Vercel 환경변수 — 운영 변경은 별도 승인)
 - `SMS_RELAY_URL=https://<고정IP>.sslip.io`, `SMS_RELAY_TOKEN=<서버와 같은 토큰>`
+- `OPS_ALERT=sms`: 개발자 장애 문자 켬(없으면 장애는 보드 `ops_alerts`에 기록만). 장애 알림은 Slack을 쓰지 않음 — `SLACK_WEBHOOK_QUOTE`는 더 이상 읽지 않음
 - 중계 모드에서는 Vercel에 솔라피 키·담당자 번호를 두지 않음(서버에만)
 
 ## 운영
