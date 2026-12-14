@@ -100,11 +100,17 @@ function buildNotice(o = {}) {
   };
   const link = boardLink(o.sessionId);
   // 문자(12-10 가독성 개선 승인): 출처 / 안내 문구 / 날짜·시간·지역·메뉴·수량 각 줄 / 보드 바로가기. 모르는 값은 "확인 필요"
-  const d = vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  const d = o.eventDate === 'multiple' ? '여러 날짜(보드 확인)' : vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  // 다회 행사(#262·#289 관찰 A): 계산기 항목이 없어 메뉴·수량이 늘 '확인 필요'였음 → 손님이 말해 서버가 정리한 값으로 장소 수와 장소당 수량을 나눠 씀(모르는 칸만 확인 필요)
+  const m = o.multi && typeof o.multi === 'object' ? o.multi : null;
+  const one = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const area = m ? one(m.area) || CHECK : vars['#{지역}'];
+  const itemLines = m ? [`메뉴: ${one(m.menu) || CHECK}`, `장소 수: ${Number.isSafeInteger(m.sites) && m.sites > 0 ? m.sites + '곳' : CHECK}`,
+    `수량: ${Number.isSafeInteger(m.perSite) && m.perSite > 0 ? '장소당 ' + m.perSite + (m.unit === '인분' ? '인분' : m.unit === '잔' ? '잔' : one(m.unit)) : CHECK}`] : menuLines(o.items);
   const time = safeTime(o.time);
   const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
-  const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${vars['#{지역}']}`,
-    ...menuLines(o.items), ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
+  const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${area}`,
+    ...itemLines, ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
   // 중복 방지 키 재료는 예전 짧은 본문 그대로(양식 변경으로 키가 바뀌지 않게 — eventKey를 안 넘긴 호출만 해당)
   const legacy = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d === CHECK ? '날짜 확인' : d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');

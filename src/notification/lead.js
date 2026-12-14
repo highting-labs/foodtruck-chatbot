@@ -374,7 +374,9 @@ async function handleLead(input, ctx = {}) {
   if (!inqT && (sl || en)) warn.push(`⚠ 배치 조건 언급(${[sl && '경사', en && '진입 높이·지하'].filter(Boolean).join('·')}) — 현장 확인 필요(${TRUCK_SPEC})`); }
   // 손님이 말한 현장 조건 원문(이슈 #233): 종류 표시만으로는 높이 2.3m·외부 주차 미정 같은 실제 값이 빠져 담당자가 다시 물어야 했음 → 알림 ⚠ 줄과 특이사항에 그대로
   // (require를 여기서 — 위 require 줄은 진행 중인 #235와 겹치는 자리)
-  { const sf = inqT ? [] : require('../chat/site-checks.js').siteFacts(ctx.userTexts);
+  // 다회 행사의 전기·발전기 조건은 현재 상태(전기 조건 줄)로 따로 정리됨 → 지난 말 원문("모든 장소 전기 불가")이 경고로 남아 현재 조건과 엇갈리지 않게 뺌(#262)
+  // 같은 마디에 진입 높이·실내 같은 핵심 조건이 있으면 남김(#293 검수 — 2.1m 같은 실제 값이 빠지지 않게)
+  { const sc = require('../chat/site-checks.js'); const sf = inqT ? [] : sc.siteFacts(ctx.userTexts).filter((f) => !(multi && /전기|전원|콘센트|발전기/.test(f) && !sc.CORE_FACT.test(f)));
     if (sf.length) { const line = `현장 조건(손님 말): ${sf.join(' / ')}`; warn.push(`⚠ ${line} — 담당자 현장 확인`); if (!String(p.note || '').includes(line)) p.note = [p.note, line].filter(Boolean).join(' / '); } }
   // 트럭 여러 대 요청(12-02 실무 확정): 챗봇은 1대 기준 견적만 — 대수는 운영 매니저가 회사 기준에 맞춰 정해 안내
   { const tn = inqT ? null : trucksAsked(uAll); if (tn !== null) warn.push(`⚠ 트럭 ${tn ? tn + '대' : '여러 대'} 요청(손님 말) — 견적은 1대 기준, 대수·금액은 운영 매니저 확인 후 안내`); }
@@ -457,7 +459,7 @@ async function handleLead(input, ctx = {}) {
   // 정규화된 상담 상태(서버가 정리한 값 — 모델 글 그대로가 아님): 마지막으로 '전달에 성공한' 상태와 칸별로 같으면 추가 정보·변경 알림을 다시 보내지 않음(PR #126 코드 검수)
   // 이번 접수에 없는 칸(계산 없는 턴의 메뉴·금액 등)은 직전 전달 상태의 값으로 봄. 문의·바뀐 내용은 글 대신 주제 낱말로(할인 문의처럼 새 주제가 생기면 보냄)
   const snap = leadSnapshot({ p, lc: currentQuote || lc, inqT, power, banner, xSaid, structured: catering });
-  if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote).digest('hex').slice(0,16); }
+  if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote + (multi.notice ? '|' + (multi.notice.date || '?') + '|' + (multi.notice.time || '?') : '')).digest('hex').slice(0,16); }   // 날짜·시간 변경(확인 필요로 바뀐 것 포함)도 같은 내용으로 막지 않게(#293 재검수)
   if (gas) snap.gas = gas;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
   if (catering) {
@@ -474,7 +476,8 @@ async function handleLead(input, ctx = {}) {
   }
 
   // 직원 알림톡용 짧은 내용(개인정보 없음, #263). 보낼지 말지는 위의 기존 전달 판단 그대로
-  const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: p.eventDate || prevSnap?.date || '', time: ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region,
+  const mn = multi && multi.notice;   // 다회 행사 직원 문자 칸(손님 말에서 서버가 정리한 날짜·시간·지역·메뉴·장소 수·장소당 수량, #262)
+  const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: mn ? mn.date || '' : p.eventDate || prevSnap?.date || '', time: mn ? mn.time || '' : ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region, multi: mn || null,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
     subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
