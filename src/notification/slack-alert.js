@@ -26,11 +26,13 @@ async function postAlert(text, url, max = 1500) {
 const smsEnabled = () => process.env.LEAD_SMS_ENABLED === 'true';
 // 장애 알림(#287): Slack을 쓰지 않음(SLACK_WEBHOOK_QUOTE와 무관). 개발자용 장애 기록·문자(ops-alert.js)로만 — 손님 접수 문자와 다른 번호
 // kind: 'error'(손님에게 오류 답) | 'store'(상담 저장 실패) | 'sms'(접수 알림 실패 — 즉시 보내지 않고 정기 점검이 건수를 모아 요약)
-// reason·sessionId·summary는 문자에 넣지 않음(손님 정보·오류 원문이 섞일 수 있음) — 서버 로그에만
-function alertFailure(kind, { where, reason } = {}) {
-  if (reason) console.warn('alert:', kind, String(where || '-').slice(0, 40), String(reason).slice(0, 120));
+// reason·sessionId·summary는 문자·DB·로그 어디에도 남기지 않음(손님 정보·오류 원문이 섞일 수 있음) — 경로는 정해진 코드로만
+// 손님 응답을 오래 붙잡지 않게 최대 1.5초만 기다림 — 그 뒤에도 기록·발송은 이어서 진행(서버가 먼저 멈추면 DB가 10분 뒤 unknown으로 닫음)
+const ALERT_WAIT_MS = 1500;
+function alertFailure(kind, { where } = {}) {
   if (kind !== 'error' && kind !== 'store') return Promise.resolve({ ok: false, skipped: true });
-  return require('./ops-alert.js').sendOps({ kind, place: where });
+  const p = require('./ops-alert.js').sendOps({ kind, where });
+  return Promise.race([p, new Promise((r) => setTimeout(() => r({ state: 'pending', record: 'pending' }), ALERT_WAIT_MS).unref())]);
 }
 
 // 새 접수를 담당자 슬랙 채널로(문자와 같은 내용)

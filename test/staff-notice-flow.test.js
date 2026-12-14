@@ -120,7 +120,7 @@ test('#264 최종 결과 확인(Cron): 비밀값 없으면 401, 접수 → 수�
       if (url.includes('/rpc/staff_notice_due')) return json([{ notice_key: 'a', message_id: 'MA', check_count: 0 }, { notice_key: 'b', message_id: 'MB', check_count: 3 }, { notice_key: 'c', message_id: 'MC', check_count: 1 }, { notice_key: 'd', message_id: 'MD', check_count: 47 }]);
       if (url.startsWith('https://api.solapi.com/messages/v4/list')) return json({ messageList: { MA: { statusCode: '4000' }, MB: { statusCode: '4000', replacement: true, type: 'LMS' }, MC: { statusCode: '3104', reason: '카카오톡 미사용자' }, MD: { statusCode: '3000' } } });
       if (url.includes('/rpc/staff_notice_update')) { updates.push(...JSON.parse(opts.body).p_rows); return json(4); }
-      if (url.includes('/rpc/ops_lead_fail_count')) return json([{ fail_count: 0, since: '2026-12-14T00:00:00Z' }]);   // #287 접수 문자 실패 요약(0건이면 안 보냄)
+      if (url.includes('/rpc/ops_lead_fail_claim')) return json([{ id: null, claimed: false, send_state: null, fail_count: 0 }]);   // #287 접수 문자 실패 요약(0건이면 안 보냄)
       throw new Error('예상하지 않은 호출: ' + url);
     };
     const r = out(); await statusHandler({ headers: { authorization: 'Bearer cron-test' } }, r);

@@ -2,11 +2,23 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const TOKEN = 'a'.repeat(64);
-Object.assign(process.env, { SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0200000000', STAFF_TO: '010-0000-0950', OPS_TO: '010-0000-0970', RELAY_TOKEN: TOKEN, MAX_PER_HOUR: '3', MAX_OPS_PER_HOUR: '2' });
-const { server } = require('../ops/sms-relay/server.js');
-for (const k of ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_SENDER', 'STAFF_TO', 'OPS_TO', 'RELAY_TOKEN', 'MAX_PER_HOUR', 'MAX_OPS_PER_HOUR']) delete process.env[k];
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-ops-'));
+const STATE = path.join(DIR, 'ops-sent.json');
+const ENV = { SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0200000000', STAFF_TO: '010-0000-0950', OPS_TO: '010-0000-0970', RELAY_TOKEN: TOKEN, MAX_PER_HOUR: '3', MAX_OPS_PER_HOUR: '2', MAX_OPS_PER_DAY: '3', OPS_STATE_FILE: STATE };
+// 서버 모듈을 새로 읽음(재시작 흉내) — 환경변수는 읽은 뒤 지움
+function load(env = ENV) {
+  Object.assign(process.env, env);
+  delete require.cache[require.resolve('../ops/sms-relay/server.js')];
+  const m = require('../ops/sms-relay/server.js');
+  for (const k of Object.keys(ENV)) delete process.env[k];
+  return m.server;
+}
+let server = load();
 
 const upstream = [];
 const realFetch = global.fetch;
@@ -19,7 +31,13 @@ global.fetch = async (url, opt = {}) => {
 };
 let base;
 test.before(() => new Promise((r) => server.listen(0, '127.0.0.1', () => { base = 'http://127.0.0.1:' + server.address().port; r(); })));
-test.after(() => new Promise((r) => server.close(r)));
+test.after(() => new Promise((r) => server.close(r)).then(() => fs.rmSync(DIR, { recursive: true, force: true })));
+// 실행 중인 서버를 새로 읽은 서버로 바꿈
+async function restart(env) {
+  await new Promise((r) => server.close(r));
+  server = load(env);
+  await new Promise((r) => server.listen(0, '127.0.0.1', () => { base = 'http://127.0.0.1:' + server.address().port; r(); }));
+}
 function call(method, path, { token, body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(base + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, (res) => {
@@ -50,6 +68,31 @@ test('#287 중계: 장애 문자는 OPS_TO로만 — 요청의 번호는 무시,
 test('#287 중계: 장애 문자 시간당 상한은 따로 — 장애가 몰려도 손님 접수 문자는 막히지 않음', async () => {
   assert.equal((await ops()).status, 200);   // 앞 시험 1통 + 이번 1통 = 상한 2
   assert.equal((await ops()).status, 429);
+  const staff = await call('POST', '/v1/send', { token: TOKEN, body: { message: { type: 'SMS', text: '[푸드트럭] 신규 상담' } } });
+  assert.equal(staff.status, 200);
+});
+
+test('#287 중계: 재시작해도 장애 문자 상한 유지(기록 파일), 24시간 상한(MAX_OPS_PER_DAY)', async () => {
+  assert.equal(JSON.parse(fs.readFileSync(STATE, 'utf8')).length, 2, '보낸 2통이 파일에 남음');
+  await restart();
+  assert.equal((await ops()).status, 429, '재시작 뒤에도 시간당 상한(2) 유지');
+  // 1시간 넘게 지난 기록 2개로 바꿈 → 시간 상한은 풀리고 하루 상한(3)만 남음
+  const old = Date.now() - 2 * 3600 * 1000;
+  fs.writeFileSync(STATE, JSON.stringify([old, old + 1]));
+  await restart();
+  assert.equal((await ops()).status, 200);
+  assert.equal((await ops()).status, 429, '하루 3통 상한');
+  assert.equal(JSON.parse(fs.readFileSync(STATE, 'utf8')).length, 3);
+});
+
+test('#287 중계: 기록 파일이 없거나 저장이 안 되면 장애 문자를 보내지 않음(health ops:false / 503) — 손님 접수 문자는 그대로', async () => {
+  await restart({ ...ENV, OPS_STATE_FILE: '' });
+  assert.deepEqual((await call('GET', '/health')).body, { ok: true, ops: false });
+  assert.equal((await ops()).status, 400);
+  const n = upstream.length;
+  await restart({ ...ENV, OPS_STATE_FILE: path.join(DIR, 'no-such-dir', 'x.json') });
+  assert.equal((await ops()).status, 503);
+  assert.equal(upstream.length, n, '사업자 호출 없음');
   const staff = await call('POST', '/v1/send', { token: TOKEN, body: { message: { type: 'SMS', text: '[푸드트럭] 신규 상담' } } });
   assert.equal(staff.status, 200);
 });

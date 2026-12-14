@@ -1,7 +1,10 @@
 // #287 개발자용 장애 알림(Slack 없음, 손님 접수 문자와 분리) — 실제 발송·DB 없음(fetch 모의). 번호는 가짜(010-0000-0xxx)
-// 보드 DB 함수(ops_alert_claim 등)의 중복·상한 규칙은 아래 가짜 DB가 흉내 냄 — SQL 자체는 보드 시험 DB에서 따로 검증(docs/integrations/ops-alerts.sql)
+// 가짜 보드 DB가 docs/integrations/ops-alerts.sql 규칙을 흉내 냄(직전 10분 중복, 1시간 6·24시간 20 상한, 접수 문자 실패 요약 기준 시각)
+// SQL 자체는 보드 시험 DB에서 따로 검증
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 
 Object.assign(process.env, {
   SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test', BOARD_URL: 'https://board.test',
@@ -9,46 +12,77 @@ Object.assign(process.env, {
   SMS_RELAY_URL: 'https://relay.test', SMS_RELAY_TOKEN: 'x'.repeat(40), STAFF_ALERT_TO: '010-0000-0901',
 });
 const { alertFailure } = require('../src/notification/slack-alert.js');
-const { sendOps, leadFailDigest, safePlace } = require('../src/notification/ops-alert.js');
+const { sendOps, leadFailDigest, placeCode, reasonCode } = require('../src/notification/ops-alert.js');
 
-const HOUR = 3600e3, TEN = 600e3;
-// 가짜 보드 DB: alert_key 하나에 한 행, 새 장애는 최근 1시간 6건·24시간 20건 넘으면 suppressed
+const MIN = 60e3, HOUR = 60 * MIN;
+const SEND_STATES = ['sending', 'accepted', 'failed', 'unknown'];
+// 가짜 보드 DB(시각은 clock으로 움직임)
 function fakeDb() {
-  const rows = new Map();
-  let clock = 0;
+  const rows = [];
+  let clock = Date.parse('2026-12-14T01:00:00Z'), id = 0;
+  const notices = [];   // staff_notices 실패·불명 행 { at }
+  const cap = () => {
+    const live = rows.filter((r) => SEND_STATES.includes(r.send_state));
+    if (live.filter((r) => r.at > clock - HOUR).length >= 6) return 'hour_cap';
+    if (live.filter((r) => r.at > clock - 24 * HOUR).length >= 20) return 'day_cap';
+    return null;
+  };
   return {
-    rows, setClock: (t) => { clock = t; },
+    rows, notices, now: () => clock, tick: (ms) => { clock += ms; },
     claim(b) {
-      const had = rows.get(b.p_alert_key);
-      if (had) { had.hit_count++; return [{ alert_key: had.alert_key, claimed: false, send_state: had.send_state }]; }
-      const live = [...rows.values()].filter((r) => ['sending', 'accepted', 'failed', 'unknown'].includes(r.send_state));
+      const g = b.p_kind + ':' + b.p_place;
+      const hit = rows.filter((r) => r.group_key === g && r.at > clock - 10 * MIN).at(-1);
+      if (hit) { hit.hit_count++; return [{ id: hit.id, claimed: false, send_state: hit.send_state }]; }
       let st = 'sending', note = null;
-      if (!b.p_send) { st = 'recorded'; note = b.p_note || 'ops_off'; }
-      else if (live.filter((r) => r.at > clock - HOUR).length >= 6) { st = 'suppressed'; note = 'hour_cap'; }
-      else if (live.filter((r) => r.at > clock - 24 * HOUR).length >= 20) { st = 'suppressed'; note = 'day_cap'; }
-      rows.set(b.p_alert_key, { alert_key: b.p_alert_key, kind: b.p_kind, place: b.p_place, send_state: st, note, hit_count: 1, at: clock, lead_fail_count: b.p_lead_fail_count });
-      return [{ alert_key: b.p_alert_key, claimed: true, send_state: st }];
+      if (!b.p_send) { st = 'recorded'; note = 'ops_off'; } else if ((note = cap())) st = 'suppressed';
+      const r = { id: ++id, group_key: g, kind: b.p_kind, place: b.p_place, send_state: st, note, hit_count: 1, at: clock };
+      rows.push(r);
+      return [{ id: r.id, claimed: true, send_state: st }];
     },
-    settle(b) { const r = rows.get(b.p_alert_key); if (r && r.send_state === 'sending') { r.send_state = b.p_state; r.fail_reason = b.p_fail_reason; return 1; } return 0; },
+    leadFailClaim(b) {
+      if (rows.some((r) => r.kind === 'lead_fail' && ['sending', 'accepted', 'unknown'].includes(r.send_state) && r.at > clock - HOUR)) return [{ id: null, claimed: false, send_state: null, fail_count: 0 }];
+      const done = rows.filter((r) => r.kind === 'lead_fail' && ['accepted', 'unknown'].includes(r.send_state)).map((r) => r.covered_until);
+      const since = done.length ? Math.max(...done) : clock - 24 * HOUR;
+      const n = notices.filter((x) => x.at > since && x.at <= clock).length;
+      if (!n) return [{ id: null, claimed: false, send_state: null, fail_count: 0 }];
+      let st = 'sending', note = null;
+      if (!b.p_send) { st = 'recorded'; note = 'ops_off'; } else if ((note = cap())) st = 'suppressed';
+      const r = { id: ++id, group_key: 'lead_fail:cron', kind: 'lead_fail', place: 'cron', send_state: st, note, hit_count: 1, at: clock, lead_fail_count: n, covered_until: clock };
+      rows.push(r);
+      return [{ id: r.id, claimed: true, send_state: st, fail_count: n }];
+    },
+    settle(b) {
+      const r = rows.find((x) => x.id === b.p_id && x.send_state === 'sending');
+      if (!r) return 0;
+      Object.assign(r, { send_state: b.p_state, fail_reason: b.p_fail_reason, message_id: b.p_message_id });
+      return 1;
+    },
   };
 }
 
-// 모의 fetch: 보드 DB·중계 서버·Slack. relay: { ops: 중계 서버가 OPS_TO를 가졌는지, send: 'ok'|'fail'|'timeout' }
-function mock({ db = fakeDb(), dbDown = false, relay = { ops: true, send: 'ok' }, leadFail = 0 } = {}) {
-  const calls = { relaySend: [], slack: [], solapi: [], health: 0 };
+// 모의 fetch. db: 가짜 DB / dbMode: 'ok'|'down'|'odd'(이상한 응답) / settleMode: 'ok'|'zero'|'down' / relay: { ops, send }
+function mock({ db = fakeDb(), dbMode = 'ok', settleMode = 'ok', relay = { ops: true, send: 'ok' }, delay = 0 } = {}) {
+  const calls = { relaySend: [], slack: [], solapi: [], rpc: [] };
   const json = (v, s = 200) => ({ ok: s === 200, status: s, json: async () => v });
   global.fetch = async (url, opt = {}) => {
     const u = String(url), b = opt.body ? JSON.parse(opt.body) : null;
     if (u.startsWith('https://sb.test/rest/v1/rpc/')) {
-      if (dbDown) throw Object.assign(new Error('down'), { name: 'TimeoutError' });
+      calls.rpc.push({ name: u.split('/').pop(), body: b });
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      if (u.endsWith('/ops_alert_settle')) {
+        if (settleMode === 'down') throw Object.assign(new Error('down'), { name: 'TimeoutError' });
+        return json(settleMode === 'zero' ? 0 : db.settle(b));
+      }
+      if (dbMode === 'down') throw Object.assign(new Error('down'), { name: 'TimeoutError' });
+      if (dbMode === 'odd') return json([]);
       if (u.endsWith('/ops_alert_claim')) return json(db.claim(b));
-      if (u.endsWith('/ops_alert_settle')) return json(db.settle(b));
-      if (u.endsWith('/ops_lead_fail_count')) return json([{ fail_count: leadFail, since: '2026-12-14T00:00:00Z' }]);
+      if (u.endsWith('/ops_lead_fail_claim')) return json(db.leadFailClaim(b));
     }
-    if (u === 'https://relay.test/health') { calls.health++; return json({ ok: true, ops: relay.ops }); }
+    if (u === 'https://relay.test/health') return json({ ok: true, ops: relay.ops });
     if (u === 'https://relay.test/v1/send') {
       calls.relaySend.push(b.message);
       if (relay.send === 'timeout') throw Object.assign(new Error('t'), { name: 'TimeoutError' });
+      if (relay.send === 'reject') return json({ errorCode: 'BadRequest', errorMessage: 'x' }, 400);
       return relay.send === 'ok' ? json({ messageId: 'M' + calls.relaySend.length + 'OPSTEST01', statusCode: '2000' }) : json({ errorCode: 'X' }, 500);
     }
     if (u.startsWith('https://slack.test/')) { calls.slack.push(u); return json({}); }
@@ -63,119 +97,145 @@ const withEnv = async (env, fn) => {
   for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   try { return await fn(); } finally { global.fetch = original; for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 };
-const T0 = Date.parse('2026-12-14T01:00:00Z');
+const ON = { OPS_ALERT: 'sms' };
 
-test('T1 장애 문자 꺼짐(OPS_ALERT 없음): Slack 웹훅이 있어도 Slack·문자 없이 보드 기록만(recorded)', () => withEnv({ OPS_ALERT: undefined }, async () => {
+test('꺼짐(OPS_ALERT 없음): Slack 웹훅이 있어도 Slack·문자 없이 보드 기록만(recorded)', () => withEnv({ OPS_ALERT: undefined }, async () => {
   const { db, calls } = mock();
   const r = await alertFailure('error', { where: 'AI 호출', reason: '오류 010-0000-0199', sessionId: 'sid-secret', summary: '손님 글' });
-  assert.equal(r.state, 'recorded');
+  assert.deepEqual(r, { state: 'recorded', record: 'ok' });
   assert.equal(calls.slack.length + calls.relaySend.length + calls.solapi.length, 0);
-  const row = [...db.rows.values()][0];
-  assert.deepEqual([row.kind, row.place, row.send_state, row.note], ['error', 'AI 호출', 'recorded', 'ops_off']);
+  assert.deepEqual([db.rows[0].kind, db.rows[0].place, db.rows[0].send_state, db.rows[0].note], ['error', 'ai_call', 'recorded', 'ops_off']);
+  assert.ok(!/0199|sid-secret|손님 글|오류/.test(JSON.stringify(calls.rpc)), 'DB 요청에 손님 정보·원문 없음');
 }));
 
-test('T2 장애 문자 켜짐: 개발자용(purpose ops)으로 1통 — 수신 번호는 요청에 없음, 손님 번호·상담 id·오류 원문 없음, 결과 기록', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
+test('켜짐: 개발자용(purpose ops) 1통 — 번호는 요청에 없음, 정해진 문구만, 사업자 접수·DB 기록을 따로 돌려줌', () => withEnv(ON, async () => {
   const { db, calls } = mock();
-  const r = await sendOps({ kind: 'error', place: 'AI 호출', now: T0 });
-  assert.equal(r.state, 'accepted');
-  assert.equal(calls.slack.length, 0);
-  assert.equal(calls.relaySend.length, 1);
+  const r = await sendOps({ kind: 'error', where: 'AI 호출' });
+  assert.deepEqual(r, { state: 'accepted', record: 'ok' });
   const m = calls.relaySend[0];
+  assert.equal(calls.relaySend.length, 1);
   assert.equal(m.purpose, 'ops');
   assert.ok(!('to' in m) && !('from' in m), '수신·발신 번호는 중계 서버가 정함');
   assert.equal(m.text, '[챗봇 장애] 손님에게 오류 답\n경로: AI 호출\nhttps://board.test/index.html?chat=all');
-  assert.equal([...db.rows.values()][0].send_state, 'accepted');
+  assert.equal(db.rows[0].send_state, 'accepted');
+  assert.equal(calls.slack.length, 0);
 }));
 
-test('T3·T4 같은 장애는 인스턴스가 여러 개여도 10분에 1통(공유 DB 선점), 다음 10분 구간엔 1통 더', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
+test('같은 장애: 서버 여러 대가 동시에 5번 → 1통, 10분 구간 경계(9:59·10:00)에도 1통, 10분 지나면 1통 더, 서버 재시작과 무관(DB만 봄)', () => withEnv(ON, async () => {
   const { db, calls } = mock();
-  db.setClock(T0);
-  const res = await Promise.all([1, 2, 3, 4, 5].map(() => sendOps({ kind: 'store', place: '간편 견적 접수', now: T0 + 1000 })));
+  const res = await Promise.all([1, 2, 3, 4, 5].map(() => sendOps({ kind: 'store', where: '간편 견적 접수' })));
   assert.equal(calls.relaySend.length, 1);
   assert.equal(res.filter((r) => r.state === 'duplicate').length, 4);
-  assert.equal([...db.rows.values()][0].hit_count, 5);
-  db.setClock(T0 + TEN);
-  await sendOps({ kind: 'store', place: '간편 견적 접수', now: T0 + TEN + 1000 });
+  assert.equal(db.rows[0].hit_count, 5);
+  db.tick(9 * MIN + 59e3);   // 고정 구간이면 새 구간 — 직전 10분 기준이라 같은 장애
+  delete require.cache[require.resolve('../src/notification/ops-alert.js')];   // 서버 재시작 흉내(메모리 상태 없음)
+  const fresh = require('../src/notification/ops-alert.js');
+  assert.equal((await fresh.sendOps({ kind: 'store', where: '간편 견적 접수' })).state, 'duplicate');
+  db.tick(2e3);
+  assert.equal((await fresh.sendOps({ kind: 'store', where: '간편 견적 접수' })).state, 'accepted');
   assert.equal(calls.relaySend.length, 2);
 }));
 
-test('T5 전체 상한: 서로 다른 장애가 1시간에 7건이면 6통만, 7번째는 suppressed(보드에 남음)', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
+test('전체 상한: 서로 다른 장애 7건/1시간 → 6통, 7번째 suppressed / 24시간 20통 넘으면 day_cap', () => withEnv(ON, async () => {
   const { db, calls } = mock();
-  db.setClock(T0);
-  const places = ['AI 호출', '서버 예외', '도구 반복 끝', '다회 행사 접수', '간편 견적 접수', '챗봇 접수', 'AI 호출(문의 유형)'];
+  const places = ['AI 호출', '서버 예외', '도구 반복 끝(답 없음)', '다회 행사 접수', 'AI 호출(문의 유형)', '챗봇 접수(알림·시트·상담 기록 모두 실패)', '모르는 경로'];
   const out = [];
-  for (const p of places) out.push(await sendOps({ kind: 'error', place: p, now: T0 }));
+  for (const p of places) out.push(await sendOps({ kind: 'error', where: p }));
   assert.equal(calls.relaySend.length, 6);
-  assert.equal(out[6].state, 'suppressed');
-  assert.equal([...db.rows.values()].find((r) => r.place === 'AI 호출(문의 유형)').note, 'hour_cap');
+  assert.deepEqual([out[6].state, db.rows[6].note], ['suppressed', 'hour_cap']);
+  for (let h = 0; h < 4; h++) { db.tick(HOUR + MIN); for (const p of places.slice(0, 6)) await sendOps({ kind: 'error', where: p }); }
+  assert.equal(calls.relaySend.length, 20);
+  assert.equal(db.rows.at(-1).note, 'day_cap');
 }));
 
-test('T6 중계 서버가 장애 수신자를 모름(예전 중계 서버·OPS_TO 미등록): 보내지 않고 실패로 기록 — 접수 담당 번호로 새지 않음', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  const { db, calls } = mock({ relay: { ops: false, send: 'ok' } });
-  const r = await sendOps({ kind: 'error', place: 'AI 호출', now: T0 });
-  assert.deepEqual([r.state, r.reason], ['failed', 'relay_not_ready']);
-  assert.equal(calls.relaySend.length, 0);
-  assert.equal([...db.rows.values()][0].fail_reason, 'relay_not_ready');
-}));
-
-test('T7 발송 실패·시간 초과: 다시 보내지 않음(1번만 호출), 결과는 기록', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  for (const send of ['fail', 'timeout']) {
-    const { db, calls } = mock({ relay: { ops: true, send } });
-    const r = await sendOps({ kind: 'error', place: '서버 예외', now: T0 });
-    assert.equal(calls.relaySend.length, 1, send);
-    assert.equal(r.state, 'unknown', send);   // 중계 500·시간 초과는 나갔는지 모름 → 재시도 안 함
-    assert.equal([...db.rows.values()][0].send_state, 'unknown');
+test('DB 선점을 확인 못 하면(장애·빈 응답) 보내지 않음 — 인스턴스별 예비 발송 없음', () => withEnv(ON, async () => {
+  for (const dbMode of ['down', 'odd']) {
+    const { calls } = mock({ dbMode });
+    for (let i = 0; i < 4; i++) assert.deepEqual(await sendOps({ kind: 'error', where: 'AI 호출' }), { state: 'not_claimed', record: 'fail' });
+    assert.equal(calls.relaySend.length, 0, dbMode);
   }
 }));
 
-test('T8 보드 DB 장애: 이 인스턴스 안에서만 10분 1통·1시간 3통으로 막고 보냄', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  const { calls } = mock({ dbDown: true });
-  const t = T0 + 100 * HOUR;   // 다른 시험의 인스턴스 안 기록과 겹치지 않는 시각
-  await sendOps({ kind: 'error', place: 'AI 호출', now: t });
-  const again = await sendOps({ kind: 'error', place: 'AI 호출', now: t + 1000 });
-  assert.equal(again.state, 'throttled');
-  for (const p of ['서버 예외', '도구 반복 끝', '다회 행사 접수']) await sendOps({ kind: 'error', place: p, now: t + 2000 });
-  assert.equal(calls.relaySend.length, 3);
-}));
-
-test('T9 접수 문자 실패(sms)는 즉시 알리지 않음, 알 수 없는 종류도 무시', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  const { db, calls } = mock();
-  await alertFailure('sms', { where: '챗봇 접수', reason: 'balance_low' });
-  await sendOps({ kind: 'whatever', place: 'x', now: T0 });
-  assert.equal(calls.relaySend.length + db.rows.size, 0);
-}));
-
-test('T10 정기 점검 요약: 실패·불명 3건이면 1통("3건"), 같은 1시간 안 다시 돌아도 0통, 0건이면 안 보냄', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  const db = fakeDb();
-  let { calls } = mock({ db, leadFail: 3 });
-  const a = await leadFailDigest(T0);
-  assert.deepEqual([a.count, a.state], [3, 'accepted']);
-  assert.match(calls.relaySend[0].text, /^\[챗봇 장애\] 직원 접수 문자 실패·불명 3건\n/);
-  ({ calls } = mock({ db, leadFail: 1 }));
-  assert.equal((await leadFailDigest(T0 + 60e3)).state, 'duplicate');
+test('중계 서버가 장애 수신자를 모름(예전 서버·OPS_TO 미등록): 보내지 않고 relay_not_ready로 기록 — 접수 담당 번호로 새지 않음', () => withEnv(ON, async () => {
+  const { db, calls } = mock({ relay: { ops: false, send: 'ok' } });
+  assert.deepEqual(await sendOps({ kind: 'error', where: 'AI 호출' }), { state: 'failed', record: 'ok', reason: 'relay_not_ready' });
   assert.equal(calls.relaySend.length, 0);
-  ({ calls } = mock({ db, leadFail: 0 }));
-  assert.deepEqual(await leadFailDigest(T0 + 2 * HOUR), { ok: true, count: 0 });
-  assert.equal(calls.relaySend.length, 0);
+  assert.equal(db.rows[0].fail_reason, 'relay_not_ready');
 }));
 
-test('T11 개인정보: 경로 라벨의 숫자(전화·id)·기호는 빼고, 문자 길이는 SMS/LMS 판정 그대로', () => withEnv({ OPS_ALERT: 'sms' }, async () => {
-  assert.equal(safePlace('AI 호출 010-0000-0199 <b>sid:abc123</b>'), 'AI 호출 bsidabcb');
+test('발송 실패·시간 초과·거절: 다시 보내지 않음(1번만), 사유는 정해진 코드로 기록', () => withEnv(ON, async () => {
+  for (const [send, state, reason] of [['fail', 'unknown', 'http_5xx'], ['timeout', 'unknown', 'timeout'], ['reject', 'failed', 'rejected']]) {
+    const { db, calls } = mock({ relay: { ops: true, send } });
+    const r = await sendOps({ kind: 'error', where: '서버 예외' });
+    assert.equal(calls.relaySend.length, 1, send);
+    assert.deepEqual([r.state, r.record, r.reason], [state, 'ok', reason], send);
+    assert.deepEqual([db.rows[0].send_state, db.rows[0].fail_reason], [state, reason]);
+  }
+}));
+
+test('결과 기록 확인: 바뀐 행이 1이 아니거나 DB가 안 되면 record=fail — 사업자 접수(accepted)와 따로 보여 줌', () => withEnv(ON, async () => {
+  for (const settleMode of ['zero', 'down']) {
+    mock({ settleMode });
+    assert.deepEqual(await sendOps({ kind: 'error', where: 'AI 호출' }), { state: 'accepted', record: 'fail' }, settleMode);
+  }
+}));
+
+test('접수 문자 실패(sms)는 즉시 알리지 않음, 알 수 없는 종류도 무시, 알 수 없는 경로는 other', () => withEnv(ON, async () => {
   const { calls } = mock();
-  await sendOps({ kind: 'error', place: '서버 예외 010-0000-0199', now: T0 });
-  assert.ok(!/\d{4}/.test(calls.relaySend[0].text.replace('https://board.test', '')));
+  await alertFailure('sms', { where: '챗봇 접수', reason: 'balance_low' });
+  await sendOps({ kind: 'whatever', where: 'x' });
+  assert.equal(calls.relaySend.length + calls.rpc.length, 0);
+  assert.equal(placeCode('AI 호출 010-0000-0199'), 'other');
+  assert.equal(reasonCode({ state: 'failed', reason: '3104 손님 이름 홍길동' }), 'rejected');   // 원문은 남기지 않음
 }));
 
-test('T12 직접 모드(중계 없음): OPS_ALERT_TO로만 — 접수 담당 번호(STAFF_ALERT_TO)로 보내지 않고, OPS_ALERT_TO가 없으면 보내지 않음', () => withEnv({
+test('부르는 곳의 경로 문구는 모두 허용 코드에 있음(other로 빠지는 경로 없음)', () => {
+  const root = path.join(__dirname, '..');
+  const files = ['api/chat.js', 'api/notify.js', 'src/chat/inquiry-flow.js', 'src/chat/multi-site-flow.js', 'src/notification/lead.js'];
+  const wheres = [];
+  for (const f of files) for (const m of fs.readFileSync(path.join(root, f), 'utf8').matchAll(/alertFailure\(\s*'(error|store)'\s*,\s*\{\s*where\s*:\s*'([^']+)'/g)) wheres.push(m[2]);
+  assert.ok(wheres.length >= 8, wheres.join(','));
+  for (const w of wheres) assert.notEqual(placeCode(w), 'other', w);
+});
+
+test('손님 응답을 오래 붙잡지 않음: DB가 느려도 alertFailure는 1.5초 안에 돌아옴', () => withEnv(ON, async () => {
+  mock({ delay: 4000 });
+  const t = Date.now();
+  const r = await alertFailure('error', { where: 'AI 호출' });
+  assert.ok(Date.now() - t < 2500, String(Date.now() - t));
+  assert.equal(r.state, 'pending');
+}));
+
+test('접수 문자 실패 요약: 3건 → 1통, 같은 1시간 안 다시(동시 Cron 포함) 0통, 상한·거절된 요약의 건수는 다음 요약에 포함, 접수된 요약 뒤엔 새 건만', () => withEnv(ON, async () => {
+  const db = fakeDb();
+  let { calls } = mock({ db });
+  db.notices.push({ at: db.now() - 3 * MIN }, { at: db.now() - 2 * MIN }, { at: db.now() - MIN });
+  const [a, b] = await Promise.all([leadFailDigest(), leadFailDigest()]);
+  assert.deepEqual([a.count, a.state, a.record], [3, 'accepted', 'ok']);
+  assert.equal(b.state, 'none');
+  assert.match(calls.relaySend[0].text, /^\[챗봇 장애\] 직원 접수 문자 실패·불명 3건\n/);
+  db.notices.push({ at: db.now() + 1 });   // 집계 뒤 생긴 실패
+  db.tick(HOUR + MIN);
+  ({ calls } = mock({ db, relay: { ops: true, send: 'reject' } }));
+  const c = await leadFailDigest();
+  assert.deepEqual([c.count, c.state], [1, 'failed']);   // 새 1건만(앞 3건은 접수된 요약에 포함)
+  db.notices.push({ at: db.now() + 1 });
+  db.tick(2 * MIN);
+  ({ calls } = mock({ db }));
+  const d = await leadFailDigest();   // 거절된 요약은 기준 시각을 옮기지 않음 → 1 + 새 1 = 2건
+  assert.deepEqual([d.count, d.state], [2, 'accepted']);
+  db.tick(HOUR + MIN);
+  assert.deepEqual(await leadFailDigest(), { ok: true, count: 0, state: 'none' });
+}));
+
+test('직접 모드(중계 없음): OPS_ALERT_TO로만 — 접수 담당 번호로 보내지 않고, OPS_ALERT_TO가 없으면 보내지 않음', () => withEnv({
   OPS_ALERT: 'sms', SMS_RELAY_URL: undefined, SMS_RELAY_TOKEN: undefined, SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's', SOLAPI_SENDER: '0200000000', OPS_ALERT_TO: '010-0000-0970',
 }, async () => {
   let { calls } = mock();
-  await sendOps({ kind: 'error', place: 'AI 호출', now: T0 });
-  assert.equal(calls.solapi.length, 1);
+  await sendOps({ kind: 'error', where: 'AI 호출' });
   assert.equal(calls.solapi[0].to, '01000000970');
   delete process.env.OPS_ALERT_TO;
   ({ calls } = mock());
-  const r = await sendOps({ kind: 'error', place: 'AI 호출', now: T0 });
-  assert.equal(r.reason, 'relay_not_ready');
+  assert.equal((await sendOps({ kind: 'error', where: 'AI 호출' })).reason, 'relay_not_ready');
   assert.equal(calls.solapi.length, 0);
 }));

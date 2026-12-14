@@ -13,7 +13,8 @@ const MAX_CHECKS = 48;
 // 끝날 때마다(성공·실패 모두) 직원 접수 문자 실패·불명 건수를 모아 개발자 장애 요약(#287) — 건수만 응답에 붙임
 async function withDigest(res, status, body) {
   const d = await leadFailDigest().catch(() => ({ ok: false }));
-  return res.status(status).json({ ...body, leadFail: d.ok ? { count: d.count, ...(d.state ? { alert: d.state } : {}) } : { error: 'count_failed' } });
+  // alert: 사업자 결과(accepted = 사업자 접수, 수신 완료 아님), record: DB 결과 기록 — 둘을 따로 보여 줌
+  return res.status(status).json({ ...body, leadFail: d.ok ? { count: d.count, ...(d.state && d.state !== 'none' ? { alert: d.state, record: d.record } : {}) } : { error: 'count_failed' } });
 }
 
 module.exports = async function handler(req, res) {

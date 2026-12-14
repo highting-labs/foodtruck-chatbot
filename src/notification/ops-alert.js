@@ -1,30 +1,46 @@
 // src/notification/ops-alert.js — 개발자용 장애 알림(#287). 손님 접수 알림(staff-notice.js, 담당자 번호)과 따로 둠
-// Slack을 쓰지 않음. 장애는 보드 DB(ops_alerts)에 먼저 기록하고, 켜져 있을 때만 개발자 번호로 짧은 문자
+// Slack을 쓰지 않음. 장애는 보드 DB(ops_alerts)에 먼저 선점 기록하고, 켜져 있을 때만 개발자 번호로 짧은 문자
 //   켜는 조건: OPS_ALERT=sms(Vercel) + 수신자 준비 — 중계 모드면 중계 서버 /health가 ops:true(OPS_TO 등록됨)일 때만,
-//   직접 모드면 OPS_ALERT_TO·솔라피 키·발신번호. 준비가 안 됐으면 보내지 않고 기록만(예전 중계 서버가 담당자 번호로 보내는 일 방지)
+//   직접 모드면 OPS_ALERT_TO·솔라피 키·발신번호. 준비가 안 됐으면 보내지 않고 실패(relay_not_ready)로 기록
 // 수신 번호는 요청에서 정하지 않음: 중계 모드는 purpose:'ops'만 보내고 번호는 중계 서버 OPS_TO가 정함
-// 반복 방지: 같은 장애(종류·경로·10분 구간)는 DB 선점으로 인스턴스가 여러 개여도 1통, DB가 정한 전체 상한(1시간 6·24시간 20) 넘으면 안 보냄
-//   DB 기록이 안 되면(DB 장애) 이 인스턴스 안에서만 10분 1통·1시간 3통으로 막고 보냄(DB 장애 자체가 알려야 할 일)
+// 반복 방지·상한은 DB가 정함(같은 장애 직전 10분 1통, 전체 1시간 6·24시간 20) + 중계 서버도 장애 문자 시간·일 상한을 따로 둠
+// DB 선점을 확인하지 못하면(DB 장애·응답 이상) 보내지 않음 — 인스턴스별 제한으로 전체 상한이 무너지지 않게(GPT 검수 #288 P1-1)
 // 재시도 없음: 실패·불명은 기록만 하고 다시 보내지 않음
-// 문자에 넣는 것: 장애 종류·경로 라벨(코드 고정값)·보드 링크. 넣지 않는 것: 손님 이름·전화·대화·상담 id·오류 원문·인증 정보
-const crypto = require('crypto');
+// 상태 두 가지를 따로 돌려줌: state = 문자 사업자 결과(accepted는 "사업자 접수"이지 수신 완료가 아님) / record = DB 결과 기록 성공('ok'|'fail')
+// 문자·DB·로그에 넣는 것: 장애 종류·경로 코드·사유 코드·보드 링크. 넣지 않는 것: 손님 이름·전화·대화·상담 id·오류 원문·인증 정보
 const { sendOne, relay } = require('./solapi.js');
-const { opsClaim, opsSettle, opsLeadFailCount } = require('../integrations/notice-log.js');
-
-const LABEL = { error: '손님에게 오류 답', store: '상담 저장 실패', lead_fail: '직원 접수 문자 실패·불명' };
-const TEN_MIN = 10 * 60 * 1000, HOUR = 60 * 60 * 1000;
-const digits = (s) => String(s || '').replace(/\D/g, '');
-
-const opsSendOn = () => String(process.env.OPS_ALERT || '').trim().toLowerCase() === 'sms';
-// 경로 라벨: 숫자(전화·id가 섞여 들어오는 일 방지)와 기호를 빼고 30자
-const safePlace = (p) => String(p || '-').replace(/[^가-힣A-Za-z()·\s]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30) || '-';
-const opsTo = () => { const d = digits(process.env.OPS_ALERT_TO); return /^01\d{8,9}$/.test(d) ? d : ''; };
+const { opsClaim, opsLeadFailClaim, opsSettle } = require('../integrations/notice-log.js');
 const { textType } = require('./staff-notice.js');
+
+const KIND_LABEL = { error: '손님에게 오류 답', store: '상담 저장 실패', lead_fail: '직원 접수 문자 실패·불명' };
+// 경로: 부르는 곳의 고정 문구 → 허용 코드(그 밖은 other). 문자에는 코드에 맞는 짧은 이름만
+const PLACE = {
+  'AI 호출': 'ai_call', 'AI 호출(문의 유형)': 'ai_classify', '서버 예외': 'server_exception', '도구 반복 끝(답 없음)': 'tool_loop_end',
+  '챗봇 접수(알림·시트·상담 기록 모두 실패)': 'chat_lead_failed', '다회 행사 접수': 'multi_site_lead_failed', '간편 견적 접수': 'quick_store_failed',
+};
+const PLACE_LABEL = {
+  ai_call: 'AI 호출', ai_classify: 'AI 호출(문의 유형)', server_exception: '서버 예외', tool_loop_end: '도구 반복 끝',
+  chat_lead_failed: '챗봇 접수 실패', multi_site_lead_failed: '다회 행사 접수 실패', quick_store_failed: '간편 견적 저장 실패', cron: '정기 점검', other: '기타',
+};
+const placeCode = (where) => PLACE[String(where || '')] || 'other';
+// 발송 결과 사유 → 정해진 코드(오류 원문은 남기지 않음)
+function reasonCode(r) {
+  const s = String((r && r.reason) || '');
+  if (!s) return null;
+  if (/^(relay_not_ready|balance_low|no_response|unparsed_response)$/.test(s)) return s;
+  if (/timeout|abort/i.test(s)) return 'timeout';
+  if (/^HTTP 5/.test(s)) return 'http_5xx';
+  if (/^HTTP 4/.test(s)) return 'http_4xx';
+  return r.state === 'failed' ? 'rejected' : 'other';
+}
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const opsSendOn = () => String(process.env.OPS_ALERT || '').trim().toLowerCase() === 'sms';
+const opsTo = () => { const d = digits(process.env.OPS_ALERT_TO); return /^01\d{8,9}$/.test(d) ? d : ''; };
 
 function opsText(kind, place, count) {
   const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
-  return [kind === 'lead_fail' ? `[챗봇 장애] ${LABEL.lead_fail} ${Number(count) || 0}건` : `[챗봇 장애] ${LABEL[kind]}`,
-    ...(kind === 'lead_fail' ? [] : [`경로: ${safePlace(place)}`]),
+  return [kind === 'lead_fail' ? `[챗봇 장애] ${KIND_LABEL.lead_fail} ${Number(count) || 0}건` : `[챗봇 장애] ${KIND_LABEL[kind]}`,
+    ...(kind === 'lead_fail' ? [] : [`경로: ${PLACE_LABEL[place] || PLACE_LABEL.other}`]),
     /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
 }
 
@@ -33,70 +49,66 @@ async function opsReady() {
   const rl = relay();
   if (!rl) return !!(opsTo() && process.env.SOLAPI_API_KEY && process.env.SOLAPI_API_SECRET && digits(process.env.SOLAPI_SENDER));
   try {
-    const r = await fetch(rl.url + '/health', { signal: AbortSignal.timeout(3000) });
+    const r = await fetch(rl.url + '/health', { signal: AbortSignal.timeout(2000) });
     const j = r.ok ? await r.json().catch(() => null) : null;
     return !!(j && j.ok === true && j.ops === true);
   } catch { return false; }
 }
 
-// DB 기록이 안 될 때만 쓰는 인스턴스 안 제한
-const localLast = new Map();
-const localSent = [];
-function localBlocked(key, now) {
-  while (localSent.length && now - localSent[0] > HOUR) localSent.shift();
-  if (now - (localLast.get(key) || 0) < TEN_MIN) return 'throttled';
-  if (localSent.length >= 3) return 'suppressed';
-  localLast.set(key, now); localSent.push(now);
-  return '';
+// 선점 결과는 정확히 한 행이고 id가 있어야 함(아니면 확인 못 함 → 보내지 않음)
+const oneRow = (c) => (c && c.ok && Array.isArray(c.data) && c.data.length === 1 && c.data[0] && typeof c.data[0] === 'object' ? c.data[0] : null);
+
+// 선점한 행(claimed·sending)을 보내고 결과를 기록
+async function deliver(row, kind, place, count) {
+  let r;
+  if (!(await opsReady())) r = { state: 'failed', reason: 'relay_not_ready' };   // 보내지 않음(수신자 준비 안 됨)
+  else {
+    const text = opsText(kind, place, count);
+    const type = textType(text);
+    const body = { type, text, ...(type === 'LMS' ? { subject: '챗봇 장애' } : {}) };
+    r = await sendOne(relay() ? { ...body, purpose: 'ops' } : { ...body, to: opsTo(), from: digits(process.env.SOLAPI_SENDER) });
+  }
+  const reason = reasonCode(r);
+  const s = await opsSettle({ id: row.id, state: r.state, messageId: r.messageId, reason });
+  const record = s.ok && Number(s.data) === 1 ? 'ok' : 'fail';   // 정확히 한 행 바뀌어야 기록 성공
+  if (record === 'fail') console.warn('ops alert: 결과 기록 실패', kind, place, r.state);
+  return { state: r.state, record, ...(reason ? { reason } : {}) };
 }
 
 /**
- * 장애 알림 → { state: 'accepted'|'failed'|'unknown'|'duplicate'|'suppressed'|'recorded'|'throttled'|'off', logged }
- * 예외를 던지지 않음. 손님 응답을 막지 않게 부르는 쪽은 결과를 기다리기만 함
+ * 장애 알림 → { state, record, reason? }
+ *  state: accepted(사업자 접수) | failed | unknown | duplicate(직전 10분 안 같은 장애) | suppressed(상한) | recorded(꺼짐 — 기록만) | not_claimed(선점 확인 못 함 — 안 보냄) | off
+ *  record: 'ok'(DB 기록됨) | 'fail'
+ * 예외를 던지지 않음
  */
-async function sendOps({ kind, place, leadFailCount = null, now = Date.now() } = {}) {
+async function sendOps({ kind, where } = {}) {
   try {
-    if (!LABEL[kind]) return { state: 'off', logged: false };
-    const p = kind === 'lead_fail' ? '정기 점검' : safePlace(place);
-    const bucket = kind === 'lead_fail' ? 'h' + Math.floor(now / HOUR) : 'm' + Math.floor(now / TEN_MIN);
-    const alertKey = `${kind}:${crypto.createHash('sha256').update(p).digest('hex').slice(0, 12)}:${bucket}`;
-    const on = opsSendOn();
-    const c = await opsClaim({ alertKey, kind, place: p, send: on, note: on ? null : 'ops_off', leadFailCount });
-    const row = c.ok && Array.isArray(c.data) ? c.data[0] : null;
-    if (row) {
-      if (!row.claimed) return { state: 'duplicate', logged: true };
-      if (row.send_state !== 'sending') return { state: row.send_state, logged: true };
-    } else {
-      console.warn('ops alert: DB 기록 실패', (c && (c.status || c.error)) || '');
-      if (!on) return { state: 'off', logged: false };
-      const blocked = localBlocked(alertKey.replace(/:[^:]+$/, ''), now);
-      if (blocked) return { state: blocked, logged: false };
-    }
-    let r;
-    if (!(await opsReady())) r = { state: 'failed', reason: 'relay_not_ready' };   // 보내지 않음(수신자 준비 안 됨)
-    else {
-      const text = opsText(kind, p, leadFailCount);
-      const type = textType(text);
-      const body = { type, text, ...(type === 'LMS' ? { subject: '챗봇 장애' } : {}) };
-      r = await sendOne(relay() ? { ...body, purpose: 'ops' } : { ...body, to: opsTo(), from: digits(process.env.SOLAPI_SENDER) });
-    }
-    if (row) await opsSettle({ alertKey, state: r.state, messageId: r.messageId, code: r.code, reason: r.reason });
-    return { state: r.state, logged: !!row, ...(r.reason ? { reason: r.reason } : {}) };
+    if (kind !== 'error' && kind !== 'store') return { state: 'off', record: 'fail' };
+    const place = placeCode(where);
+    const row = oneRow(await opsClaim({ kind, place, send: opsSendOn() }));
+    if (!row || !row.id) { console.warn('ops alert: 선점 확인 못 함 — 보내지 않음', kind, place); return { state: 'not_claimed', record: 'fail' }; }
+    if (!row.claimed) return { state: 'duplicate', record: 'ok' };
+    if (row.send_state !== 'sending') return { state: row.send_state, record: 'ok' };
+    return await deliver(row, kind, place);
   } catch (e) {
     console.warn('ops alert failed:', (e && e.name) || 'error');
-    return { state: 'unknown', logged: false };
+    return { state: 'unknown', record: 'fail' };
   }
 }
 
-// 정기 점검(Cron): 마지막 요약 뒤 실패·불명이 된 직원 접수 문자 건수를 모아 1시간에 1통까지
-async function leadFailDigest(now = Date.now()) {
-  const c = await opsLeadFailCount();
-  const row = c.ok && Array.isArray(c.data) ? c.data[0] : null;
-  if (!row) return { ok: false };
-  const n = Number(row.fail_count) || 0;
-  if (!n) return { ok: true, count: 0 };
-  const s = await sendOps({ kind: 'lead_fail', leadFailCount: n, now });
-  return { ok: true, count: n, state: s.state };
+// 정기 점검(Cron): 직원 접수 문자 실패·불명 집계와 요약 선점을 DB가 한 번에 — 1시간 1통, 접수·불명된 요약까지만 다시 세지 않음
+async function leadFailDigest() {
+  try {
+    const row = oneRow(await opsLeadFailClaim({ send: opsSendOn() }));
+    if (!row) return { ok: false };
+    const count = Number(row.fail_count) || 0;
+    if (!row.claimed || !row.id) return { ok: true, count, state: 'none' };
+    if (row.send_state !== 'sending') return { ok: true, count, state: row.send_state, record: 'ok' };
+    return { ok: true, count, ...(await deliver(row, 'lead_fail', 'cron', count)) };
+  } catch (e) {
+    console.warn('ops digest failed:', (e && e.name) || 'error');
+    return { ok: false };
+  }
 }
 
-module.exports = { sendOps, leadFailDigest, opsText, safePlace, opsSendOn };
+module.exports = { sendOps, leadFailDigest, opsText, placeCode, reasonCode, opsSendOn };
