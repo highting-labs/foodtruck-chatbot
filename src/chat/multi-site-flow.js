@@ -13,7 +13,7 @@ const {handleLead} = require('../notification/lead.js');
 const {logChat} = require('../integrations/chat-log.js');
 const {alertFailure} = require('../notification/slack-alert.js');
 const {withUrgentEventGuidance, eventDates} = require('../utils/urgent-event.js');
-const {gasTurn, withGasNotice, GAS_NOTICE} = require('./gas-policy.js');
+const {gasTurn, withGasNotice, GAS_NOTICE, withoutGasClauses} = require('./gas-policy.js');
 const {PHONE_TEXT} = require('../config/company-contact.js');
 const SITE = /(?:곳|군데|개\s*(?:장소|지점|사업장|현장|지역|학교|매장))/;
 const EVENT = /행사|견적|케이터링|커피차|푸드트럭|배식|진행|보내|운영|예약|커피|간식|인분|잔|지점|사업장|학교/;
@@ -131,18 +131,20 @@ function readMultiSite(texts,data) {
     const uniform=/모두|전부|전체|모든\s*(?:곳|장소|지점)|각\s*(?:장소|지점)|전\s*지점/.test(t);
     const previousPower=ctx.power, previousPowerDetail=ctx.powerDetail;
     if(POWER_WORD.test(t)&&!POWER_QUESTION.test(t)){
+      // 가스 구절의 '불가'를 전기 불가로 읽지 않게 전기 판정은 가스 구절을 뺀 말로(12-14 REQ-089)
+      const pt=withoutGasClauses(t);
       const mixed=SITE_SUBSET.test(t)||mixedSites(t,uniform);
       if(mixed){
         ctx.power='unknown';
         // 일부 현장의 제약은 비용과 독립적으로 유지한다. 전화번호/이메일 등은 세부 조건 문자열에 포함하지 않는다.
         const count=[...t.matchAll(/(\d+)\s*(?:곳|군데|개\s*(?:장소|지점|현장|사업장))/g)].at(-1);
-        const polarity=/불가|불가능|없|안\s*(?:돼|되)|못\s*쓰/.test(t)?'사용 불가':/가능|있|지원/.test(t)?'사용 가능':'확인 필요';
+        const polarity=/불가|불가능|없|안\s*(?:돼|되)|못\s*쓰/.test(pt)?'사용 불가':/가능|있|지원/.test(pt)?'사용 가능':'확인 필요';
         ctx.powerDetail=(count?count[1]+'곳':'일부 장소')+' 전기 '+polarity+' · 나머지 장소 별도 확인';
       }else if(UNKNOWN.test(t)){
         ctx.power='unknown';ctx.powerDetail=null;
       }else if(uniform){
-        if(/불가(?:능)?\s*(?:한\s*건\s*)?(?:아니|아닙|아님)|금지\s*아니/.test(t)||(/가능|있|지원/.test(t)&&!/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t))) {ctx.power='yes';ctx.powerDetail=null;}
-        else if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(t)){ctx.power='no';ctx.powerDetail=null;}
+        if(/불가(?:능)?\s*(?:한\s*건\s*)?(?:아니|아닙|아님)|금지\s*아니/.test(pt)||(/가능|있|지원/.test(pt)&&!/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(pt))) {ctx.power='yes';ctx.powerDetail=null;}
+        else if(/불가|없|안\s*(?:돼|되)|못\s*쓰/.test(pt)){ctx.power='no';ctx.powerDetail=null;}
       }
     }
     // 전기 제약의 범위가 바뀌면 이전 범위의 발전기 준비를 새 범위에 자동 적용하지 않는다.
