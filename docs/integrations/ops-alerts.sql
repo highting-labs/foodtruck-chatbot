@@ -1,12 +1,13 @@
 -- 개발자용 장애 알림 기록(ops_alerts) — 챗봇 #287. 손님 접수 알림(staff_notices)과 따로 둠
 -- 적용 대상: 보드 Supabase(chat_logs·staff_notices와 같은 DB). 적용은 보드 담당이 시험 DB → 검수 → 운영 순서로(사용자 승인 뒤). 아직 어디에도 적용 안 함
--- 쓰기: 챗봇 서버만(상담 기록과 같은 키 chat_log_secret을 확인하는 SECURITY DEFINER 함수). 읽기: public.can_view_chat()(staff_notices와 같음)
+-- 쓰기: 챗봇 서버만(상담 기록과 같은 키 chat_log_secret을 확인하는 SECURITY DEFINER 함수). 읽기: public.is_admin()(승인된 관리자만 — 상담 열람 역할과 분리, 보드 검수 P1. 범위 넓히기는 사용자 결정)
 -- 들어가지 않는 것: 전화번호, 손님 이름·연락처·대화 원문, 오류 원문, 인증 정보. 경로(place)·사유(fail_reason)는 아래 정해진 코드만
 -- 하는 일
 --   1) 같은 장애(종류+경로)는 최근 10분 안에 이미 있으면 새로 보내지 않고 hit_count만 늘림(고정 구간이 아니라 "직전 10분" — 9:59·10:00 연달아 2통 안 나감)
 --   2) 전체 상한: 최근 1시간 6건·24시간 20건(보냄·보내는 중·불명·거절 포함)이면 suppressed로 기록만
---   3) 직원 접수 문자 실패·불명 요약: 집계와 선점을 한 번에(같은 잠금 안). 요약이 사업자에 접수(accepted)·불명(unknown)된 경우에만 기준 시각이 앞으로 감
---      → 상한(suppressed)·기록만(recorded)·거절(failed)이면 그 건수는 다음 요약에 다시 포함(유실 없음). 불명은 이미 나갔을 수 있어 다시 세지 않음(같은 내용 재발송 방지)
+--   3) 직원 접수 문자 실패·불명 요약: 집계와 선점을 한 번에(같은 잠금 안). 시각 기준이 아니라 "어느 요약에 들어갔나"(ops_lead_fail_items)로 셈
+--      → 접수(accepted)·불명(unknown)·보내는 중 요약에 들어간 건은 다시 세지 않음(재확인으로 updated_at이 바뀌어도 같음 — 보드 검수 P2)
+--      → 상한(suppressed)·기록만(recorded)·거절(failed) 요약에 들어간 건은 다음 요약에 다시 포함(유실 없음). 늦게 커밋된 변경도 다음 요약에 잡힘(시각 경계 없음)
 --   4) 발송 결과 기록 — 실패·불명은 다시 보내지 않음(재시도 없음)
 -- 상태 뜻(보드 표시용): sending 보내는 중 / accepted 문자 사업자 접수(수신 완료 아님) / failed 거절 / unknown 접수 여부 불명 / suppressed 상한으로 안 보냄 / recorded 장애 문자 꺼짐 — 기록만
 
@@ -19,7 +20,6 @@ create table if not exists public.ops_alerts (
   last_at         timestamptz not null default now(),
   hit_count       integer not null default 1,               -- 직전 10분 안에 같은 장애가 난 횟수
   lead_fail_count integer,                                  -- lead_fail 요약의 실패·불명 건수
-  covered_until   timestamptz,                              -- lead_fail 요약이 센 범위의 끝(이 시각까지의 실패를 셈)
   send_state      text not null check (send_state in ('sending','accepted','failed','unknown','suppressed','recorded')),
   note            text check (note in ('hour_cap','day_cap','ops_off')),
   message_id      text check (char_length(message_id) <= 64),
@@ -31,8 +31,21 @@ create index if not exists ops_alerts_recent_idx on public.ops_alerts (first_at 
 
 alter table public.ops_alerts enable row level security;
 drop policy if exists chat_reader_read on public.ops_alerts;
-create policy chat_reader_read on public.ops_alerts for select to authenticated using (public.can_view_chat());
+drop policy if exists ops_admin_read on public.ops_alerts;
+create policy ops_admin_read on public.ops_alerts for select to authenticated using (public.is_admin());
 revoke insert, update, delete, truncate, references, trigger on public.ops_alerts from anon, authenticated;
+revoke all on sequence public.ops_alerts_id_seq from anon, authenticated;   -- 기본 권한으로 nextval이 열려 있음(보드 검수 P2)
+
+-- 접수 문자 실패·불명 요약에 들어간 건(어느 요약에 셌는지). 같은 접수 문자가 다시 선점되면(created_at이 바뀜) 새 건으로 봄
+create table if not exists public.ops_lead_fail_items (
+  alert_id          bigint not null references public.ops_alerts(id) on delete cascade,
+  notice_key        text not null,
+  notice_created_at timestamptz not null,
+  primary key (alert_id, notice_key, notice_created_at)
+);
+create index if not exists ops_lead_fail_items_notice_idx on public.ops_lead_fail_items (notice_key, notice_created_at);
+alter table public.ops_lead_fail_items enable row level security;   -- 정책 없음: 함수로만 씀·읽음
+revoke all on public.ops_lead_fail_items from anon, authenticated;
 
 -- 상한 판단(잠금 안에서만 부름)
 create or replace function public.ops_alert_cap_note() returns text language sql stable set search_path to 'public' as $$
@@ -66,31 +79,37 @@ begin
 end $$;
 
 -- 챗봇(정기 점검): 직원 접수 문자 실패·불명 집계 + 요약 선점을 한 번에
---   기준 시각 = 마지막으로 접수(accepted)·불명(unknown)된 요약의 covered_until(없으면 24시간 전)
---   직전 1시간 안에 보내는 중·접수·불명인 요약이 있으면 새로 만들지 않음(claimed=false) — 동시 Cron·1시간 1통
+--   셀 대상 = 최근 7일 안에 바뀐 실패·불명 접수 문자 중, 보내는 중·접수·불명인 요약에 아직 안 들어간 건(3일 미확인으로 unknown이 된 건 포함)
+--   직전 1시간 안에 보내는 중·접수·불명인 요약, 또는 직전 30분 안에 거절(failed)된 요약이 있으면 새로 만들지 않음(claimed=false)
+--     — 동시 Cron·1시간 1통, 중계가 계속 거절할 때 점검마다 상한을 먹지 않게(보드 검수 P3)
 --   0건이면 행을 만들지 않음(claimed=false, fail_count=0). 보내다 멈춘 장애 기록(sending 10분)은 unknown으로 닫음
 create or replace function public.ops_lead_fail_claim(p_key text, p_send boolean default true)
 returns table (id bigint, claimed boolean, send_state text, fail_count int)
 language plpgsql security definer set search_path to 'public' as $$
 #variable_conflict use_column
-declare since timestamptz; upto timestamptz := now(); n int; st text := 'sending'; nt text;
+declare n int; st text := 'sending'; nt text; aid bigint; ks text[]; cs timestamptz[];
 begin
   if p_key is null or not exists (select 1 from chat_log_secret where secret = p_key) then raise exception 'not allowed'; end if;
   perform pg_advisory_xact_lock(hashtext('ops_alerts'));
   update ops_alerts o set send_state = 'unknown', fail_reason = 'send_interrupted', updated_at = now()
     where o.send_state = 'sending' and o.updated_at < now() - interval '10 minutes';
-  if exists (select 1 from ops_alerts o where o.kind = 'lead_fail' and o.send_state in ('sending','accepted','unknown') and o.first_at > now() - interval '1 hour') then
+  if exists (select 1 from ops_alerts o where o.kind = 'lead_fail' and (
+       (o.send_state in ('sending','accepted','unknown') and o.first_at > now() - interval '1 hour')
+       or (o.send_state = 'failed' and o.first_at > now() - interval '30 minutes'))) then
     return query select null::bigint, false, null::text, 0; return;
   end if;
-  since := coalesce((select max(o.covered_until) from ops_alerts o where o.kind = 'lead_fail' and o.send_state in ('accepted','unknown')), now() - interval '24 hours');
-  select count(*)::int into n from staff_notices s
-    where (s.accept_state in ('failed','unknown') or s.final_state in ('failed','unknown')) and s.updated_at > since and s.updated_at <= upto;
+  select count(*)::int, array_agg(s.notice_key), array_agg(s.created_at) into n, ks, cs from staff_notices s
+    where (s.accept_state in ('failed','unknown') or s.final_state in ('failed','unknown')) and s.updated_at > now() - interval '7 days'
+      and not exists (select 1 from ops_lead_fail_items i join ops_alerts o on o.id = i.alert_id
+                      where i.notice_key = s.notice_key and i.notice_created_at = s.created_at and o.send_state in ('sending','accepted','unknown'));
   if n = 0 then return query select null::bigint, false, null::text, 0; return; end if;
   if not coalesce(p_send, true) then st := 'recorded'; nt := 'ops_off';
   else nt := ops_alert_cap_note(); if nt is not null then st := 'suppressed'; end if;
   end if;
-  return query insert into ops_alerts as o (group_key, kind, place, send_state, note, lead_fail_count, covered_until)
-    values ('lead_fail:cron', 'lead_fail', 'cron', st, nt, n, upto) returning o.id, true, o.send_state, n;
+  insert into ops_alerts as o (group_key, kind, place, send_state, note, lead_fail_count)
+    values ('lead_fail:cron', 'lead_fail', 'cron', st, nt, n) returning o.id into aid;
+  insert into ops_lead_fail_items (alert_id, notice_key, notice_created_at) select aid, u.k, u.c from unnest(ks, cs) as u(k, c);
+  return query select aid, true, st, n;
 end $$;
 
 -- 챗봇: 발송 결과 기록(선점한 sending 행 1개만). 돌려주는 값 = 바뀐 행 수(1이어야 기록 성공)
@@ -108,5 +127,6 @@ end $$;
 
 drop function if exists public.ops_lead_fail_count(text);
 revoke all on function public.ops_alert_cap_note() from public, anon, authenticated;
-revoke all on function public.ops_alert_claim(text, text, text, boolean), public.ops_lead_fail_claim(text, boolean), public.ops_alert_settle(text, bigint, text, text, text) from public;
+-- 이 DB는 기본 권한(default ACL)이 새 함수 실행을 authenticated에 직접 줌 → public만 회수하면 남음(보드 검수 P2). 실행은 anon(챗봇 서버, 키 확인)만
+revoke all on function public.ops_alert_claim(text, text, text, boolean), public.ops_lead_fail_claim(text, boolean), public.ops_alert_settle(text, bigint, text, text, text) from public, authenticated;
 grant execute on function public.ops_alert_claim(text, text, text, boolean), public.ops_lead_fail_claim(text, boolean), public.ops_alert_settle(text, bigint, text, text, text) to anon;
