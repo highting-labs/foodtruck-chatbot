@@ -36,7 +36,7 @@ function bunsikComboAsk(reply, lastUserText, english) {
   return `${reply}\n\n분식 ${m[1]}종은 ${BUNSIK_COMBOS[m[1]]} 중에서 골라 주세요.`;
 }
 
-async function polishReply({ calcs, convo, data, english, gate, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts }) {
+async function polishReply({ calcs, convo, data, english, gate, inState, menuText, knowledge, messages, meta, own, powerUnknownSaid, preTexts }) {
   // 도구 없이 바로 답한 경우 → 최종 답변 반환
   // 도구 전에 쓴 글 중 마지막 답에 이미 같은 말이 있는 문장은 뺌(같은 합계·"접수됐어요"가 두 번 보이던 문제)
   const finalText = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -198,6 +198,17 @@ async function polishReply({ calcs, convo, data, english, gate, menuText, knowle
   // 한 답 안에서 같은 문장이 두 번 나오면 뒤의 것을 뺌(2차 실무 검수: "아래 4가지만 알려 주세요."가 한 줄에 두 번)
   { const seen = new Set(); let dup = false; reply = reply.split('\n').map((l) => { if (/^\s*([-·•*└]|\d+\.)/.test(l) || /\*\*/.test(l)) return l; const out = l.split(/(?<=[.?!])\s+/).filter((sn) => { const k = sn.replace(/[\s.!?~,]/g, ''); if (k.length < 8) return true; if (seen.has(k) || [...seen].some((p) => p.length > k.length && p.endsWith(k))) { dup = true; return false; } seen.add(k); return true; }).join(' '); return out; }).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (dup) meta.dupSentenceGuard = true; }
   // "제가 임의로 말씀드릴 수 없어요"처럼 챗봇 사정을 말한 문장은 뺌(2차 실무 검수) — 서비스 조건 설명은 안내문에 맡김
+  // 좌·우 맞춤이 견적에 없는데(손님 미동의 — #261) "좌·우 따로 제작을 포함한 금액"처럼 말한 문장은 뺌(시험장 #271: 가격 질문에 "포함해서 계산")
+  { const lastQ = calcs.filter((c) => c && c.status === 'ok').pop();
+    const sides = lastQ ? (lastQ._input && lastQ._input.sideBanners) || [] : (inState && inState.cond && inState.cond.sides) || [];
+    // "포함"뿐 아니라 "따로 제작하는 것으로 반영했어요"·조건 목록 "좌·우 현수막: … 따로 제작"처럼 확정으로 말한 것도(시험장 #271 4cf65f9). 묻는 문장은 그대로 둠
+    const ASKING = /\?|까요|할지|하실지|하시면|하면|한다면|원하시|원하면|시겠|정해|알려|고르|선택/;   // "~하면 반영해 드려요" 같은 조건 안내도 둠
+    const CLAIM = (sn) => ((/좌\s?·?\s?우|옆면|좌측|우측/.test(sn) && /따로|맞춤|제작/.test(sn) && (/포함|반영|으로\s?계산|넣었|하는\s?것으로|하기로/.test(sn) || /[:：][^:：]*(?:따로|맞춤)/.test(sn)) && !ASKING.test(sn) && !/없|않|제외|빠져|빼고|별도로?\s?추가|추가돼|추가될|추가\s?(?:비용|금액|요금)|기본/.test(sn))
+      || (/side\s+banners?/i.test(sn) && /includ/i.test(sn) && !/not|n't|exclud|without/i.test(sn)));
+    // 문장 단위로 판정(답 전체에 질문·"기본"이 있어도 확정 문장은 뺌)
+    const SN = (l) => l.split(/(?<=[.?!])\s+/);
+    const hit = (l) => SN(l).some(CLAIM);
+    if (!sides.length && reply.split('\n').some(hit)) { const cut = reply.split('\n').map((l) => (!hit(l) ? l : SN(l).filter((sn) => !CLAIM(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (cut && cut !== reply) { reply = cut; meta.sideClaimGuard = true; } } }
   { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { const cut = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (cut) { reply = cut; meta.sysWordingGuard = true; } } }
   // 합계 줄에 모델이 습관으로 붙인 "부가세 별도"를 뺌(사용자 결정 12-01 — 합계를 다시 안내할 때 되살아나던 일)
   reply = reply.split('\n').map((l) => (/\*\*\s?(합계|Total)|대략\s*\**\s*\d|about [\d,]+ KRW/i.test(l) ? l.replace(/\(\s*(부가세|VAT)\s?(별도|excluded|not included)\s*\)/gi, '').replace(/(부가세|VAT)\s?(별도|excluded|not included)\s*[,·]\s*/gi, '').replace(/\s*[,·]\s*(부가세|VAT)\s?(별도|excluded|not included)/gi, '').replace(/\s+$/, '') : l)).join('\n');

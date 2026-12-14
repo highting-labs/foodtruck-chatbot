@@ -6,9 +6,11 @@ const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgen
 const { ownContacts } = require('../inquiry/contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
-const { endsWithLeadMark, endsWithSentMark, alreadyDelivered, staffFollowup } = require('./lead-marks.js');
+const { staffFollowup } = require('./lead-marks.js');
+const { cleanLedger, textKey } = require('./state-trust.js');
 const { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, trucksAsked, siteSaid } = require('./site-checks.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
+const { sidesFromText } = require('./side-banner-consent.js');
 
 // 손님 화면이 보낸 대화(messages)와 상담 상태(req.body.state)만 읽어 이번 답에 쓸 판정 값을 만든다.
 // 바깥에 쓰는 것: 메뉴판 읽기(getMenuData)와 meta.setsOff 기록뿐. 요청별로 쌓는 값(계산 결과·접수 대기열)은 handler에 있다.
@@ -40,16 +42,22 @@ async function readConversation({ req, messages, meta }) {
     || count(lastWords.content, /[一-鿿]/g) + count(lastWords.content, /[A-Za-z]/g) / 2 >= count(lastWords.content, /[가-힣]/g));
   // 이 대화에서 현수막 위치를 이미 물었으면(앞선 챗봇 답에 그 질문) 계산기의 "현수막 한 번 물어보세요" 안내를 빼고 넘김 — 매번 다시 묻던 일
   const askedBanner = messages.some((m) => m.role === 'assistant' && /좌·우 옆면|X배너에도/.test(m.content));
-  let leadSent = messages.some((m) => m.role === 'assistant' && endsWithLeadMark(m.content));   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
+  // 접수 여부는 서버가 봉인한 전달 장부(dlv)로만 판단 — 화면이 보낸 대화 글의 접수 표시 줄은 근거로 쓰지 않음(GPT 검수 #235 후속).
+  // 장부가 없으면(봉인 없음·변조·이전 화면) 접수 안 된 대화로 보고 다시 접수(누락 대신 중복 쪽)
+  const dlv = cleanLedger(req.body && req.body.state && req.body.state.dlv);
+  let leadSent = !!dlv;   // 이미 접수한 대화면 다음 접수는 '추가 정보'로
   const leadBefore = leadSent;   // 이번 요청 전에 이미 접수된 대화인지(견적 변경 자동 전달 판단용)
   // 가장 최근 접수가 기록에만 남고 담당자 알림은 실패했으면 이번 턴에 다시 전달(테스터 G18: 실패 뒤 같은 말을 다시 보내도 알림 0)
-  const lastMarked = [...messages].reverse().find((m) => m.role === 'assistant' && endsWithLeadMark(m.content));
-  const alertPending = !!lastMarked && !endsWithSentMark(lastMarked.content);
+  const alertPending = !!dlv && dlv.lead === 'stored';
   // 알림이 한 번도 안 갔으면 다시 보낼 때도 '신규 상담 신청'으로(담당자는 아직 이 손님을 모름)
-  const retryAsNew = alertPending && !messages.some((m) => m.role === 'assistant' && endsWithSentMark(m.content));
+  const retryAsNew = alertPending && !dlv.ever;
   // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
   const leadNote = alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
-  const resent = leadSent && alreadyDelivered(messages);   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음
+  // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음.
+  // 서버 장부의 '마지막으로 알림이 간 접수의 손님 말 지문'과 이번 말이 같을 때만(다른 요청의 봉인·화면 표시로는 건너뛰지 않음)
+  const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+  const lastKey = lastUserMsg ? textKey(lastUserMsg.content) : null;
+  const resent = !!dlv && dlv.lead === 'sent' && !!lastKey && dlv.last === lastKey;
   // 앞서 견적에 쓴 지역(출장비 줄)을 알려 줌 — 메뉴를 바꾸면 이미 받은 지역을 다시 묻던 일(운영 시험 11-23: 커피 → 핫도그로 바꾸자 "수원"을 다시 물음)
   const regionHits = [...messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || '')).join('\n')
     .matchAll(/(?:출장비|Travel fee)\s?\(([^),]+)/gi)].map((m) => m[1].trim());
@@ -90,7 +98,8 @@ async function readConversation({ req, messages, meta }) {
   let powerState = (() => {
     let st = null;
     for (const t of eventTexts) for (const sn of t.split(/(?<=[.?!])\s+|\n|,\s*(?=[^,]*전기)/)) {
-      if (!/전기|220\s?V|콘센트|power|electric/i.test(sn)) continue;
+      // '발전기' 속 '전기'는 전기 이야기로 보지 않음 — "발전기는 필요 없어요"를 전기 없음으로 읽어 자가발전기 비용이 붙던 일(시험장 #271 R4)
+      if (!/전기|220\s?V|콘센트|power|electric/i.test(sn.replace(/발전기/g, ''))) continue;
       const s2 = sn.replace(/가능\s?(여부|한지|할지)/g, '');
       if (/몰라|모르|모름|미정|확인\s?(중|해\s?봐|해야|필요|안|전)|아직|not sure|don'?t know/i.test(s2)) st = 'unknown';
       else if (/없|안\s?(돼|되|들어|나와)|불가|못\s?(써|쓰)|no power|not available/i.test(s2)) st = 'no';
@@ -120,12 +129,8 @@ async function readConversation({ req, messages, meta }) {
   })();
   // 이번 손님 말이 좌·우 현수막을 정하는 말인지: 기본 디자인으로 두기 → [], 따로 제작 → ['좌','우'] 등, 아니면 undefined(계산 없는 턴의 알림·상태에 씀)
   const sidesSaid = (() => {
-    const t = staffFollowup(lastUser?.content).eventText;
-    if (!/현수막|좌\s?·?\s?우|옆면|좌측|우측/.test(t)) return undefined;
-    if (/기본|안\s?(해|만들|할)|필요\s?없|없어도|빼|취소|됐어요|괜찮/.test(t)) return [];
-    // 한쪽만: '좌측·왼쪽·좌 현수막'처럼 쪽을 말한 경우만 — 글자 하나로 보면 문구 속 "푸드트럭하우스"의 '우'를 우측으로 읽음(6차 검수: 급건 현수막 문구 알림에 '우측 따로 제작')
-    if (/따로|제작|만들어|추가|넣어|해\s?주/.test(t)) return /좌\s?·?\s?우|양쪽|둘\s?다/.test(t) ? ['좌', '우'] : /좌측|왼쪽|좌\s?(?:면|쪽|현수막)/.test(t) ? ['좌'] : /우측|오른쪽|우\s?(?:면|쪽|현수막)/.test(t) ? ['우'] : undefined;
-    return undefined;
+    // 문구만 말한 경우는 따로 제작 동의로 보지 않음(#261) — 판정은 side-banner-consent.js sidesFromText
+    return sidesFromText(staffFollowup(lastUser?.content).eventText);
   })();
   // 행사 조건별로 손님이 "모른다·미정"이라고 답했는지(이슈 #121): 그 조건 말을 하며 모른다고 했거나, 바로 앞 질문에 "둘 다 몰라요"처럼 조건 말 없이 답한 경우
   // 물어본 사실만으로는 답한 것으로 보지 않음 — 메뉴만 말한 손님에게 첫 안내의 질문 목록 때문에 카드가 뜨던 일

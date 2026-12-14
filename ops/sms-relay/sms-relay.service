@@ -1,0 +1,18 @@
+[Unit]
+Description=Foodtruck staff SMS relay (#264)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=smsrelay
+EnvironmentFile=/etc/sms-relay.env
+ExecStart=/usr/bin/node /opt/sms-relay/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

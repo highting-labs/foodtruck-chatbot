@@ -38,6 +38,7 @@ async function run({ messages, script, state = { type: 'catering' } }) {
     throw new Error('시험이 모르는 주소로 나감: ' + u);
   };
   const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(o) { this.body = o; return this; } };
+  state = require('./server-ledger.js').withServerLedger(messages, 'issue233-test-01', state);   // 앞 턴 접수 표시 = 그때 서버가 봉인한 장부(#235 후속)
   try { await handler({ method: 'POST', body: { messages, sessionId: 'issue233-test-01', page: 'test', state }, headers: {} }, res); }
   finally { global.fetch = realFetch; }
   return { reply: (res.body && res.body.reply) || '', body: res.body || {}, calls };

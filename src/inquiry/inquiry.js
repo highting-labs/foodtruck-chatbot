@@ -102,6 +102,12 @@ function cleanState(state) {
     }
     if (Object.keys(cond).length) out.cond = cond;
   }
+  // 접수 뒤 비교로만 보여 준 견적의 계산 입력(#113 v10 TC-04) — 서버 봉인(state-trust openCompare)이 맞을 때만 씀. 여기서는 모양·크기만
+  const m = state.cmp;
+  if (m && typeof m === 'object' && m.in && typeof m.in === 'object' && !Array.isArray(m.in) && JSON.stringify(m.in).length <= 4000
+    && (m.base == null || (typeof m.base === 'string' && /^[a-f0-9]{32}$/.test(m.base))) && m.seal && typeof m.seal === 'object') {
+    out.cmp = { in: m.in, base: m.base || null, seal: m.seal };
+  } else if (m !== undefined && m !== null) out.cmp = { bad: true };   // 모양이 틀린 비교 입력(봉인 빠짐 등)도 버리지 않고 '확인 불가'로 — 진행 요청이면 보류(GPT 재검수 #255)
   return out;
 }
 
