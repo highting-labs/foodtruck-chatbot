@@ -41,6 +41,7 @@ const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
+const { sealRec, openRec, recoverRec } = require('../src/chat/log-recovery.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -53,7 +54,25 @@ module.exports = async function handler(req, res) {
   const sid0 = req.body && req.body.sessionId;
   const opened = openChatState(req.body && req.body.state, sid0);
   if (req.body && req.body.state !== undefined) req.body.state = opened;
-  const prevLedger = opened && opened.dlv;
+  let prevLedger = opened && opened.dlv;
+  // 접수 턴 상담 기록 저장 실패 복구(#292): 화면에 맡긴 암호화 기록(state.rec)을 다른 일보다 먼저 다시 저장 — 직원 문자는 다시 보내지 않음.
+  // 성공하면 맡긴 기록과 장부의 보드 미저장(nb) 표시를 지움(이후 "접수돼 있어요" 안내 정상). 실패하면 그대로 다시 맡김. 열 수 없는 기록은 버림
+  const recover = !!(req.body && req.body.recover === true);   // 화면의 조용한 복구 요청(손님 말 없음, 모델·문자 없음)
+  const recIn = opened && typeof opened.rec === 'string' ? opened.rec : null;
+  const ledgerIn = cleanLedger(prevLedger);   // 받은 그대로의 장부(복구로 nb가 바뀌면 응답에 상태를 꼭 실음)
+  let recLeft = recIn;
+  if (opened && typeof opened === 'object') delete opened.rec;
+  // 다시 저장은 요청 검사·호출 제한을 통과한 뒤에만(#296 검수 — 400·제한 응답에서 저장만 되고 상태가 안 돌아가 같은 행이 반복 저장되던 일)
+  const recoverNow = async () => {
+    if (!recLeft) return 'none';
+    const out = await recoverRec(recLeft, sid0);
+    if (out.status === 'failed') { if (out.rest) recLeft = sealRec(out.rest, sid0) || recLeft; return 'failed'; }   // 부분 성공이면 남은 행만 다시 맡김
+    recLeft = null;
+    // 열 수 없는 기록(변조·다른 상담·만료·열쇠 교체)은 조용히 버림 — 인증 없는 요청으로 실제 접수 실패 장애 알림을 울리거나 묻지 못하게(#296 재검수).
+    // 만료로 잃은 기록 알림은 장애 알림 장소 코드를 따로 둘 때(보드 SQL 변경) 추가
+    if (out.status === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; if (opened) opened.dlv = p; res.phoneOk = undefined; }   // 복구됐으면 저장 실패 때문에 허용한 대표번호도 거둠
+    return out.status;
+  };
   // 앞선 접수의 상담 기록 저장이 실패한 대화: 손님이 접수 여부를 물으면 대표번호 연락을 안내해야 하므로 번호를 허용(#290)
   if (prevLedger && prevLedger.nb) res.phoneOk = true;
   const run = { tools: null };   // 이번 요청 도구 기록(meta.tools) — 접수 결과를 장부에 반영
@@ -64,9 +83,30 @@ module.exports = async function handler(req, res) {
     // 어느 응답 경로든(최소 주문 안내처럼 상태 없이 끝나는 경로 포함) 잃지 않게 실어 보냄
     const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk, !!body.leadFailed) : cleanLedger(prevLedger);
     let state = body.state;
-    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
+    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(ledgerIn))) state = { ...(state || opened || {}), dlv };
+    // 아직 못 넣은 상담 기록(앞서 맡긴 것 + 이번 접수 턴에서 저장 실패한 것)을 암호화해 다시 맡김(#292)
+    const recOut = withRec(recLeft, res.logRec);
+    if (recOut) state = { ...(state || opened || {}), rec: recOut };
+    else if (state && state.rec) { const { rec, ...s } = state; state = s; }
+    else if (!state && recIn) state = { ...(opened || {}) };   // 맡긴 기록을 넣었거나 버렸으면 화면이 그 기록을 다시 보내지 않게 상태를 꼭 실음
     return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);
   };
+  // 맡길 기록: 앞서 못 넣은 행 뒤에 이번 실패 행(행마다 처음 저장하려던 시각 _at)
+  function withRec(left, lg) {
+    const fresh = lg && Array.isArray(lg.rows) ? lg.rows.map((r) => ({ ...r, _at: lg.at })) : [];
+    if (!fresh.length) return left;
+    const old = left ? (openRec(left, sid0) || { rows: [] }).rows : [];
+    return sealRec([...old, ...fresh], sid0) || sealRec(fresh, sid0) || left;   // 크기 상한을 넘으면 이번(최근) 접수 기록을 우선
+  }
+  if (recover) {
+    // 조용한 복구 요청: 맡긴 기록만 다시 저장하고 끝(호출 제한은 대화와 같이)
+    const rate = await checkRate('chat', req);
+    res.status(200);
+    if (!rate.ok) return sendSealed({ recovered: false });
+    const r = await recoverNow();
+    const st = { ...(opened || {}), ...(prevLedger ? { dlv: cleanLedger(prevLedger) } : {}), ...(recLeft ? { rec: recLeft } : {}) };
+    return sendSealed({ recovered: r === 'saved', state: sealChatState(st, sid0) });
+  }
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
@@ -93,6 +133,7 @@ module.exports = async function handler(req, res) {
     // 호출 횟수 제한 — 걸리면 AI를 부르지 않고 안내만 (손님 화면엔 보통 답처럼 보임)
     const rate = await checkRate('chat', req);
     if (!rate.ok) return res.status(200).json({ reply: limitMessage(rate.why), limited: rate.why });
+    await recoverNow();   // 앞서 못 넣은 상담 기록을 다른 일보다 먼저 다시 저장(#292) — 직원 문자 없음
     const lastSaysPhone = (String(messages[messages.length - 1].content).match(/010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/g) || []).some((p) => !isCompanyPhone(p)) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
     if (messages.filter(m => m.role === 'user').length > MAX_USER_TURNS && !lastSaysPhone) {
       res.phoneOk = true;   // 대화 길이 초과 안내의 대표번호는 서버 문구
@@ -397,6 +438,7 @@ module.exports = async function handler(req, res) {
           await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: leadFailReason(lstate), sessionId });
           // 직원 알림이 접수된 경우 전달한 상담 상태(snap)를 유지 — 다음 턴 변경 판단이 신규로 되돌아가지 않게(#290)
           const keepSnap = lstate === 'delivered' && meta.leadSnap ? { snap: meta.leadSnap } : null;
+          res.logRec = lg;   // 못 넣은 기록은 암호화해 화면에 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
           const state = (followupReceipt || keepSnap) && { type: 'catering', ...inState, ...(keepSnap || {}), ...(followupReceipt ? { followupReceipts: [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt] } : {}) };
           return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), usage, leadFailed: true, ...(state ? { state } : {}) });
         }
@@ -430,6 +472,7 @@ module.exports = async function handler(req, res) {
       const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply: doneReply, meta: Object.assign(meta, { usage, fallback: true, leadState: lstate }) }).catch(() => ({ ok: false }));
       if (boardRequired(lstate) && (!lg || !lg.ok)) {
         await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: leadFailReason(lstate), sessionId });
+        res.logRec = lg;   // 못 넣은 기록은 암호화해 화면에 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
         return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), leadFailed: true });
       }
       return res.status(200).json({ reply: doneReply });

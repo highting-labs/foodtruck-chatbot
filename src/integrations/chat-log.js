@@ -5,20 +5,14 @@
 const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabase.co';
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
 
+const { randomBytes } = require('node:crypto');
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
 // 상담 기록에 남길 수 있는 상담 번호인지(화면은 UUID를 씀). 직원 문자도 이 기준으로 보드 바로가기를 만들 수 있을 때만 보냄(#290)
 const sessionOk = (sessionId) => { const n = String(sessionId || '').length; return n >= 8 && n <= 64; };
 
-async function logChat({ sessionId, page, userText, reply, meta }) {
-  const key = process.env.CHAT_LOG_KEY;
-  if (!key) return { ok: false, skipped: 'no key' };
-  const sid = String(sessionId || '');
-  if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
-  const rows = [];
-  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: null, page: cut(page, 30) || null });
-  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: meta || null, page: cut(page, 30) || null });
-  if (!rows.length) return { ok: false };
+// 기록 행 넣기 한 번. 3초 안에 답이 없으면 끊음(이때는 보드에 들어갔는지 알 수 없음 → timeout 표시)
+async function addRows(key, rows) {
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 3000);
   try {
     const r = await fetch(`${SB_URL}/rest/v1/rpc/chat_log_add`, {
@@ -27,8 +21,25 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
       body: JSON.stringify({ p_key: key, p_rows: rows }),
     });
     return { ok: r.ok, status: r.status };
-  } catch (e) { return { ok: false, error: String(e) }; }
+  } catch (e) { return { ok: false, error: String(e), ...(ctl.signal.aborted ? { timeout: true } : {}) }; }
   finally { clearTimeout(tm); }
 }
 
-module.exports = { logChat, sessionOk };
+// 상담 기록 저장. 실패하면 한 번만 다시 넣어 봄(시간 초과는 이미 들어갔을 수 있어 다시 넣지 않음 — 손님 대기도 늘지 않게)
+// 손님 답 행에는 이 기록 묶음 지문(meta.rk)을 붙임 — 저장 실패 뒤 복구로 같은 묶음이 다시 들어가도 보드가 같은 기록으로 알아보게(#292)
+// 실패하면 넣으려던 행을 같이 돌려줌 → 접수 턴은 암호화해 손님 화면에 맡겼다가 다시 저장(src/chat/log-recovery.js)
+async function logChat({ sessionId, page, userText, reply, meta }) {
+  const key = process.env.CHAT_LOG_KEY;
+  if (!key) return { ok: false, skipped: 'no key' };
+  const sid = String(sessionId || '');
+  if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
+  const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
+  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
+  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk }, page: cut(page, 30) || null });
+  if (!rows.length) return { ok: false };
+  let r = await addRows(key, rows);
+  if (!r.ok && !r.timeout) { await new Promise((ok) => setTimeout(ok, 300)); r = await addRows(key, rows); }
+  return r.ok ? r : { ...r, rows, at: new Date().toISOString() };
+}
+
+module.exports = { logChat, sessionOk, addRows };
