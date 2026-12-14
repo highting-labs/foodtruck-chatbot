@@ -25,7 +25,7 @@ function textKey(t) {
 }
 function cleanLedger(d) {
   if (!d || typeof d !== 'object' || !['sent', 'stored'].includes(d.lead)) return null;
-  return { lead: d.lead, ever: d.ever === true, ...(typeof d.last === 'string' && /^[a-f0-9]{32}$/.test(d.last) ? { last: d.last } : {}) };
+  return { lead: d.lead, ever: d.ever === true, ...(typeof d.last === 'string' && /^[a-f0-9]{32}$/.test(d.last) ? { last: d.last } : {}), ...(d.nb === true ? { nb: true } : {}) };
 }
 /**
  * 이번 요청의 실제 접수 결과(서버 구조화 결과)로 장부 갱신 — 답 글의 표시 줄은 보지 않음(GPT 재검수 #254)
@@ -34,17 +34,19 @@ function cleanLedger(d) {
  *  - 접수가 없는 답: 이번 말이 장부의 지문과 같은 말(같은 말 재전송 처리)일 때만 지문 유지, 그 밖의 답이 끼면 지문을 버림
  *    → 중간에 비교 견적 등 다른 답이 있었으면 같은 문장을 다시 보내도 새 요청으로 보고 다시 전달(애매하면 재전달)
  */
-function ledgerFromOutcome(prev, deliveries, lastUserText) {
+// boardFail: 이번 응답이 상담 기록 저장 실패 안내(leadFailed)인지 — 알림은 갔는데 기록이 없으면 nb(보드 미저장) 표시를 남겨
+// 다음 턴에 "접수돼 있어요"라고 하지 않게 함(#290 재검수). 다음 접수가 정상 기록되면 지움
+function ledgerFromOutcome(prev, deliveries, lastUserText, boardFail = false) {
   const p = cleanLedger(prev);
   const ds = (deliveries || []).filter((d) => d && typeof d === 'object');
   if (!ds.length) {
     if (!p) return null;
     const keep = p.last && textKey(lastUserText) === p.last;
-    return { lead: p.lead, ever: p.ever, ...(keep ? { last: p.last } : {}) };
+    return { lead: p.lead, ever: p.ever, ...(keep ? { last: p.last } : {}), ...(p.nb ? { nb: true } : {}) };
   }
   const sent = leadState(ds) === 'delivered';
   const last = sent ? textKey(lastUserText) : null;
-  return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}) };
+  return { lead: sent ? 'sent' : 'stored', ever: sent || !!(p && p.ever), ...(last ? { last } : {}), ...(sent && boardFail ? { nb: true } : {}) };
 }
 /** 이번 요청 도구 기록(meta.tools)에서 전달 결과(delivery)가 있는 접수만 — 건너뛴 접수(같은 말·물음만)는 lead.js가 delivery 없이 돌려주고,
  *  이미 같은 내용은 channel already. duplicate 표시는 보드 중복 기록 방지용이라 보지 않음(보드 저장 성공 + 알림 재전송 성공도 장부에 남김) */

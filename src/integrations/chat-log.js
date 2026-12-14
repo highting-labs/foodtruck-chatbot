@@ -7,11 +7,14 @@ const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZ
 
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
+// 상담 기록에 남길 수 있는 상담 번호인지(화면은 UUID를 씀). 직원 문자도 이 기준으로 보드 바로가기를 만들 수 있을 때만 보냄(#290)
+const sessionOk = (sessionId) => { const n = String(sessionId || '').length; return n >= 8 && n <= 64; };
+
 async function logChat({ sessionId, page, userText, reply, meta }) {
   const key = process.env.CHAT_LOG_KEY;
   if (!key) return { ok: false, skipped: 'no key' };
   const sid = String(sessionId || '');
-  if (sid.length < 8 || sid.length > 64) return { ok: false, skipped: 'no session' };
+  if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
   const rows = [];
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: null, page: cut(page, 30) || null });
   if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: meta || null, page: cut(page, 30) || null });
@@ -28,4 +31,4 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   finally { clearTimeout(tm); }
 }
 
-module.exports = { logChat };
+module.exports = { logChat, sessionOk };
