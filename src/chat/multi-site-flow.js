@@ -237,6 +237,8 @@ const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|�
 // 다시 읽는 건 새 값(숫자 날짜·시각)이 있을 때만, "그대로·동일·유지"면 건드리지 않음 — 확정값이 확인 필요로 지워지지 않게
 const TIME_VALUE=/\d{1,2}\s*시(?!간)|\d{1,2}:\d{2}/;
 const NUM_DATE=/\d{1,2}\/\d{1,2}|\d{4}[-.]\d{1,2}[-.]\d{1,2}/;   // 숫자만 쓴 날짜(12/26, 2026.12.26) — 공용 변경 판정은 "○월 ○일"만 봄
+// 마감 날짜("12/20까지", "12월 20일 전에")는 행사 날짜 변경이 아님 — 다시 읽기·변경 판정 전에 지움(#293 최종 검수)
+const DEADLINE_DATE=/(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}\/\d{1,2}|(?:\d{1,2}\s*월\s*)?\d{1,2}\s*일)\s*(?:까지|전까지|전에|이전)/g;
 const DATE_VALUE=/\d{1,2}\s*(?:월|일(?!정))|\d{1,2}\/\d{1,2}|\d{4}[-.]\d{1,2}[-.]\d{1,2}|내일|모레/;
 const KEEP_WHEN=/그대로|동일|같아요|같습니다|같게|유지/;
 // 유지·연락 시각 판정은 마디마다("날짜는 그대로, 시간만 오후 2시로" — 바뀐 칸만 읽음, #293 최종 검수)
@@ -252,10 +254,10 @@ function eventWhen(texts,now){
   };
   let date=null,time=null;
   for(const raw of texts){
-    const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t)||(CHANGE_VERB.test(t)&&NUM_DATE.test(t));
+    const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t)||(CHANGE_VERB.test(t)&&NUM_DATE.test(t.replace(DEADLINE_DATE,' ')));
     // 처음 말한 값은 읽히면 씀. 정해진 뒤에는 그 칸을 바꾸는 변경 요청일 때만 — 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(null)
     if(date===null)date=readDate(t);
-    else if(change){const c=parts(t).filter(x=>DATE_VALUE.test(x)&&!KEEP_WHEN.test(x));if(c.length)date=readDate(c.join(' '));}
+    else if(change){const c=parts(t).map(x=>x.replace(DEADLINE_DATE,' ')).filter(x=>DATE_VALUE.test(x)&&!KEEP_WHEN.test(x));if(c.length)date=readDate(c.join(' '));}
     if(time===null)time=readTime(t);
     else if(change){const c=parts(t).filter(x=>TIME_VALUE.test(x)&&!KEEP_WHEN.test(x)&&!CONTACT_TIME.test(x));if(c.length)time=readTime(c.join(' '));}
   }

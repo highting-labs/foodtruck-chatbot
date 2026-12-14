@@ -232,3 +232,20 @@ test('#293 최종 검수 A16 숫자만 쓴 날짜 변경("12/26로", "2026.12.26
     assert.deepEqual([field(r.calls.sms[0], '날짜'), field(r.calls.sms[0], '시간')], ['12/26', '12:00'], said);
   }
 });
+
+test('#293 최종 검수 A17 마감 날짜("12/20까지", "견적서 2026.12.20까지")는 행사 날짜를 바꾸거나 지우지 않음', async () => {
+  const cases = [
+    ['12/20까지 변경 가능 여부 알려 주세요', 0],
+    ['견적서 2026.12.20까지 바꿔서 보내 주세요', null],
+    ['12/20까지 메뉴 변경 가능한가요?', null],
+    ['12월 20일 전에 메뉴 바꿔도 되나요?', null],
+  ];
+  for (const [said, count] of cases) {
+    const say = convo();
+    await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+    await say('연락받을 곳: ' + PHONE);
+    const r = await say(said);
+    if (count !== null) assert.equal(r.calls.sms.length, count, said);
+    for (const s of r.calls.sms) assert.equal(field(s, '날짜'), '12/24', said);
+  }
+});
