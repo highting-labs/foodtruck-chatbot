@@ -33,9 +33,9 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   if (!key) return { ok: false, skipped: 'no key' };
   const sid = String(sessionId || '');
   if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
-  const rows = [];
-  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: null, page: cut(page, 30) || null });
-  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk: randomBytes(8).toString('hex') }, page: cut(page, 30) || null });
+  const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
+  if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
+  if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk }, page: cut(page, 30) || null });
   if (!rows.length) return { ok: false };
   let r = await addRows(key, rows);
   if (!r.ok && !r.timeout) { await new Promise((ok) => setTimeout(ok, 300)); r = await addRows(key, rows); }

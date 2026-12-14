@@ -58,13 +58,20 @@ module.exports = async function handler(req, res) {
   // 접수 턴 상담 기록 저장 실패 복구(#292): 화면에 맡긴 암호화 기록(state.rec)을 다른 일보다 먼저 다시 저장 — 직원 문자는 다시 보내지 않음.
   // 성공하면 맡긴 기록과 장부의 보드 미저장(nb) 표시를 지움(이후 "접수돼 있어요" 안내 정상). 실패하면 그대로 다시 맡김. 열 수 없는 기록은 버림
   const recover = !!(req.body && req.body.recover === true);   // 화면의 조용한 복구 요청(손님 말 없음, 모델·문자 없음)
-  let recLeft = opened && typeof opened.rec === 'string' ? opened.rec : null;
-  if (recLeft && !recover) {
-    const r = await recoverRec(recLeft, sid0);
-    if (r !== 'failed') recLeft = null;
-    if (r === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; opened.dlv = p; }
-  }
+  const recIn = opened && typeof opened.rec === 'string' ? opened.rec : null;
+  const ledgerIn = cleanLedger(prevLedger);   // 받은 그대로의 장부(복구로 nb가 바뀌면 응답에 상태를 꼭 실음)
+  let recLeft = recIn;
   if (opened && typeof opened === 'object') delete opened.rec;
+  // 다시 저장은 요청 검사·호출 제한을 통과한 뒤에만(#296 검수 — 400·제한 응답에서 저장만 되고 상태가 안 돌아가 같은 행이 반복 저장되던 일)
+  const recoverNow = async () => {
+    if (!recLeft) return 'none';
+    const out = await recoverRec(recLeft, sid0);
+    if (out.status === 'failed') { if (out.rest) recLeft = sealRec(out.rest, sid0) || recLeft; return 'failed'; }   // 부분 성공이면 남은 행만 다시 맡김
+    recLeft = null;
+    if (out.status === 'invalid') await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: 'recovery_invalid', sessionId: sid0 }).catch(() => {});   // 만료·열쇠 교체 — 맡긴 기록을 잃음
+    if (out.status === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; if (opened) opened.dlv = p; }
+    return out.status;
+  };
   // 앞선 접수의 상담 기록 저장이 실패한 대화: 손님이 접수 여부를 물으면 대표번호 연락을 안내해야 하므로 번호를 허용(#290)
   if (prevLedger && prevLedger.nb) res.phoneOk = true;
   const run = { tools: null };   // 이번 요청 도구 기록(meta.tools) — 접수 결과를 장부에 반영
@@ -75,11 +82,12 @@ module.exports = async function handler(req, res) {
     // 어느 응답 경로든(최소 주문 안내처럼 상태 없이 끝나는 경로 포함) 잃지 않게 실어 보냄
     const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk, !!body.leadFailed) : cleanLedger(prevLedger);
     let state = body.state;
-    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
+    if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(ledgerIn))) state = { ...(state || opened || {}), dlv };
     // 아직 못 넣은 상담 기록(앞서 맡긴 것 + 이번 접수 턴에서 저장 실패한 것)을 암호화해 다시 맡김(#292)
     const recOut = withRec(recLeft, res.logRec);
     if (recOut) state = { ...(state || opened || {}), rec: recOut };
     else if (state && state.rec) { const { rec, ...s } = state; state = s; }
+    else if (!state && recIn) state = { ...(opened || {}) };   // 맡긴 기록을 넣었거나 버렸으면 화면이 그 기록을 다시 보내지 않게 상태를 꼭 실음
     return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);
   };
   // 맡길 기록: 앞서 못 넣은 행 뒤에 이번 실패 행(행마다 처음 저장하려던 시각 _at)
@@ -87,16 +95,14 @@ module.exports = async function handler(req, res) {
     const fresh = lg && Array.isArray(lg.rows) ? lg.rows.map((r) => ({ ...r, _at: lg.at })) : [];
     if (!fresh.length) return left;
     const old = left ? (openRec(left, sid0) || { rows: [] }).rows : [];
-    return sealRec([...old, ...fresh], sid0) || left;
+    return sealRec([...old, ...fresh], sid0) || sealRec(fresh, sid0) || left;   // 크기 상한을 넘으면 이번(최근) 접수 기록을 우선
   }
   if (recover) {
     // 조용한 복구 요청: 맡긴 기록만 다시 저장하고 끝(호출 제한은 대화와 같이)
     const rate = await checkRate('chat', req);
     res.status(200);
     if (!rate.ok) return sendSealed({ recovered: false });
-    const r = await recoverRec(recLeft, sid0);
-    if (r === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; }
-    if (r !== 'failed') recLeft = null;
+    const r = await recoverNow();
     const st = { ...(opened || {}), ...(prevLedger ? { dlv: cleanLedger(prevLedger) } : {}), ...(recLeft ? { rec: recLeft } : {}) };
     return sendSealed({ recovered: r === 'saved', state: sealChatState(st, sid0) });
   }
@@ -126,6 +132,7 @@ module.exports = async function handler(req, res) {
     // 호출 횟수 제한 — 걸리면 AI를 부르지 않고 안내만 (손님 화면엔 보통 답처럼 보임)
     const rate = await checkRate('chat', req);
     if (!rate.ok) return res.status(200).json({ reply: limitMessage(rate.why), limited: rate.why });
+    await recoverNow();   // 앞서 못 넣은 상담 기록을 다른 일보다 먼저 다시 저장(#292) — 직원 문자 없음
     const lastSaysPhone = (String(messages[messages.length - 1].content).match(/010[-\s.]?\d{4}[-\s.]?\d{4}|01[16789][-\s.]?\d{3,4}[-\s.]?\d{4}/g) || []).some((p) => !isCompanyPhone(p)) || EMAIL_RE.test(messages[messages.length - 1].content);   // 연락처를 남기는 말은 길어도 받아서 접수
     if (messages.filter(m => m.role === 'user').length > MAX_USER_TURNS && !lastSaysPhone) {
       res.phoneOk = true;   // 대화 길이 초과 안내의 대표번호는 서버 문구

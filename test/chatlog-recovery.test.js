@@ -18,7 +18,7 @@ const SID = 'aaaaaaaa-2920-4000-8000-000000000001';
 
 // board: 보드 저장 결과 차례(배열, 다 쓰면 마지막 값 반복) — 'ok' | 'fail'
 async function run(body, { board = ['ok'] } = {}) {
-  const calls = { sms: [], saved: [], board: 0, model: 0 };
+  const calls = { sms: [], saved: [], tried: [], board: 0, model: 0, ops: [] };
   const seq = [...board];
   const json = (value, status = 200) => ({ ok: status === 200, status, json: async () => value, text: async () => JSON.stringify(value) });
   const original = global.fetch;
@@ -30,12 +30,14 @@ async function run(body, { board = ['ok'] } = {}) {
     if (url.includes('/rpc/chat_log_add')) {
       calls.board++;
       const r = seq.length > 1 ? seq.shift() : seq[0];
+      calls.tried.push(...b.p_rows);
+      if (r === 'hang') return new Promise((_, no) => opts.signal.addEventListener('abort', () => no(new Error('aborted'))));   // 3초 시간 초과
       if (r === 'ok') calls.saved.push(...b.p_rows);
       return json(b.p_rows.length, r === 'ok' ? 200 : 500);
     }
     if (url.includes('/rpc/staff_notice_claim')) return json(b.p_rows.map((r) => ({ notice_key: r.notice_key, claimed: true, accept_state: r.accept_state, message_id: null })));
     if (url.includes('/rpc/staff_notice_settle')) return json(b.p_rows.length);
-    if (url.includes('/rpc/ops_alert_claim')) return json([{ id: 1, claimed: true, send_state: 'recorded' }]);
+    if (url.includes('/rpc/ops_')) { calls.ops.push(url.split('/rpc/')[1]); return url.includes('_claim') ? json([{ id: 1, claimed: true, send_state: 'recorded' }]) : json(1); }
     if (url.startsWith('https://api.solapi.com/messages/v4/send')) { calls.sms.push(b.message); return json({ statusCode: '2000', messageId: 'M' + calls.sms.length }); }
     throw new Error('예상하지 않은 외부 호출: ' + url);
   };
@@ -164,4 +166,66 @@ test('#292 R8 화면: 맡긴 기록이 있으면 조용히 복구 요청, 성공
   release({ recovered: true, state: { old: true } });
   await new Promise((r) => setImmediate(r));
   assert.equal(state.newer, true, '새 상태 유지');
+});
+
+test('#296 검수 R9 요청 검사·호출 제한 전에는 다시 저장하지 않음(400 응답에서 저장만 되고 상태가 안 돌아가던 일)', async () => {
+  const { b } = await failedLead();
+  const res = { status(code) { this.code = code; return this; }, json(v) { this.body = v; return this; } };
+  const original = global.fetch; let saves = 0;
+  global.fetch = async (url) => { if (String(url).includes('/rpc/chat_log_add')) saves++; throw new Error('호출 없어야 함: ' + url); };
+  try { for (let i = 0; i < 3; i++) await handler({ method: 'POST', headers: {}, body: { sessionId: SID, state: b.state } }, res); }
+  finally { global.fetch = original; }
+  assert.equal(res.code, 400);
+  assert.equal(saves, 0, '메시지 없는 요청은 저장하지 않음');
+});
+
+test('#296 검수 R10 상태를 싣지 않던 응답 경로(대화 길이 초과)도 복구하면 상태를 꼭 돌려줌 — 같은 기록 반복 저장 없음', async () => {
+  const { h, b } = await failedLead();
+  const long = [...h, bot(b.reply)];
+  for (let i = 0; i < 41; i++) long.push(user('추가 문의 ' + i), bot('네'));
+  long.push(user('마지막 질문이요'));
+  const r = await run({ messages: long, state: b.state });
+  assert.ok(r.calls.saved.some((x) => x.meta && x.meta.recovered), '복구 저장');
+  assert.ok(r.state, '상태를 돌려줌');
+  assert.equal(r.state.rec, undefined, '맡긴 기록 지움');
+  assert.notEqual(r.state.dlv && r.state.dlv.nb, true, '보드 미저장 표시 지움');
+});
+
+test('#296 검수 R11 시간 초과는 다시 넣지 않고, 복구 행의 손님 말·답 모두 처음 시도와 같은 rk', async () => {
+  const a = await run({ messages: [FIRST] });
+  const b = await run({ messages: [FIRST, bot(a.reply), CONTACT], state: a.state }, { board: ['hang'] });
+  assert.equal(b.calls.board, 1, '시간 초과는 같은 요청에서 다시 넣지 않음');
+  const [u0, a0] = b.calls.tried;
+  assert.ok(u0.meta && u0.meta.rk && u0.meta.rk === a0.meta.rk, '처음부터 손님 말 행에도 같은 rk');
+  const r = await run({ recover: true, state: b.state });
+  const [u1, a1] = r.calls.saved;
+  assert.deepEqual([u1.meta.rk, a1.meta.rk], [u0.meta.rk, u0.meta.rk], '보드가 rk로 중복을 가를 수 있음');
+});
+
+test('#296 검수 R12 나눠 넣다 중간 실패하면 남은 행만 다시 맡김, 열 수 없는 기록은 장애 알림', async () => {
+  const { sealRec } = require('../src/chat/log-recovery.js');
+  const six = Array.from({ length: 6 }, (_, i) => ({ session_id: SID, role: i % 2 ? 'assistant' : 'user', content: '행' + i, meta: { rk: 'r' + (i >> 1) }, page: 'test' }));
+  const r = await run({ recover: true, state: { rec: sealRec(six, SID) } }, { board: ['ok', 'fail'] });
+  assert.equal(r.recovered, false);
+  assert.deepEqual(openRec(r.state.rec, SID).rows.map((x) => x.content), ['행4', '행5'], '이미 넣은 4행은 빼고 남은 2행만');
+  const bad = await run({ recover: true, state: { rec: 'AAAA' + sealRec(six, SID).slice(4) } });
+  assert.ok(bad.calls.ops.length > 0, '맡긴 기록을 잃으면 장애 알림');
+});
+
+test('#296 검수 R13 화면: 새로 시작해도 맡긴 기록은 예전 상담 번호로 따로 남겨 다시 저장', async () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const block = html.slice(html.indexOf('// [chat-recover:start]'), html.indexOf('// [chat-recover:end]'));
+  const ctx = { setTimeout: () => 0 };
+  vm.runInNewContext(block + '\nthis.makeOldRec = makeOldRec;', ctx);
+  let store = null, ok = false; const posts = [];
+  const old = ctx.makeOldRec({ load: () => store, save: (v) => { store = v; }, post: async (b) => { posts.push(JSON.parse(JSON.stringify(b))); return ok ? { recovered: true, state: { dlv: {} } } : { recovered: false }; } });
+  await old.add('old-sid', { rec: 'R' });
+  assert.equal(posts[0].sessionId, 'old-sid', '예전 상담 번호로 요청');
+  assert.equal(JSON.parse(store).length, 1, '실패하면 남겨 둠');
+  ok = true;
+  await old.flush();
+  assert.equal(JSON.parse(store).length, 0, '저장되면 지움');
+  await old.add('x', { dlv: {} });
+  assert.equal(posts.length, 2, '맡긴 기록이 없으면 요청 안 함');
 });

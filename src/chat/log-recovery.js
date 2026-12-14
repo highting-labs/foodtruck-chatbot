@@ -45,13 +45,13 @@ function openRec(rec, sessionId, now = Date.now()) {
   } catch (e) { return null; }
 }
 
-/** 맡긴 기록 다시 저장 → 'saved' | 'failed' | 'invalid'(열 수 없음 — 버림) | 'none'. 직원 문자·장애 알림은 보내지 않음 */
+/** 맡긴 기록 다시 저장 → { status: 'saved' | 'failed' | 'invalid'(열 수 없음 — 버림) | 'none', rest(실패 때 아직 못 넣은 행) }. 직원 문자는 보내지 않음 */
 async function recoverRec(rec, sessionId) {
-  if (!rec) return 'none';
+  if (!rec) return { status: 'none' };
   const key = process.env.CHAT_LOG_KEY;
   const p = openRec(rec, sessionId);
-  if (!p) return 'invalid';
-  if (!key) return 'failed';
+  if (!p) return { status: 'invalid' };
+  if (!key) return { status: 'failed' };
   // 손님 말 행에는 바로 뒤 답 행의 rk를 같이 붙여 한 묶음으로 알아보게. 처음 저장하려던 시각은 행마다(_at, 넣을 때는 뺌)
   const rows = p.rows.map((r, i) => {
     const { _at, ...row } = r, next = p.rows[i + 1];
@@ -60,9 +60,9 @@ async function recoverRec(rec, sessionId) {
   });
   for (let i = 0; i < rows.length; i += 4) {   // chat_log_add는 한 번에 4행까지
     const r = await addRows(key, rows.slice(i, i + 4));
-    if (!r.ok) return 'failed';   // 남은 것까지 다음에 다시(앞 묶음이 두 번 들어가면 rk로 같은 기록임을 알 수 있음)
+    if (!r.ok) return { status: 'failed', ...(i ? { rest: p.rows.slice(i) } : {}) };   // 이미 넣은 묶음은 빼고 남은 행만 다시 맡김
   }
-  return 'saved';
+  return { status: 'saved' };
 }
 
 module.exports = { sealRec, openRec, recoverRec };
