@@ -1,6 +1,7 @@
 // src/chat/reply-guards.js — 최종 답 조립·보정(도구 전 글 합치기, 지어낸 금액·연락처 재요청·중복 문장 빼기, 배식 시간·세트 메뉴판·희망 구성 줄 보장 등)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { amounts } = require('../notification/quote-spec.js');
+const { RULES: QUOTE_RULES } = require('../quote/quote-calc.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 const { foodPhotosFor } = require('../menu/food-photos.js');
@@ -87,11 +88,17 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
     }));
     messages.forEach((m) => addNums(typeof m.content === 'string' ? m.content : ''));
     // 같은 상담 턴에 모델에게 전달한 지식과 메뉴판을 금액 검증에도 사용한다(#155).
+    // 수량을 곱한 금액("츄러스 50인분이면 15만 원")은 이번 계산·앞선 대화·최소 주문 기준 금액에 있을 때만 인정 —
+    // 메뉴판·지식의 다른 금액(출장비 150,000원 등)과 숫자가 우연히 같아 통과하던 일(실제 모델 시험 #285 S5a, GPT 검수)
+    const convoKnown = new Set(known);
+    [QUOTE_RULES.MIN_FOOD, QUOTE_RULES.SIDE_FREE].forEach((n) => convoKnown.add(n));
     addNums(menuText); addNums(knowledge);
+    const QTY_SAID = /\d[\d,]*\s?(?:인분|잔|개|명분|servings|cups|portions)/i;
+    const badAmount = (sen) => amounts(sen).some((n) => n >= 100000 && !(QTY_SAID.test(sen) ? convoKnown : known).has(Math.round(n)));
     let dropped = false;
     const cleaned = reply.split('\n').map((line) => {
-      if (!amounts(line).some((n) => n >= 100000 && !known.has(Math.round(n)))) return line;
-      const keep = line.split(/(?<=[.?!。])\s+/).filter((sen) => !amounts(sen).some((n) => n >= 100000 && !known.has(Math.round(n))));
+      if (!line.split(/(?<=[.?!。])\s+/).some(badAmount)) return line;
+      const keep = line.split(/(?<=[.?!。])\s+/).filter((sen) => !badAmount(sen));
       dropped = true;
       return keep.length ? keep.join(' ') : null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -173,7 +180,12 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   const snackOrderAsk = snackOrderQuestion(lastUserText, snackPrevBot);
   if (snackOrderAsk) meta.snackOrderAsk = true;
   if (!snackOrderAsk && !/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
-    const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+    const PER_MENU_MIN_ONLY = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+    // 간식 주문 방식의 배분 예시("150인분이면 떡볶이 50인분, 츄러스 50인분…")도 메뉴별 50인분 단위를 먼저 보여 주는 셈 — 주문 방식 질문이 아니고
+    // 손님이 수량을 말하지 않았으면 뺌(실제 모델 시험 #285 S3b, GPT 검수). 손님이 말한 수량을 되짚는 문장·계산 결과는 그대로
+    const ALLOC_EX = /\d+\s?인분이면.{0,40}(?:50|100)\s?인분|(?:50|100)\s?인분\s?[,·+와과]\s?[^.?!\n]{0,20}(?:50|100)\s?인분/;
+    const qtyByUser = /\d+\s?(?:인분|잔|개|명)/.test(String(lastUserText || '')) || calcs.length > 0;
+    const PER_MENU_MIN = { test: (s) => PER_MENU_MIN_ONLY.test(s) || (!qtyByUser && ALLOC_EX.test(s)) };
     const cut = reply.split('\n').map((l) => {
       if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
       return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;

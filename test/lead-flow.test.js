@@ -506,13 +506,43 @@ test('#265 GPT 검수: 여러 턴 — 앞 답에서 주문 방식을 설명했�
   }
 });
 
+test('#285 GPT 검수 S3b: 혼합 가능 문의에는 "150인분이면 떡볶이 50·츄러스 50·핫바 50" 배분 예시를 뺌 — 주문 방식 질문·손님이 수량을 말한 답은 그대로', async () => {
+  const s3b = '네, 섞어서 주문하실 수 있어요. 다만 현장에서 골라 드시는 방식이 아니라, 행사 전에 메뉴별 인분 수를 정해 주시면 그 수량만 준비해 가요.\n\n예를 들어 150인분이면 떡볶이 50인분, 츄러스 50인분, 핫바 50인분처럼 나눠 정할 수 있어요.\n\n떡볶이와 츄러스를 몇 인분씩 생각하고 계신가요?';
+  const mix = await run({ messages: [{ role: 'user', content: '떡볶이랑 츄러스 섞어서 주문 돼요?' }], script: [text(s3b)] });
+  assert.ok(!/50인분/.test(mix.reply), mix.reply);
+  assert.match(mix.reply, /섞어서 주문하실 수 있어요/);
+  assert.match(mix.reply, /몇 인분씩 생각하고 계신가요/);
+  const how = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }], script: [text(s3b)] });
+  assert.match(how.reply, /떡볶이 50인분, 츄러스 50인분, 핫바 50인분/);
+  const said = await run({ messages: [{ role: 'user', content: '떡볶이 50인분이랑 츄러스 50인분 섞어서 돼요?' }], script: [text('네, 떡볶이 50인분, 츄러스 50인분으로 섞어서 주문하실 수 있어요.')] });
+  assert.match(said.reply, /떡볶이 50인분, 츄러스 50인분/);
+});
+
+test('#285 GPT 검수 S5a: 계산 도구 없이 "N인분이면 X만 원" 계산 금액은 메뉴판의 다른 금액(출장비 15만 원)과 숫자가 같아도 뺌 — 단가·최소 주문 기준·검증 견적은 그대로', async () => {
+  const s5a = '츄러스는 50인분부터 주문하실 수 있어요. 50인분으로 계산해 드릴까요?\n\n참고로 음식값 60만 원(부가세 별도) 이상부터 진행되고, 출장비는 따로 붙어요. 츄러스 1인분은 3,000원이라 50인분이면 음식값이 15만 원이어서, 최소 주문 금액을 맞추려면 메뉴를 더 추가하셔야 해요.';
+  const r = await run({ messages: [{ role: 'user', content: '츄러스 30인분 강남구 견적 부탁해요' }], script: [text(s5a)] });
+  assert.ok(!/15만\s?원/.test(r.reply), r.reply);
+  assert.equal(r.meta.amountGuard, true);
+  assert.match(r.reply, /50인분부터/);   // 최소 수량 안내는 그대로(손님이 30인분을 말함)
+  assert.match(r.reply, /음식값 60만 원\(부가세 별도\) 이상부터/);   // 최소 주문 기준 안내는 그대로
+  // 메뉴 단가 소개(10만 원 미만)·수량 없는 금액 안내는 그대로
+  const unit = await run({ messages: [{ role: 'user', content: '츄러스 얼마예요?' }], script: [text('츄러스는 1인분 3,000원이에요. 최소 주문은 음식값 60만 원(부가세 별도) 이상부터예요.')] });
+  assert.match(unit.reply, /1인분 3,000원/);
+  assert.match(unit.reply, /음식값 60만 원/);
+  assert.ok(!unit.meta.amountGuard);
+  // 계산 도구로 나온 견적 금액은 그대로
+  const ok = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적이요. 010-5555-0198' }], script: [tool('calculate_quote', BASIC200), text('계산 결과 그대로 안내드려요.')] });
+  assert.ok(!ok.meta.amountGuard);
+  assert.match(ok.reply, /합계/);
+});
+
 test('#265 간식 주문 방식: 지식에 확정 규칙이 있고 적재량 수치를 만들지 않음, 메뉴별 최소·최소 주문 금액 계산은 그대로', async () => {
   const { knowledgeText } = require('../src/knowledge/knowledge.js');
   const k = typeof knowledgeText === 'function' ? await knowledgeText() : String(knowledgeText);
   assert.match(k, /간식 주문 방식\(12-14 확정, 이슈 #265/);
   assert.match(k, /메뉴별로 최소 50인분부터예요/);
   assert.match(k, /최대 적재량·증차 기준 같은 수치는 정해진 것이 없으니 만들지 않습니다/);
-  assert.match(k, /메뉴별 최소를 먼저 말하지 않음/);
+  assert.match(k, /메뉴별 최소와 배분 예시\(150인분 = 50\+50\+50\)를 먼저 말하지 않음/);
   const few = await calculateQuote({ items: [{ name: '츄러스(30cm)', servings: 30 }], region: '강남구' });
   assert.equal(few.status, 'below_min_servings');
   const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
