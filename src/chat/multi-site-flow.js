@@ -231,17 +231,27 @@ function customerReply(ctx,q,english=false) {
 // 시간은 손님이 말한 만큼만: 시작만 말하면 시작 시각만(기본 3시간 종료를 만들지 않음), 오전·오후 없는 1~6시는 확인 필요
 const CONTACT_TIME=/전화|통화|연락|회신|콜백|답변/;
 const NOT_EVENT_DATE=/결제|입금|계약|회신|답\s*(?:을|좀)?\s*(?:주|부탁|드)|마감|작년|지난\s*(?:해|번|달)|예전/;
+// 변경 요청: 변경 동사가 있는 말 + "시간은 오후 2시로요"·"○ 말고 ○"처럼 값을 (으)로 바꾸는 말(#293 재검수 — 동사 없는 변경이 묻히던 일)
+const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|도)?[^.?!\n]{0,20}(?:으로|로)(?:\s*(?:요|해|할게|부탁|변경|바꿔|진행)|\s*[.!~]*\s*$)|말고/;
+const ABOUT_TIME=/시간|시각|\d{1,2}\s*시(?!간)|오전|오후|\d{1,2}:\d{2}/;
+const ABOUT_DATE=/날짜|일정|요일|\d{1,2}\s*월|\d{1,2}\s*일(?!정)|\d{1,2}\/\d{1,2}|내일|모레/;
 function eventWhen(texts,now){
   const today=new Date(now+9*3600e3).toISOString().slice(0,10);
   const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d&&d>=today;};
+  const readDate=t=>{if(NOT_EVENT_DATE.test(t))return null;const ds=[...new Set(eventDates(t,now).filter(realDate))];return ds.length?(ds.length>1?'multiple':ds[0]):null;};
+  const readTime=t=>{
+    if(CONTACT_TIME.test(t))return null;
+    const r=timeFromRequest(t), [s,e]=String(r.value||'').split('~'), v=r.value&&(r.defaulted||!e||e<=s?s:r.value), h=v&&Number(v.slice(0,2));   // 종료가 시작보다 앞서면("오후 1시부터 4시까지" → 04:00) 종료를 추측하지 않고 시작만
+    return v&&!(h>=1&&h<=6&&!/오전|오후|새벽|아침|저녁|밤|낮/.test(t))?v:null;
+  };
   let date=null,time=null;
   for(const raw of texts){
-    const t=String(raw||''), may=v=>v===null||looksLikeChange(t);
-    if(may(date)&&!NOT_EVENT_DATE.test(t)){const ds=[...new Set(eventDates(t,now).filter(realDate))];if(ds.length)date=ds.length>1?'multiple':ds[0];}
-    if(may(time)&&!CONTACT_TIME.test(t)){
-      const r=timeFromRequest(t), [s,e]=String(r.value||'').split('~'), v=r.value&&(r.defaulted||!e||e<=s?s:r.value), h=v&&Number(v.slice(0,2));   // 종료가 시작보다 앞서면("오후 1시부터 4시까지" → 04:00) 종료를 추측하지 않고 시작만
-      if(v&&!(h>=1&&h<=6&&!/오전|오후|새벽|아침|저녁|밤|낮/.test(t)))time=v;
-    }
+    const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t);
+    // 처음 말한 값은 읽히면 씀. 정해진 뒤에는 그 칸을 바꾸는 변경 요청일 때만 — 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(null)
+    if(date===null)date=readDate(t);
+    else if(change&&ABOUT_DATE.test(t))date=readDate(t);
+    if(time===null)time=readTime(t);
+    else if(change&&ABOUT_TIME.test(t))time=readTime(t);
   }
   return {date,time};
 }

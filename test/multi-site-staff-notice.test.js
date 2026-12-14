@@ -156,3 +156,27 @@ test('#293 검수 A10 "오후 1시부터 4시까지"처럼 종료가 시작보�
   const r = await say('연락받을 곳: ' + PHONE);
   assert.equal(field(r.calls.sms[0], '시간'), '13:00');
 });
+
+test('#293 재검수 A11 동사 없는 변경("시간은 오후 2시로요", "날짜는 12월 26일로요")도 1통씩 새 값으로', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+  await say('연락받을 곳: ' + PHONE);
+  const t = await say('시간은 오후 2시로요');
+  assert.equal(t.calls.sms.length, 1);
+  assert.equal(field(t.calls.sms[0], '시간'), '14:00');
+  const d = await say('날짜는 12월 26일로요');
+  assert.equal(d.calls.sms.length, 1);
+  assert.deepEqual([field(d.calls.sms[0], '날짜'), field(d.calls.sms[0], '시간')], ['12/26', '14:00']);
+});
+
+test('#293 재검수 A12 변경 요청인데 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(변경 문자는 감)', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+  await say('연락받을 곳: ' + PHONE);
+  const t = await say('12시 말고 1시로 해주세요');
+  assert.equal(t.calls.sms.length, 1);
+  assert.equal(field(t.calls.sms[0], '시간'), '확인 필요', '오전·오후 없는 1시는 확정하지 않음 — 12:00을 그대로 찍지 않음');
+  const d = await say('24일 말고 26일로 해 주세요');
+  assert.equal(d.calls.sms.length, 1, '월 없는 날짜 변경도 놓치지 않음');
+  assert.equal(field(d.calls.sms[0], '날짜'), '확인 필요');
+});

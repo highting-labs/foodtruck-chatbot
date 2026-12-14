@@ -459,7 +459,7 @@ async function handleLead(input, ctx = {}) {
   // 정규화된 상담 상태(서버가 정리한 값 — 모델 글 그대로가 아님): 마지막으로 '전달에 성공한' 상태와 칸별로 같으면 추가 정보·변경 알림을 다시 보내지 않음(PR #126 코드 검수)
   // 이번 접수에 없는 칸(계산 없는 턴의 메뉴·금액 등)은 직전 전달 상태의 값으로 봄. 문의·바뀐 내용은 글 대신 주제 낱말로(할인 문의처럼 새 주제가 생기면 보냄)
   const snap = leadSnapshot({ p, lc: currentQuote || lc, inqT, power, banner, xSaid, structured: catering });
-  if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote).digest('hex').slice(0,16); }
+  if (multi) { snap.type = 'multi_site'; snap.menu = String(p.menu || '').slice(0,200); snap.total = multi.estimate.status === 'estimate' ? String(multi.estimate.subtotal) : 'pending'; snap.slots = require('crypto').createHash('sha256').update(multi.quote + (multi.notice ? '|' + (multi.notice.date || '?') + '|' + (multi.notice.time || '?') : '')).digest('hex').slice(0,16); }   // 날짜·시간 변경(확인 필요로 바뀐 것 포함)도 같은 내용으로 막지 않게(#293 재검수)
   if (gas) snap.gas = gas;
   if (prevSnap) for (const k of Object.keys(snap)) if (!snap[k] && prevSnap[k]) snap[k] = prevSnap[k];
   if (catering) {
