@@ -221,3 +221,14 @@ test('#293 최종 검수 A15 한 문장에서 한 칸은 유지·다른 칸은 �
     assert.deepEqual([field(r.calls.sms[0], '날짜'), field(r.calls.sms[0], '시간')], want, said);
   }
 });
+
+test('#293 최종 검수 A16 숫자만 쓴 날짜 변경("12/26로", "2026.12.26로")도 1통·새 날짜', async () => {
+  for (const said of ['12/26로 변경해 주세요', '2026.12.26로 변경해 주세요']) {
+    const say = convo();
+    await say('경기권 35곳 간편세트 200잔씩 12월 24일 12시 시작');
+    await say('연락받을 곳: ' + PHONE);
+    const r = await say(said);
+    assert.equal(r.calls.sms.length, 1, said);
+    assert.deepEqual([field(r.calls.sms[0], '날짜'), field(r.calls.sms[0], '시간')], ['12/26', '12:00'], said);
+  }
+});

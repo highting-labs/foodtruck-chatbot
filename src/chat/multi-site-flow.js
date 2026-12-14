@@ -7,7 +7,7 @@ const {SKIP_TEXT, SKIP_SAID} = require('./contact-card.js');
 const MULTI_CARD = {ko:'담당자와 장소별 상세 견적을 조율하시려면 아래에 연락받으실 곳을 남겨 주세요. 예상 견적만 확인하셔도 괜찮아요.',en:'Leave your contact details below if you would like our team to coordinate a detailed quote for each site.'};
 const {vetContact, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ} = require('../inquiry/contact.js');
 const {timeFromRequest} = require('./request-parsers.js');
-const {leadState, leadMark, leadFailReply, leadFailReason, looksLikeChange, boardRequired} = require('./lead-marks.js');
+const {leadState, leadMark, leadFailReply, leadFailReason, looksLikeChange, CHANGE_VERB, boardRequired} = require('./lead-marks.js');
 const {cleanLeadValue} = require('./text-fixes.js');
 const {handleLead} = require('../notification/lead.js');
 const {logChat} = require('../integrations/chat-log.js');
@@ -236,10 +236,11 @@ const NOT_EVENT_DATE=/결제|입금|계약|회신|답\s*(?:을|좀)?\s*(?:주|�
 const WHEN_CHANGE=/(?:시간|시각|날짜|일정|요일)\s*(?:은|는|을|를|도)?[^.?!\n]{0,20}(?:으로|로)(?:\s*(?:요|해|할게|부탁|변경|바꿔|진행)|\s*[.!~]*\s*$)|\d{1,2}\s*(?:일|시|:\d{2})\s*(?:은|는)?\s*말고/;
 // 다시 읽는 건 새 값(숫자 날짜·시각)이 있을 때만, "그대로·동일·유지"면 건드리지 않음 — 확정값이 확인 필요로 지워지지 않게
 const TIME_VALUE=/\d{1,2}\s*시(?!간)|\d{1,2}:\d{2}/;
-const DATE_VALUE=/\d{1,2}\s*(?:월|일(?!정))|\d{1,2}\/\d{1,2}|내일|모레/;
+const NUM_DATE=/\d{1,2}\/\d{1,2}|\d{4}[-.]\d{1,2}[-.]\d{1,2}/;   // 숫자만 쓴 날짜(12/26, 2026.12.26) — 공용 변경 판정은 "○월 ○일"만 봄
+const DATE_VALUE=/\d{1,2}\s*(?:월|일(?!정))|\d{1,2}\/\d{1,2}|\d{4}[-.]\d{1,2}[-.]\d{1,2}|내일|모레/;
 const KEEP_WHEN=/그대로|동일|같아요|같습니다|같게|유지/;
 // 유지·연락 시각 판정은 마디마다("날짜는 그대로, 시간만 오후 2시로" — 바뀐 칸만 읽음, #293 최종 검수)
-const parts=t=>String(t).split(/[,.!?\n]|(?<=하고|이고)\s+/).map(x=>x.trim()).filter(Boolean);
+const parts=t=>String(t).split(/[,!?\n]|\.(?!\d)|(?<=하고|이고)\s+/).map(x=>x.trim()).filter(Boolean);
 function eventWhen(texts,now){
   const today=new Date(now+9*3600e3).toISOString().slice(0,10);
   const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d&&d>=today;};
@@ -251,7 +252,7 @@ function eventWhen(texts,now){
   };
   let date=null,time=null;
   for(const raw of texts){
-    const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t);
+    const t=String(raw||''), change=looksLikeChange(t)||WHEN_CHANGE.test(t)||(CHANGE_VERB.test(t)&&NUM_DATE.test(t));
     // 처음 말한 값은 읽히면 씀. 정해진 뒤에는 그 칸을 바꾸는 변경 요청일 때만 — 새 값을 확정할 수 없으면 옛 값 대신 확인 필요(null)
     if(date===null)date=readDate(t);
     else if(change){const c=parts(t).filter(x=>DATE_VALUE.test(x)&&!KEEP_WHEN.test(x));if(c.length)date=readDate(c.join(' '));}
