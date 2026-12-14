@@ -490,6 +490,22 @@ test('#265 간식 주문 방식: 현장 선택·메뉴별 배분을 물으면 "�
   assert.ok(!/50인분/.test(intro.reply));
 });
 
+test('#265 GPT 검수: 여러 턴 — 앞 답에서 주문 방식을 설명했으면 후속 배분 질문도 50인분 안내 유지, 숫자 없는 "섞어서 주문 돼요?"는 #85대로 뺌', async () => {
+  const explained = '간식은 현장에서 자유롭게 골라 드시는 방식이 아니에요. 행사 전에 메뉴별 인분 수를 정해 주시면 그 수량만 준비해 가요.';
+  const follow = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }, { role: 'assistant', content: explained }, { role: 'user', content: '그럼 떡볶이랑 츄러스로 나눠서 하면요?' }],
+    script: [text('네, 떡볶이와 츄러스로 나눠 정하실 수 있어요. 메뉴별로 최소 50인분부터라 예를 들어 각 50인분씩 정하시면 돼요.')] });
+  assert.match(follow.reply, /메뉴별로 최소 50인분부터/);
+  assert.equal(follow.meta.snackOrderAsk, true);
+  const other = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }, { role: 'assistant', content: explained }, { role: 'user', content: '행사 날짜는 12월 20일이에요' }],
+    script: [text('12월 20일로 받아 둘게요. 장소는 어디인가요?')] });
+  assert.ok(!other.meta.snackOrderAsk);
+  for (const q of ['떡볶이랑 츄러스 섞어서 주문 돼요?', '분식이랑 간식 섞어서 주문 가능해요?']) {
+    const r = await run({ messages: [{ role: 'user', content: q }], script: [text('네, 섞어서 주문하실 수 있어요. 각 50인분부터 가능해요.')] });
+    assert.ok(!/50인분/.test(r.reply), q);
+    assert.equal(r.meta.perMenuMinGuard, true, q);
+  }
+});
+
 test('#265 간식 주문 방식: 지식에 확정 규칙이 있고 적재량 수치를 만들지 않음, 메뉴별 최소·최소 주문 금액 계산은 그대로', async () => {
   const { knowledgeText } = require('../src/knowledge/knowledge.js');
   const k = typeof knowledgeText === 'function' ? await knowledgeText() : String(knowledgeText);

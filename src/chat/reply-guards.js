@@ -31,10 +31,16 @@ function buffetDisplayNames(text) {
 const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
 // 간식 주문 방식 질문(이슈 #265): 간식·분식 이야기 + "현장에서 골라 먹나요"·"메뉴별로 몇 인분씩"·"나눠서/섞어서 N인분" 같은 방식·배분 질문
 const SNACK_WORD = /간식|분식|떡볶이|츄러스|핫바|소떡|어묵|튀김|순대|호떡|붕어빵|snack/i;
-const SNACK_HOW = /(?:현장|그\s?자리|당일)에서.{0,12}(?:골라|고르|선택|가져|드시|먹)|자유롭게|골라\s?(?:먹|드시|가)|(?:메뉴|간식|분식)\s?(?:별로|마다)|(?:몇\s?인분|인분)\s?씩|(?:나눠|나누어|섞어|섞어서|나눠서)\s?.{0,12}(?:인분|주문|구성|준비)|(?:간식|분식).{0,10}(?:어떻게|방식)\s?(?:준비|제공|나가|운영|진행|주문)?|pick\s+(?:freely|on\s+site)|per\s+menu/i;
-function snackOrderQuestion(text) {
+const SNACK_HOW = /(?:현장|그\s?자리|당일)에서.{0,12}(?:골라|고르|선택|가져|드시|먹)|자유롭게|골라\s?(?:먹|드시|가)|(?:메뉴|간식|분식)\s?(?:별로|마다)|(?:몇\s?인분|인분)\s?씩|(?:간식|분식).{0,10}(?:어떻게|방식)\s?(?:준비|제공|나가|운영|진행|주문)?|pick\s+(?:freely|on\s+site)|per\s+menu/i;
+// 나눠·섞어는 전체 인분 숫자가 같이 있을 때만 — "떡볶이랑 츄러스 섞어서 주문 돼요?" 같은 혼합 가능 문의는 #85대로(GPT 검수 #285)
+const SNACK_SPLIT = /나눠|나누|섞어|배분|split|divide/i;
+const SERVINGS_NUM = /\d+\s?(?:인분|명|servings|portions)/i;
+// 앞 답에서 간식 주문 방식을 설명했으면 이어지는 간식·배분 질문도 같은 문맥(여러 턴, GPT 검수 #285)
+const SNACK_EXPLAINED = /골라\s?드시는\s?방식이\s?아니|메뉴별\s?인분\s?수|not\s+(?:a\s+)?(?:free|pick)/i;
+function snackOrderQuestion(text, prevBot = '') {
   const t = String(text || '');
-  return SNACK_WORD.test(t) && SNACK_HOW.test(t);
+  if (SNACK_WORD.test(t) && (SNACK_HOW.test(t) || (SNACK_SPLIT.test(t) && SERVINGS_NUM.test(t)))) return true;
+  return SNACK_EXPLAINED.test(String(prevBot || '')) && (SNACK_WORD.test(t) || SNACK_SPLIT.test(t) || /인분|구성/.test(t));
 }
 
 function bunsikComboAsk(reply, lastUserText, english) {
@@ -163,7 +169,8 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   const minProposal = /(?:50|100|200)\s?(?:인분|잔|개)\s?(?:으로|로)\s?(?:계산|늘|맞|진행|바꿔|주문)/.test(reply);
   // 간식 주문 방식(현장에서 골라 먹는지, 메뉴별로 몇 인분씩 나누는지)을 물으면 메뉴별 최소 50인분까지 설명하는 게 정책(12-14 확정, 이슈 #265)
   // — "커피랑 분식 같이 되나요?" 같은 일반 혼합 문의·메뉴 소개는 해당 없음(#85 유지)
-  const snackOrderAsk = snackOrderQuestion(lastUserText);
+  const snackPrevBot = ([...(messages || [])].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string') || {}).content || '';
+  const snackOrderAsk = snackOrderQuestion(lastUserText, snackPrevBot);
   if (snackOrderAsk) meta.snackOrderAsk = true;
   if (!snackOrderAsk && !/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
     const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
