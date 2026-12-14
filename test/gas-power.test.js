@@ -55,7 +55,7 @@ test('가스 구절을 빼고 전기 조건을 읽음', () => {
   assert.equal(withoutGasClauses('가스랑 전기 둘 다 안 돼요'), '가스랑 전기 둘 다 안 돼요');
   assert.equal(withoutGasClauses('전기 없어요'), '전기 없어요');
   // 서술어가 가스 쪽에만 붙으면 원문 그대로(전기 없음이 사라지지 않게, #302 독립 검수)
-  for (const t of ['전기, 가스 다 안 돼요', '전기, 가스 모두 불가예요', '전기, 가스 둘 다 없어요', '가스는 불가하고 전기도 마찬가지예요', '가스도 안 되고 전기도요', 'power, gas not available']) assert.equal(withoutGasClauses(t), t, t);
+  for (const t of ['전기, 가스 다 안 돼요', '전기, 가스 모두 불가예요', '전기, 가스 둘 다 없어요', '가스는 불가하고 전기도 마찬가지예요', '가스도 안 되고 전기도요', 'power, gas not available', '전기 있냐고 물었더니, 가스 포함 다 없대요', '전기 있는지 봤는데 가스랑 다 안 돼요']) assert.equal(withoutGasClauses(t), t, t);
 });
 
 test('가스 불가 + 전기 있음: 발전기 비용 없음, 가스 메모는 유지(단일 행사)', async () => {
