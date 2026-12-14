@@ -188,7 +188,10 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
     const PER_MENU_MIN = { test: (s) => PER_MENU_MIN_ONLY.test(s) || (!qtyByUser && ALLOC_EX.test(s)) };
     const cut = reply.split('\n').map((l) => {
       if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
-      return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
+      // 괄호 속 예시("(예: 떡볶이 50인분, 츄러스 50인분)")만 걸리면 괄호만 뺌 — 번호 목록 질문 줄이 "4."만 남던 일(재시험 #285 S3b)
+      const noEx = l.replace(/\s*\((?:예|예를\s?들어|e\.g\.)[^)]*\)/gi, (m) => (PER_MENU_MIN.test(m) ? '' : m));
+      if (!PER_MENU_MIN.test(noEx)) return noEx;
+      return noEx.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
   }

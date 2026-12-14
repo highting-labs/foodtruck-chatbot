@@ -514,6 +514,11 @@ test('#285 GPT 검수 S3b: 혼합 가능 문의에는 "150인분이면 떡볶이
   assert.match(mix.reply, /몇 인분씩 생각하고 계신가요/);
   const how = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }], script: [text(s3b)] });
   assert.match(how.reply, /떡볶이 50인분, 츄러스 50인분, 핫바 50인분/);
+  // 재시험 회귀: 번호 목록 질문 줄의 괄호 예시만 빼고 번호·질문은 남김("4."만 남은 빈 줄이 되던 일)
+  const list = await run({ messages: [{ role: 'user', content: '떡볶이랑 츄러스 섞어서 주문 돼요?' }], script: [text('네, 섞어서 주문하실 수 있어요. 아래를 알려 주세요.\n1. 행사 날짜\n2. 행사 주소\n3. 배식 시간\n4. 떡볶이·츄러스 인분 수 (예: 떡볶이 50인분, 츄러스 50인분)\n5. 전기 사용 가능 여부')] });
+  assert.match(list.reply, /^4\. 떡볶이·츄러스 인분 수$/m, list.reply);
+  assert.ok(!/50인분/.test(list.reply), list.reply);
+  assert.match(list.reply, /^5\. 전기/m);
   const said = await run({ messages: [{ role: 'user', content: '떡볶이 50인분이랑 츄러스 50인분 섞어서 돼요?' }], script: [text('네, 떡볶이 50인분, 츄러스 50인분으로 섞어서 주문하실 수 있어요.')] });
   assert.match(said.reply, /떡볶이 50인분, 츄러스 50인분/);
 });
