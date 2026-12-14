@@ -54,13 +54,15 @@ module.exports = async function handler(req, res) {
   const opened = openChatState(req.body && req.body.state, sid0);
   if (req.body && req.body.state !== undefined) req.body.state = opened;
   const prevLedger = opened && opened.dlv;
+  // 앞선 접수의 상담 기록 저장이 실패한 대화: 손님이 접수 여부를 물으면 대표번호 연락을 안내해야 하므로 번호를 허용(#290)
+  if (prevLedger && prevLedger.nb) res.phoneOk = true;
   const run = { tools: null };   // 이번 요청 도구 기록(meta.tools) — 접수 결과를 장부에 반영
   const sendSealed = res.json.bind(res);
   const sendJson = (body) => {
     if (!body || typeof body !== 'object') return sendSealed(body);
     // 전달 장부: 이번 요청에서 서버가 실제로 보낸 접수 결과로 갱신(답 글의 표시 줄은 보지 않음 — 번호 후처리 등이 글을 바꿔도 결과 기준),
     // 어느 응답 경로든(최소 주문 안내처럼 상태 없이 끝나는 경로 포함) 잃지 않게 실어 보냄
-    const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk) : cleanLedger(prevLedger);
+    const dlv = typeof body.reply === 'string' ? ledgerFromOutcome(prevLedger, deliveriesOf(run.tools), lastAsk, !!body.leadFailed) : cleanLedger(prevLedger);
     let state = body.state;
     if (dlv && (state || JSON.stringify(dlv) !== JSON.stringify(cleanLedger(prevLedger)))) state = { ...(state || opened || {}), dlv };
     return sendSealed(state ? { ...body, state: sealChatState(state, sid0) } : body);

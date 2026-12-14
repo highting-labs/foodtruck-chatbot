@@ -19,12 +19,12 @@ const SID = 'aaaaaaaa-2900-4000-8000-000000000001';
 
 // board: 'ok' | 'fail'(상담 기록 저장 실패) / sms: 'ok' | 'timeout'(접수 여부 불명)
 async function run(messages, { state, sessionId = SID, board = 'ok', sms = 'ok', script = [] } = {}) {
-  const calls = { sms: [], board: 0, claims: [] };
+  const calls = { sms: [], board: 0, claims: [], model: [] };
   const json = (value, status = 200) => ({ ok: status === 200, status, json: async () => value, text: async () => JSON.stringify(value) });
   const original = global.fetch;
   global.fetch = async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
-    if (url.startsWith('https://api.anthropic.com/')) { assert.ok(script.length, '모델 응답 큐'); return json(script.shift()); }
+    if (url.startsWith('https://api.anthropic.com/')) { calls.model.push(JSON.stringify(body)); assert.ok(script.length, '모델 응답 큐'); return json(script.shift()); }
     if (url.startsWith('https://sb.test/rest/v1/site_menus')) return json(rows);
     if (url.includes('/rpc/capacity_check')) return json({}, 503);
     if (url.includes('/rpc/chat_log_add')) { calls.board++; return json({}, board === 'ok' ? 200 : 500); }
@@ -90,6 +90,16 @@ test('#290 B3 문자 접수 여부 불명 + 저장 실패: 자동 재발송 없�
   assert.equal(c.calls.sms.length, 0, '불명은 다시 보내지 않음');
 });
 
+test('#290 B6 보드 미저장 표시는 다음 접수가 정상 기록되면 지움', async () => {
+  const a = await run([FIRST]);
+  const h = [FIRST, bot(a.reply), user('연락처는 ' + PHONE + ' 입니다')];
+  const b = await run(h, { state: a.state, board: 'fail' });
+  assert.equal(b.state.dlv.nb, true);
+  const c = await run([...h, bot(b.reply), user('장소를 40곳으로 변경해 주세요')], { state: b.state });
+  assert.equal(c.calls.sms.length, 1, '실제 변경은 정상 알림');
+  assert.equal(c.state.dlv.nb, undefined, '정상 기록 뒤 표시 해제');
+});
+
 test('#290 B4 정상 접수·실제 변경 알림은 그대로: 신규 1통 → 장소 수 변경 1통', async () => {
   const a = await run([FIRST]);
   const h = [FIRST, bot(a.reply), user('연락처는 ' + PHONE + ' 입니다')];
@@ -107,9 +117,17 @@ test('#290 B5 단일 행사도 같은 규칙: 문자 접수 + 저장 실패면 �
   assert.equal(r.calls.sms.length, 1);
   assert.doesNotMatch(r.reply, /전달되지 않았어요|접수 완료/);
   assert.match(r.reply, /상담 내용을 저장하지 못해/);
-  // 다음 턴(저장 복구 후): 같은 말 다시 보내도 재발송 0통 — 단일 행사 상태(snap) 유지 확인
-  const again = await run([start, bot(r.reply), start], { state: r.state, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE }), text('이미 접수돼 있어요.')] });
+  assert.equal(r.state.dlv.nb, true, '보드 미저장 표시를 장부에 봉인');
+  assert.ok(r.state.snap, '전달한 단일 행사 상태(snap) 유지');
+  // 다음 턴(저장 복구 후): 다른 말로 같은 연락처를 다시 남겨도 재발송 0통 — 같은 말 판정이 아니라 snap 비교로 막힘
+  const again = await run([start, bot(r.reply), user('추가로 문의드려요, 연락처는 ' + PHONE + ' 입니다')], { state: r.state, script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true }), text('확인했어요.')] });
   assert.equal(again.calls.sms.length, 0, '단일 행사 다음 턴 재발송 0통');
+  // 접수 여부를 물으면: 모델에게 "접수돼 있어요" 대신 대표번호 안내를 지시, 답의 대표번호 허용
+  const ask = await run([start, bot(r.reply), user('접수된 거 맞나요?')], { state: r.state, script: [text('담당자가 연락처를 확인하지 못할 수 있어 대표번호 1877-6901로 연락 부탁드려요.')] });
+  assert.match(ask.calls.model[0], /상담 내용 저장에 실패해/);
+  assert.doesNotMatch(ask.calls.model[0], /네, 접수돼 있어요/);
+  assert.match(ask.reply, /1877-6901/, '대표번호가 지워지지 않음');
+  assert.equal(ask.state.dlv.nb, true, '접수 없는 턴에도 표시 유지');
   const n = await run([start], { sessionId: '', script: script() });
   assert.equal(n.calls.sms.length, 0, '상담 번호 없으면 문자 0통');
   assert.match(n.reply, /전달되지 않았어요/);

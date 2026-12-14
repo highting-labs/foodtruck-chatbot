@@ -223,7 +223,7 @@ function staffSummary(ctx,q){
   return staffQuote(ctx,q)+'\n전기 조건: '+powerLabel(ctx)+(ctx.ownGenerator===true&&ctx.power!=='no'?'\n고객 자체 발전기 준비':'')+(ctx.gasDetail?'\n장소별 가스 조건: '+ctx.gasDetail:'')+(ctx.callback?'\n담당자 통화 요청':'');
 }
 async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessionId,page}){
-  const {allUserTexts,own,leadBefore,alertPending,retryAsNew,resent,english,lastUser,urgentDays}=conv;
+  const {allUserTexts,own,leadBefore,alertPending,retryAsNew,resent,english,lastUser,urgentDays,saveFailed}=conv;
   const q=buildMultiSite(ctx,conv.menuData);
   let reply=customerReply(ctx,q,english);
   // 기존 강화 B 정책 유지: 운영 구조는 한 번만, 특정 날짜의 실제 배정은 담당자 확인.
@@ -247,7 +247,7 @@ async function runMultiSite({ctx,conv,messages,req,res,inState,meta,usage,sessio
   const change=leadBefore && !isComparison(latest) && (conditionChanged || callbackChanged || looksLikeChange(latest));
   if(callbackAsk||callbackInfo){
     reply=english?`You can call our main number **${PHONE_TEXT}**.`:`담당자와 통화하시려면 대표번호 **${PHONE_TEXT}**로 연락해 주세요.`;
-    if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
+    if(callbackAsk&&canSend&&leadBefore&&!change&&!alertPending&&!saveFailed)reply+='\n\n'+(english?'Your existing request is on file.':'기존 상담이 접수되어 있어요.');
   }else if(prev&&leadBefore&&sameEstimate&&ctx.partialGenerator&&JSON.stringify(ctx.partialGenerator)!==JSON.stringify(prev.partialGenerator)){
     reply=english?'We have noted the generator arrangement for the restricted site(s). The preliminary estimate is unchanged. Our team will confirm site-specific requirements.':ctx.partialGenerator.scope+(ctx.partialGenerator.held?'은 발전기가 있다고 하신 내용을 담당자가 사용 가능 여부와 함께 확인해 드려요.':ctx.partialGenerator.own?'은 고객님이 발전기를 준비하시는 것으로 확인했어요.':'은 발전기 지원이 필요한 것으로 확인했어요.')+' 예상 견적은 이전과 같고, 장소별 세부 조건은 담당자가 확인해 드려요.';
   }else if(prev&&leadBefore&&sameEstimate&&ctx.gas==='yes'&&prev.gas!=='yes'&&GAS_UNIFORM.test(latest)){
