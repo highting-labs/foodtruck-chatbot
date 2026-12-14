@@ -331,6 +331,13 @@ test('#264 리뷰: SQL 함수 본문 구분자가 모두 $$ 짝', () => {
   assert.ok(!/ as \$\n/.test(sql), '$ 하나짜리 없음');
 });
 
+test('#274: SQL 파일이 운영 DB 표 권한과 같음 — anon·authenticated의 쓰기와 TRUNCATE·REFERENCES·TRIGGER 회수', () => {
+  const sql = require('fs').readFileSync(require('path').join(__dirname, '../docs/integrations/staff-notices.sql'), 'utf8');
+  assert.match(sql, /^revoke insert, update, delete on public\.staff_notices from anon, authenticated;$/m);
+  assert.match(sql, /^revoke truncate, references, trigger on public\.staff_notices from anon, authenticated;$/m);
+  assert.ok(!/^grant [^;]*on public\.staff_notices\b/m.test(sql), '표 권한을 다시 열지 않음');
+});
+
 test('12-10 문자 양식: 중복 방지 키는 예전 양식과 같음(eventKey 없는 호출도), 진행 요청 문구, 메뉴 많아도 LMS 2,000바이트 이하', withEnv({}, () => {
   const crypto = require('crypto');
   const { smsBytes } = require('../src/notification/staff-notice.js');
