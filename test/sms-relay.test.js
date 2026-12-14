@@ -146,3 +146,12 @@ test('챗봇: 중계 주소가 https가 아니면 중계 모드 아님', () => {
   process.env.SMS_RELAY_URL = 'http://1.2.3.4'; process.env.SMS_RELAY_TOKEN = TOKEN;
   try { assert.equal(relay(), null); } finally { delete process.env.SMS_RELAY_URL; delete process.env.SMS_RELAY_TOKEN; }
 });
+
+test('#287 중계: OPS_TO가 없으면 장애 문자(purpose ops)는 거절하고 접수 담당 번호로 보내지 않음, /health는 ops:false, 모르는 purpose는 400', async () => {
+  const before = upstream.length;
+  const r = await call('POST', '/v1/send', { token: TOKEN, body: { message: { purpose: 'ops', type: 'SMS', text: '[챗봇 장애] 손님에게 오류 답' } } });
+  assert.deepEqual([r.status, r.body.errorCode], [400, 'OpsRecipientMissing']);
+  assert.equal((await call('POST', '/v1/send', { token: TOKEN, body: { message: { purpose: 'staff2', type: 'SMS', text: 'x' } } })).status, 400);
+  assert.equal(upstream.length, before);
+  assert.deepEqual((await call('GET', '/health')).body, { ok: true, ops: false });
+});

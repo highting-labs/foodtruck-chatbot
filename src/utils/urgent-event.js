@@ -40,14 +40,25 @@ const GUIDANCE = {
   en: `For this short-notice event, please call **${PHONE_TEXT}** to check availability. Custom printed materials such as banners may be difficult to produce in time.`,
 };
 
+// 답이 현수막·랩핑 같은 맞춤 출력물을 다루면 "담당자 확인"과 "대표번호 확인"이 두 갈래로 나오지 않게 한 안내로(실제 모델 시험 #286 R3, GPT 검수).
+// 대표번호 연락이라는 급건 안전장치는 그대로, 제작 가능 여부는 약속하지 않음
+const PRINT_GUIDANCE = {
+  ko: `가까운 일정이라 현수막 등 맞춤 출력물의 제작 가능 여부와 진행 가능 여부는 대표번호 **${PHONE_TEXT}**로 연락 주시면 담당자가 바로 확인해 드려요. 일정상 제작을 미리 약속드릴 수는 없어요.`,
+  en: `For this short-notice event, please call **${PHONE_TEXT}** and our staff will check right away whether the banner or other custom prints and the event itself can be arranged in time. We can't promise production in advance.`,
+};
+const PRINT_WORD = /현수막|출력물|배너|랩핑|래핑|banner|wrap|print/i;
+// 모델이 따로 쓴 "제작 가능 여부는 담당자가 확인해서 안내드릴게요" — 위 한 안내와 겹침
+const STAFF_CHECK = /(?:가능\s?여부|가능한지|되는지).{0,30}담당(?:자|\s?매니저).{0,20}(?:확인|안내)|담당(?:자|\s?매니저).{0,20}(?:확인|안내).{0,20}(?:제작|가능\s?여부)|(?:staff|manager|team).{0,30}(?:check|confirm).{0,30}(?:production|print|banner|availability)/i;
+
 function withUrgentEventGuidance(reply, english) {
-  const notice = english ? GUIDANCE.en : GUIDANCE.ko;
+  const print = PRINT_WORD.test(String(reply || '')) && STAFF_CHECK.test(String(reply || ''));   // 모델이 따로 담당자 확인을 말해 두 갈래가 될 때만(그 밖의 급건 안내는 기존 문구)
+  const notice = (print ? PRINT_GUIDANCE : GUIDANCE)[english ? 'en' : 'ko'];
   // 안내 문구는 서버가 한 번 붙인다. 일정·제작 확약만 빼고 다른 답과 견적은 보존한다.
   const commitment = /(?:오늘|내일|모레|당일|행사|일정|배정|제작)(?:\s*(?:행사|일정|진행|예약|배정|제작|은|는|이|가|에|도|으로|로|까지|모두|바로))*\s*(?:가능(?:합니다|해요|해\s?드려요|해\s?드릴\s?수\s?있어요)|불가능(?:합니다|해요)|불가(?:입니다|해요)|(?:할|해\s?드릴)\s?수\s?(?:있|없)(?:어요|습니다)|해\s?드릴게요|확정(?:됐어요|입니다))|\b(?:event|date|truck|availability|printing|banners?)\s+(?:is confirmed|is (?:un)?available|can be (?:made|printed)|cannot be (?:made|printed))\b/i;
   const bareCommitment = /^(?:네,?\s*)?(?:(?:불)?가능(?:합니다|해요)|불가입니다)[.!]?$/;
   const clean = reply.split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sentence) => {
     const text = sentence.trim();
-    return !COMPANY_PHONE_RE.test(text) && !commitment.test(text) && !bareCommitment.test(text) && (!text || !notice.includes(text));
+    return !COMPANY_PHONE_RE.test(text) && !commitment.test(text) && !bareCommitment.test(text) && (!text || !notice.includes(text)) && !(print && STAFF_CHECK.test(text));
   }).join(' ')).join('\n').trim();
   return [clean, notice].filter(Boolean).join('\n\n');
 }

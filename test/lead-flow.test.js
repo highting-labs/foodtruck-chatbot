@@ -32,7 +32,7 @@ const BASIC200 = { items: [{ name: '베이직세트(커피음료 7종)', serving
 async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 'ok', chatlog = 'ok', sessionId = 'test-session-0001', state, ledger = true }) {
   // 앞 턴 접수 표시 = 그때 서버가 봉인한 장부(#235 후속). ledger:false는 화면 글만 있고 서버 장부가 없는 경우(이전 화면·위조)
   if (ledger) state = require('./server-ledger.js').withServerLedger(messages, sessionId, state);
-  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [] };
+  const calls = { sms: [], slackLead: [], slackQuote: [], sheet: [], chatlog: [], model: 0, bodies: [], ops: [] };
   const queue = [...script];
   if (slackLead) process.env.SLACK_WEBHOOK_LEAD = 'https://slack.test/lead'; else delete process.env.SLACK_WEBHOOK_LEAD;
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -49,6 +49,8 @@ async function run({ messages, script, solapi = 'ok', slackLead = null, sheet = 
     // 직원 문자 선점·기록(#264): 선점이 확인돼야 보냄 — 이 실행 안에서 같은 키는 한 번만 선점
     if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_claim')) return json(200, body.p_rows.map((r) => { const had = claimed.has(r.notice_key); claimed.add(r.notice_key); return { notice_key: r.notice_key, claimed: !had, accept_state: had ? 'accepted' : 'sending', message_id: null }; }));
     if (u.startsWith('https://sb.test/rest/v1/rpc/staff_notice_settle')) return json(200, body.p_rows.length);
+    // 개발자 장애 알림 기록(#287): 장애 문자 꺼짐(OPS_ALERT 없음) → 기록만
+    if (u.startsWith('https://sb.test/rest/v1/rpc/ops_alert_claim')) { calls.ops.push(body); return json(200, [{ alert_key: body.p_alert_key, claimed: true, send_state: body.p_send ? 'sending' : 'recorded' }]); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/capacity_check')) return json(500, {});   // 여유 조회는 실패로(없어도 접수는 됨)
     if (u.startsWith('https://sb.test/rest/v1/site_menus')) return json(500, {});            // 메뉴는 저장소의 스냅숏으로
     throw new Error('시험이 모르는 주소로 나감: ' + u);
@@ -470,6 +472,88 @@ test('최소 수량 안내: 손님이 최소를 물었거나 메뉴별 최소보
   assert.match(few.reply, /50인분부터/);
   const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
   assert.equal(q.status, 'below_minimum');   // 여러 메뉴 각 50인분은 자동 확정되지 않음 — 동의 전에는 금액을 더하지 않음
+});
+
+// 간식 주문 방식(이슈 #265, 12-14 확정): 주문 방식을 물으면 메뉴별 최소 50인분까지 설명 — 일반 혼합 문의(#85)는 그대로 뺌
+test('#265 간식 주문 방식: 현장 선택·메뉴별 배분을 물으면 "메뉴별 최소 50인분" 설명을 남기고, 혼합 문의는 #85대로 뺌', async () => {
+  const ans = '간식은 현장에서 자유롭게 골라 드시는 방식이 아니에요. 행사 전에 메뉴별 인분 수를 정해 주시면 그 수량만 준비해 가요.\n예를 들어 150인분이면 떡볶이 50인분, 츄러스 50인분, 핫바 50인분처럼 나눠 정하실 수 있어요. 다만 메뉴별로 최소 50인분부터 주문하실 수 있어요.';
+  for (const q of ['간식은 현장에서 자유롭게 골라 먹는 건가요?', '간식 150인분을 떡볶이 츄러스 핫바로 나눠서 주문해도 돼요?', '분식은 메뉴별로 몇 인분씩 정해야 해요?']) {
+    const r = await run({ messages: [{ role: 'user', content: q }], script: [text(ans)] });
+    assert.match(r.reply, /메뉴별로 최소 50인분부터/, q);
+    assert.match(r.reply, /떡볶이 50인분, 츄러스 50인분, 핫바 50인분/, q);
+    assert.equal(r.meta.snackOrderAsk, true, q);
+    assert.ok(!r.meta.perMenuMinGuard, q);
+  }
+  const mix = await run({ messages: [{ role: 'user', content: '커피랑 분식 같이 주문할 수 있나요?' }],
+    script: [text('네, 함께 주문하실 수 있어요. 커피와 분식 각 50인분부터 주문 가능해요.')] });
+  assert.ok(!/50인분/.test(mix.reply));
+  assert.equal(mix.meta.perMenuMinGuard, true);
+  const intro = await run({ messages: [{ role: 'user', content: '간식 메뉴 뭐 있어요?' }], script: [text('떡볶이·츄러스·핫바 등이 있어요. 각 50인분부터 가능해요.')] });
+  assert.ok(!/50인분/.test(intro.reply));
+});
+
+test('#265 GPT 검수: 여러 턴 — 앞 답에서 주문 방식을 설명했으면 후속 배분 질문도 50인분 안내 유지, 숫자 없는 "섞어서 주문 돼요?"는 #85대로 뺌', async () => {
+  const explained = '간식은 현장에서 자유롭게 골라 드시는 방식이 아니에요. 행사 전에 메뉴별 인분 수를 정해 주시면 그 수량만 준비해 가요.';
+  const follow = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }, { role: 'assistant', content: explained }, { role: 'user', content: '그럼 떡볶이랑 츄러스로 나눠서 하면요?' }],
+    script: [text('네, 떡볶이와 츄러스로 나눠 정하실 수 있어요. 메뉴별로 최소 50인분부터라 예를 들어 각 50인분씩 정하시면 돼요.')] });
+  assert.match(follow.reply, /메뉴별로 최소 50인분부터/);
+  assert.equal(follow.meta.snackOrderAsk, true);
+  const other = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }, { role: 'assistant', content: explained }, { role: 'user', content: '행사 날짜는 12월 20일이에요' }],
+    script: [text('12월 20일로 받아 둘게요. 장소는 어디인가요?')] });
+  assert.ok(!other.meta.snackOrderAsk);
+  for (const q of ['떡볶이랑 츄러스 섞어서 주문 돼요?', '분식이랑 간식 섞어서 주문 가능해요?']) {
+    const r = await run({ messages: [{ role: 'user', content: q }], script: [text('네, 섞어서 주문하실 수 있어요. 각 50인분부터 가능해요.')] });
+    assert.ok(!/50인분/.test(r.reply), q);
+    assert.equal(r.meta.perMenuMinGuard, true, q);
+  }
+});
+
+test('#285 GPT 검수 S3b: 혼합 가능 문의에는 "150인분이면 떡볶이 50·츄러스 50·핫바 50" 배분 예시를 뺌 — 주문 방식 질문·손님이 수량을 말한 답은 그대로', async () => {
+  const s3b = '네, 섞어서 주문하실 수 있어요. 다만 현장에서 골라 드시는 방식이 아니라, 행사 전에 메뉴별 인분 수를 정해 주시면 그 수량만 준비해 가요.\n\n예를 들어 150인분이면 떡볶이 50인분, 츄러스 50인분, 핫바 50인분처럼 나눠 정할 수 있어요.\n\n떡볶이와 츄러스를 몇 인분씩 생각하고 계신가요?';
+  const mix = await run({ messages: [{ role: 'user', content: '떡볶이랑 츄러스 섞어서 주문 돼요?' }], script: [text(s3b)] });
+  assert.ok(!/50인분/.test(mix.reply), mix.reply);
+  assert.match(mix.reply, /섞어서 주문하실 수 있어요/);
+  assert.match(mix.reply, /몇 인분씩 생각하고 계신가요/);
+  const how = await run({ messages: [{ role: 'user', content: '간식은 현장에서 골라 먹는 건가요?' }], script: [text(s3b)] });
+  assert.match(how.reply, /떡볶이 50인분, 츄러스 50인분, 핫바 50인분/);
+  // 재시험 회귀: 번호 목록 질문 줄의 괄호 예시만 빼고 번호·질문은 남김("4."만 남은 빈 줄이 되던 일)
+  const list = await run({ messages: [{ role: 'user', content: '떡볶이랑 츄러스 섞어서 주문 돼요?' }], script: [text('네, 섞어서 주문하실 수 있어요. 아래를 알려 주세요.\n1. 행사 날짜\n2. 행사 주소\n3. 배식 시간\n4. 떡볶이·츄러스 인분 수 (예: 떡볶이 50인분, 츄러스 50인분)\n5. 전기 사용 가능 여부')] });
+  assert.match(list.reply, /^4\. 떡볶이·츄러스 인분 수$/m, list.reply);
+  assert.ok(!/50인분/.test(list.reply), list.reply);
+  assert.match(list.reply, /^5\. 전기/m);
+  const said = await run({ messages: [{ role: 'user', content: '떡볶이 50인분이랑 츄러스 50인분 섞어서 돼요?' }], script: [text('네, 떡볶이 50인분, 츄러스 50인분으로 섞어서 주문하실 수 있어요.')] });
+  assert.match(said.reply, /떡볶이 50인분, 츄러스 50인분/);
+});
+
+test('#285 GPT 검수 S5a: 계산 도구 없이 "N인분이면 X만 원" 계산 금액은 메뉴판의 다른 금액(출장비 15만 원)과 숫자가 같아도 뺌 — 단가·최소 주문 기준·검증 견적은 그대로', async () => {
+  const s5a = '츄러스는 50인분부터 주문하실 수 있어요. 50인분으로 계산해 드릴까요?\n\n참고로 음식값 60만 원(부가세 별도) 이상부터 진행되고, 출장비는 따로 붙어요. 츄러스 1인분은 3,000원이라 50인분이면 음식값이 15만 원이어서, 최소 주문 금액을 맞추려면 메뉴를 더 추가하셔야 해요.';
+  const r = await run({ messages: [{ role: 'user', content: '츄러스 30인분 강남구 견적 부탁해요' }], script: [text(s5a)] });
+  assert.ok(!/15만\s?원/.test(r.reply), r.reply);
+  assert.equal(r.meta.amountGuard, true);
+  assert.match(r.reply, /50인분부터/);   // 최소 수량 안내는 그대로(손님이 30인분을 말함)
+  assert.match(r.reply, /음식값 60만 원\(부가세 별도\) 이상부터/);   // 최소 주문 기준 안내는 그대로
+  // 메뉴 단가 소개(10만 원 미만)·수량 없는 금액 안내는 그대로
+  const unit = await run({ messages: [{ role: 'user', content: '츄러스 얼마예요?' }], script: [text('츄러스는 1인분 3,000원이에요. 최소 주문은 음식값 60만 원(부가세 별도) 이상부터예요.')] });
+  assert.match(unit.reply, /1인분 3,000원/);
+  assert.match(unit.reply, /음식값 60만 원/);
+  assert.ok(!unit.meta.amountGuard);
+  // 계산 도구로 나온 견적 금액은 그대로
+  const ok = await run({ messages: [{ role: 'user', content: '베이직세트 200잔 강남구 견적이요. 010-5555-0198' }], script: [tool('calculate_quote', BASIC200), text('계산 결과 그대로 안내드려요.')] });
+  assert.ok(!ok.meta.amountGuard);
+  assert.match(ok.reply, /합계/);
+});
+
+test('#265 간식 주문 방식: 지식에 확정 규칙이 있고 적재량 수치를 만들지 않음, 메뉴별 최소·최소 주문 금액 계산은 그대로', async () => {
+  const { knowledgeText } = require('../src/knowledge/knowledge.js');
+  const k = typeof knowledgeText === 'function' ? await knowledgeText() : String(knowledgeText);
+  assert.match(k, /간식 주문 방식\(12-14 확정, 이슈 #265/);
+  assert.match(k, /메뉴별로 최소 50인분부터예요/);
+  assert.match(k, /최대 적재량·증차 기준 같은 수치는 정해진 것이 없으니 만들지 않습니다/);
+  assert.match(k, /메뉴별 최소와 배분 예시\(150인분 = 50\+50\+50\)를 먼저 말하지 않음/);
+  const few = await calculateQuote({ items: [{ name: '츄러스(30cm)', servings: 30 }], region: '강남구' });
+  assert.equal(few.status, 'below_min_servings');
+  const q = await calculateQuote({ items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }, { name: '츄러스(30cm)', servings: 50 }], region: '강남구' });
+  assert.equal(q.status, 'below_minimum');
 });
 
 test('최소 수량 안내: 계산 전이라도 손님이 메뉴별 최소보다 적게 말했으면 이유 문장을 남김 — "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)', async () => {
@@ -1048,8 +1132,8 @@ test('기본 Slack 전용: 문자 API 호출 없이 접수 전달, 실패·미�
       } else {
         assert.equal(lastLine(r.reply), MARK_STORED);
         assert.equal(r.leads[0].delivery.alert, 'fail');
-        assert.match(r.calls.slackQuote[0], /Slack 접수 알림 실패/);
-        assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+        // 접수 알림 실패는 Slack 장애 채널로 보내지 않음(#287 — 정기 점검 요약)
+        assert.equal(r.calls.slackQuote.length, 0);
       }
     }
   } finally { if (old === undefined) delete process.env.LEAD_SMS_ENABLED; else process.env.LEAD_SMS_ENABLED = old; }
@@ -1067,10 +1151,9 @@ test('문자·슬랙 알림 실패 + 시트 기록 성공: "전달됐어요" 대
   assert.equal(lastLine(r.reply), MARK_STORED);
   assert.deepEqual(r.leads[0].delivery, { alert: 'fail', sheet: 'ok', kind: 'new', notice: 'new' });
   assert.equal(r.meta.leadState, 'stored');
-  assert.equal(r.calls.slackQuote.length, 1);
-  assert.match(r.calls.slackQuote[0], /접수 문자 발송 실패/);
-  assert.match(r.calls.slackQuote[0], /구글 시트 기록: 됨/);
-  assert.ok(!/5555/.test(r.calls.slackQuote[0]));
+  // 장애 알림은 Slack을 쓰지 않고(#287), 접수 문자 실패는 즉시 알리지 않음(정기 점검 요약) — 장애 기록에도 손님 번호 없음
+  assert.equal(r.calls.slackQuote.length, 0);
+  assert.ok(!/5555/.test(JSON.stringify(r.calls.ops)));
 });
 
 test('시트 기록 실패 + 문자 성공: 접수는 전달됨, 기록 실패가 남음', async () => {
@@ -1084,7 +1167,7 @@ test('알림·시트 실패 + 상담 기록 성공: 접수는 남았으므로 "�
   const r = await run({ messages: LEAD_TURN.messages, script: LEAD_TURN.script(), solapi: 'fail', sheet: 'fail' });
   assert.equal(lastLine(r.reply), MARK_STORED);
   assert.equal(r.meta.leadState, 'pending');
-  assert.match(r.calls.slackQuote[0], /구글 시트 기록: 실패/);
+  assert.equal(r.calls.slackQuote.length, 0);   // 장애 알림은 Slack을 쓰지 않음(#287)
 });
 
 test('알림·시트·상담 기록 모두 실패: 접수됐다고 하지 않고 다시 보내 달라고 안내', async () => {
@@ -1094,7 +1177,10 @@ test('알림·시트·상담 기록 모두 실패: 접수됐다고 하지 않고
   assert.match(r.reply, /전달되지 않았어요/);
   assert.match(r.reply, /1877-6901/);
   assert.equal(r.body.leadFailed, true);
-  assert.equal(r.calls.slackQuote.length, 2);   // 문자 실패 알림 + 모두 실패 알림
+  assert.equal(r.calls.slackQuote.length, 0);   // 장애 알림은 Slack을 쓰지 않음(#287)
+  // 손님에게 오류 답(모두 실패)은 개발자 장애 기록 1건 — 손님 번호·상담 id 없음
+  assert.deepEqual(r.calls.ops.map((o) => o.p_kind), ['error']);
+  assert.ok(!/5555|test-session/.test(JSON.stringify(r.calls.ops)));
 });
 
 // ───────── 영어 대화 ─────────
