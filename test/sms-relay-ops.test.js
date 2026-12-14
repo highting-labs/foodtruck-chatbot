@@ -96,3 +96,23 @@ test('#287 중계: 기록 파일이 없거나 저장이 안 되면 장애 문자
   const staff = await call('POST', '/v1/send', { token: TOKEN, body: { message: { type: 'SMS', text: '[푸드트럭] 신규 상담' } } });
   assert.equal(staff.status, 200);
 });
+
+test('#287 중계: 기록 파일 손상·읽기 실패는 처음 시작과 구분 — 장애 문자 중단(health ops:false), 손님 접수 문자는 그대로 / 파일 없음은 정상 시작', async () => {
+  for (const bad of ['{not json', '[1,"x"]', '{"a":1}']) {
+    fs.writeFileSync(STATE, bad);
+    await restart();
+    assert.deepEqual((await call('GET', '/health')).body, { ok: true, ops: false }, bad);
+    const n = upstream.length;
+    assert.equal((await ops()).status, 400, bad);
+    assert.equal(upstream.length, n);
+    assert.equal(fs.readFileSync(STATE, 'utf8'), bad, '손상 파일을 덮어쓰지 않음(확인용으로 남김)');
+    assert.equal((await call('POST', '/v1/send', { token: TOKEN, body: { message: { type: 'SMS', text: '[푸드트럭] 신규 상담' } } })).status, 200);
+  }
+  await restart({ ...ENV, OPS_STATE_FILE: DIR });   // 디렉터리 = 읽기 실패(ENOENT 아님)
+  assert.equal((await call('GET', '/health')).body.ops, false);
+  fs.rmSync(STATE);
+  await restart();
+  assert.equal((await call('GET', '/health')).body.ops, true, '파일 없음 = 처음 시작');
+  assert.equal((await ops()).status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(STATE, 'utf8')).length, 1);
+});

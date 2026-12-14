@@ -198,12 +198,66 @@ test('부르는 곳의 경로 문구는 모두 허용 코드에 있음(other로 
   for (const w of wheres) assert.notEqual(placeCode(w), 'other', w);
 });
 
-test('손님 응답을 오래 붙잡지 않음: DB가 느려도 alertFailure는 1.5초 안에 돌아옴', () => withEnv(ON, async () => {
-  mock({ delay: 4000 });
-  const t = Date.now();
-  const r = await alertFailure('error', { where: 'AI 호출' });
-  assert.ok(Date.now() - t < 2500, String(Date.now() - t));
-  assert.equal(r.state, 'pending');
+// Vercel 요청 문맥 흉내(@vercel/functions waitUntil이 읽는 것과 같은 자리)
+const CTX = Symbol.for('@vercel/request-context');
+function fakeVercel() {
+  const waited = [];
+  globalThis[CTX] = { get: () => ({ waitUntil: (p) => waited.push(p) }) };
+  return waited;
+}
+
+test('Vercel: 손님 응답은 1.5초까지만 기다리고(pending — 성공 아님), 남은 기록·발송은 waitUntil에 맡겨 끝까지 실행', () => withEnv(ON, async () => {
+  const waited = fakeVercel();
+  try {
+    const { db, calls } = mock({ delay: 2500 });
+    const t = Date.now();
+    const r = await alertFailure('error', { where: 'AI 호출' });
+    assert.ok(Date.now() - t < 2200, String(Date.now() - t));
+    assert.deepEqual(r, { state: 'pending', record: 'pending', background: true });
+    assert.equal(waited.length, 1, 'waitUntil에 등록');
+    const done = await waited[0];   // Vercel이 응답 뒤에 기다려 주는 작업
+    assert.deepEqual(done, { state: 'accepted', record: 'ok' });
+    assert.equal(calls.relaySend.length, 1);
+    assert.equal(db.rows[0].send_state, 'accepted');
+  } finally { delete globalThis[CTX]; }
+}));
+
+test('Vercel: 빨리 끝나면 실제 결과를 그대로 돌려줌 / waitUntil이 없는 곳(로컬)은 끝까지 기다림', () => withEnv(ON, async () => {
+  const waited = fakeVercel();
+  try {
+    mock();
+    assert.deepEqual(await alertFailure('error', { where: 'AI 호출' }), { state: 'accepted', record: 'ok' });
+    assert.equal(waited.length, 1);
+  } finally { delete globalThis[CTX]; }
+  mock({ delay: 1700 });
+  assert.deepEqual(await alertFailure('store', { where: '간편 견적 접수' }), { state: 'accepted', record: 'ok' });
+}));
+
+test('선점·결과 응답 엄격 검증: 정확한 타입·한 행만 믿음 — 어긋나면 보내지 않거나 record=fail', () => withEnv(ON, async () => {
+  const bad = [[{ id: '1', claimed: true, send_state: 'sending' }], [{ id: 1, claimed: 'true', send_state: 'sending' }], [{ id: 1, claimed: true, send_state: 'sent' }],
+    [{ id: 0, claimed: true, send_state: 'sending' }], [{ id: 1, claimed: true, send_state: 'sending' }, { id: 2, claimed: true, send_state: 'sending' }], { id: 1, claimed: true, send_state: 'sending' }, [null]];
+  for (const data of bad) {
+    const calls = { relaySend: [] };
+    global.fetch = async (url, opt = {}) => {
+      const u = String(url);
+      if (u.endsWith('/ops_alert_claim')) return { ok: true, status: 200, json: async () => data };
+      if (u.endsWith('/v1/send')) { calls.relaySend.push(1); return { ok: true, status: 200, json: async () => ({}) }; }
+      return { ok: true, status: 200, json: async () => ({ ok: true, ops: true }) };
+    };
+    assert.equal((await sendOps({ kind: 'error', where: 'AI 호출' })).state, 'not_claimed', JSON.stringify(data));
+    assert.equal(calls.relaySend.length, 0);
+  }
+  for (const sd of ['1', true, [1], 2]) {
+    const db = fakeDb();
+    mock({ db });
+    const prev = global.fetch;
+    global.fetch = async (url, opt) => (String(url).endsWith('/ops_alert_settle') ? { ok: true, status: 200, json: async () => sd } : prev(url, opt));
+    assert.deepEqual(await sendOps({ kind: 'error', where: 'AI 호출' }), { state: 'accepted', record: 'fail' }, JSON.stringify(sd));
+  }
+  for (const data of [[{ id: null, claimed: false, send_state: null }], [{ id: null, claimed: false, send_state: null, fail_count: '0' }], [{ id: 5, claimed: true, send_state: 'sending', fail_count: -1 }]]) {
+    global.fetch = async () => ({ ok: true, status: 200, json: async () => data });
+    assert.deepEqual(await leadFailDigest(), { ok: false }, JSON.stringify(data));
+  }
 }));
 
 test('접수 문자 실패 요약: 3건 → 1통, 같은 1시간 안 다시(동시 Cron 포함) 0통, 상한·거절된 요약의 건수는 다음 요약에 포함, 접수된 요약 뒤엔 새 건만', () => withEnv(ON, async () => {

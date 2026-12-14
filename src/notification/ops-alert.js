@@ -55,8 +55,18 @@ async function opsReady() {
   } catch { return false; }
 }
 
-// 선점 결과는 정확히 한 행이고 id가 있어야 함(아니면 확인 못 함 → 보내지 않음)
-const oneRow = (c) => (c && c.ok && Array.isArray(c.data) && c.data.length === 1 && c.data[0] && typeof c.data[0] === 'object' ? c.data[0] : null);
+// 선점 응답 검증(직원 문자 선점과 같은 수준 — 분명한 값만 믿음): 정확히 한 행, claimed는 true/false, send_state는 정해진 값,
+// claimed:true면 id가 양의 정수. 하나라도 어긋나면 확인 못 함 → 보내지 않음(GPT 재검수 #288 8b97738 P3)
+const STATES = ['sending', 'accepted', 'failed', 'unknown', 'suppressed', 'recorded'];
+const posInt = (v) => Number.isSafeInteger(v) && v > 0;
+function oneRow(c, { digest = false } = {}) {
+  const row = c && c.ok && Array.isArray(c.data) && c.data.length === 1 ? c.data[0] : null;
+  if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.claimed !== 'boolean') return null;
+  if (digest && !(Number.isSafeInteger(row.fail_count) && row.fail_count >= 0)) return null;
+  if (row.claimed) return posInt(row.id) && STATES.includes(row.send_state) ? row : null;
+  if (digest) return row;   // 요약 안 만듦(1시간 안 요약 있음·0건) — id·send_state 없음
+  return posInt(row.id) && STATES.includes(row.send_state) ? row : null;
+}
 
 // 선점한 행(claimed·sending)을 보내고 결과를 기록
 async function deliver(row, kind, place, count) {
@@ -70,7 +80,7 @@ async function deliver(row, kind, place, count) {
   }
   const reason = reasonCode(r);
   const s = await opsSettle({ id: row.id, state: r.state, messageId: r.messageId, reason });
-  const record = s.ok && Number(s.data) === 1 ? 'ok' : 'fail';   // 정확히 한 행 바뀌어야 기록 성공
+  const record = s.ok && s.data === 1 ? 'ok' : 'fail';   // 정수 1(정확히 한 행)만 기록 성공 — "1"·true·배열 등은 실패
   if (record === 'fail') console.warn('ops alert: 결과 기록 실패', kind, place, r.state);
   return { state: r.state, record, ...(reason ? { reason } : {}) };
 }
@@ -86,7 +96,7 @@ async function sendOps({ kind, where } = {}) {
     if (kind !== 'error' && kind !== 'store') return { state: 'off', record: 'fail' };
     const place = placeCode(where);
     const row = oneRow(await opsClaim({ kind, place, send: opsSendOn() }));
-    if (!row || !row.id) { console.warn('ops alert: 선점 확인 못 함 — 보내지 않음', kind, place); return { state: 'not_claimed', record: 'fail' }; }
+    if (!row) { console.warn('ops alert: 선점 확인 못 함 — 보내지 않음', kind, place); return { state: 'not_claimed', record: 'fail' }; }
     if (!row.claimed) return { state: 'duplicate', record: 'ok' };
     if (row.send_state !== 'sending') return { state: row.send_state, record: 'ok' };
     return await deliver(row, kind, place);
@@ -99,10 +109,10 @@ async function sendOps({ kind, where } = {}) {
 // 정기 점검(Cron): 직원 접수 문자 실패·불명 집계와 요약 선점을 DB가 한 번에 — 1시간 1통, 접수·불명된 요약까지만 다시 세지 않음
 async function leadFailDigest() {
   try {
-    const row = oneRow(await opsLeadFailClaim({ send: opsSendOn() }));
+    const row = oneRow(await opsLeadFailClaim({ send: opsSendOn() }), { digest: true });
     if (!row) return { ok: false };
-    const count = Number(row.fail_count) || 0;
-    if (!row.claimed || !row.id) return { ok: true, count, state: 'none' };
+    const count = row.fail_count;
+    if (!row.claimed) return { ok: true, count, state: 'none' };
     if (row.send_state !== 'sending') return { ok: true, count, state: row.send_state, record: 'ok' };
     return { ok: true, count, ...(await deliver(row, 'lead_fail', 'cron', count)) };
   } catch (e) {

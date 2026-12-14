@@ -44,12 +44,20 @@ function authorized(req) {
 const sent = [];
 const DAY = 24 * 3600 * 1000;
 // 장애 문자 보낸 시각(24시간치) — 파일에서 읽어 재시작해도 이어서 셈
+// 파일 없음(ENOENT) = 처음 시작 → 빈 기록. 읽기 실패·JSON 손상·숫자 아닌 값 = 기존 기록 확인 불가 → 장애 문자 중단(opsBroken). 손님 접수 문자는 영향 없음
+let opsBroken = false;
 const opsSent = (() => {
   if (!OPS_STATE_FILE) return [];
-  try { const a = JSON.parse(fs.readFileSync(OPS_STATE_FILE, 'utf8')); return Array.isArray(a) ? a.filter((t) => Number.isFinite(t) && Date.now() - t < DAY).sort((x, y) => x - y) : []; }
-  catch { return []; }
+  let raw;
+  try { raw = fs.readFileSync(OPS_STATE_FILE, 'utf8'); }
+  catch (e) { if (e && e.code === 'ENOENT') return []; opsBroken = true; console.error('ops state unreadable'); return []; }
+  try {
+    const a = JSON.parse(raw);
+    if (!Array.isArray(a) || !a.every((t) => Number.isSafeInteger(t) && t > 0)) throw new Error('bad');
+    return a.filter((t) => Date.now() - t < DAY).sort((x, y) => x - y);
+  } catch { opsBroken = true; console.error('ops state corrupt'); return []; }
 })();
-const opsReady = () => !!(OPS_TO && OPS_STATE_FILE);
+const opsReady = () => !!(OPS_TO && OPS_STATE_FILE && !opsBroken);
 // 장애 문자 상한(1시간·24시간) — 넘으면 true
 function opsOver(now = Date.now()) {
   while (opsSent.length && now - opsSent[0] >= DAY) opsSent.shift();

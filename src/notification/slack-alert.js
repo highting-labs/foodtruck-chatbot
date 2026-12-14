@@ -27,12 +27,23 @@ const smsEnabled = () => process.env.LEAD_SMS_ENABLED === 'true';
 // 장애 알림(#287): Slack을 쓰지 않음(SLACK_WEBHOOK_QUOTE와 무관). 개발자용 장애 기록·문자(ops-alert.js)로만 — 손님 접수 문자와 다른 번호
 // kind: 'error'(손님에게 오류 답) | 'store'(상담 저장 실패) | 'sms'(접수 알림 실패 — 즉시 보내지 않고 정기 점검이 건수를 모아 요약)
 // reason·sessionId·summary는 문자·DB·로그 어디에도 남기지 않음(손님 정보·오류 원문이 섞일 수 있음) — 경로는 정해진 코드로만
-// 손님 응답을 오래 붙잡지 않게 최대 1.5초만 기다림 — 그 뒤에도 기록·발송은 이어서 진행(서버가 먼저 멈추면 DB가 10분 뒤 unknown으로 닫음)
+// 손님 응답은 최대 1.5초만 기다림. 남은 기록·발송은 Vercel waitUntil에 맡겨 응답 뒤에도 끝까지 실행(api/chat.js 상담 기록과 같은 방식 —
+// @vercel/functions의 waitUntil이 읽는 요청 문맥을 그대로 씀, 패키지 추가 없음). 1.5초 안에 안 끝나면 결과는 'pending'(성공 아님)
+// waitUntil이 없는 곳(로컬 시험 서버 등)은 응답 뒤 실행을 보장할 수 없으니 끝까지 기다림. 중간에 끊긴 기록은 DB가 10분 뒤 unknown으로 닫음
 const ALERT_WAIT_MS = 1500;
+function waitUntilFn() {
+  const v = globalThis[Symbol.for('@vercel/request-context')];
+  const c = v && typeof v.get === 'function' ? v.get() : null;
+  return c && typeof c.waitUntil === 'function' ? (p) => c.waitUntil(p) : null;
+}
 function alertFailure(kind, { where } = {}) {
   if (kind !== 'error' && kind !== 'store') return Promise.resolve({ ok: false, skipped: true });
   const p = require('./ops-alert.js').sendOps({ kind, where });
-  return Promise.race([p, new Promise((r) => setTimeout(() => r({ state: 'pending', record: 'pending' }), ALERT_WAIT_MS).unref())]);
+  const wu = waitUntilFn();
+  if (!wu) return p;
+  wu(p);
+  let t;
+  return Promise.race([p, new Promise((r) => { t = setTimeout(() => r({ state: 'pending', record: 'pending', background: true }), ALERT_WAIT_MS); })]).finally(() => clearTimeout(t));
 }
 
 // 새 접수를 담당자 슬랙 채널로(문자와 같은 내용)
