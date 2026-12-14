@@ -11,7 +11,7 @@ const { vetContact } = require('../inquiry/contact.js');
 const { handleLead } = require('../notification/lead.js');
 const { gasChanged, withGasNotice } = require('./gas-policy.js');
 const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
-const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply, boardRequired } = require('./lead-marks.js');
+const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, leadFailReply, leadFailReason, URGENT_CONTACT, fixNoLeadReply, boardRequired } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
 const menuSource = require('../menu/menu-source.js');   // 시험에서 바꿔 끼울 수 있게 모듈째로
@@ -192,8 +192,8 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
   meta.usage = usage;
   const lg = await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
   if (boardRequired(lstate) && (!lg || !lg.ok)) {
-    await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: '손님에게 접수 실패를 안내함', sessionId });
-    return res.status(200).json({ reply: english ? LEAD_FAIL.en : LEAD_FAIL.ko, usage, leadFailed: true, state: { type: T } });
+    await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: leadFailReason(lstate), sessionId });
+    return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), usage, leadFailed: true, state: { type: T, ...(lstate === 'delivered' && meta.leadSnap ? { snap: meta.leadSnap } : {}) } });
   }
   return res.status(200).json(Object.assign({ reply, usage, state: { type: T, ...(meta.leadSnap ? { snap: meta.leadSnap } : inState.snap ? { snap: inState.snap } : {}) } }, card ? { card, cardKind: 'inquiry' } : {}));   // cardKind: 화면이 '견적서 받을 곳' 대신 '연락받을 곳' 칸을 띄움
 }

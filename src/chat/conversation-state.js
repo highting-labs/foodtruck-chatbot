@@ -4,6 +4,7 @@ const { getMenuData, menuPromptText } = require('../menu/menu-source.js');
 const { knowledgeText } = require('../knowledge/knowledge.js');
 const { urgentEventDays, PROMPT: URGENT_EVENT_PROMPT } = require('../utils/urgent-event.js');
 const { ownContacts } = require('../inquiry/contact.js');
+const { PHONE_TEXT } = require('../config/company-contact.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { CARD_LINE, COND_KW, COND_ASKED, SKIP_TEXT, SKIP_SAID } = require('./contact-card.js');
 const { staffFollowup } = require('./lead-marks.js');
@@ -52,7 +53,9 @@ async function readConversation({ req, messages, meta }) {
   // 알림이 한 번도 안 갔으면 다시 보낼 때도 '신규 상담 신청'으로(담당자는 아직 이 손님을 모름)
   const retryAsNew = alertPending && !dlv.ever;
   // 이미 접수한 대화면 모델에게도 알림(앞 턴의 도구 호출은 모델에 가지 않아 "접수 안 됐다"고 단정하던 일)
-  const leadNote = alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
+  // 앞선 접수의 알림은 갔지만 상담 기록 저장이 실패(#290): 담당자가 연락처를 못 볼 수 있음 → "접수돼 있어요"라고 하지 않게
+  const saveFailed = !!dlv && dlv.nb === true;
+  const leadNote = saveFailed ? [{ type: 'text', text: `[봇에게] 이 대화의 앞선 상담 신청은 담당자 알림은 접수됐지만 상담 내용 저장에 실패해, 담당자가 손님 연락처를 확인하지 못할 수 있어요. 손님이 접수 여부·연락 시점을 물으면 "접수돼 있어요"라고 하지 말고, 담당자가 연락처를 확인하지 못할 수 있으니 대표번호 ${PHONE_TEXT}로 연락해 달라고 안내하세요. 새로 받은 정보가 있으면 submit_lead로 전달하세요. 내부 도구 이름은 말하지 않습니다.` }] : alertPending ? [{ type: 'text', text: '[봇에게] 이 대화의 앞선 접수는 상담 기록에는 남았지만 담당자 알림 전달에 실패했어요. 이번 답에서 지금까지 받은 내용 전부(연락처·메뉴·수량·날짜·장소·시간·전기 등)를 담아 submit_lead를 다시 부르세요. 손님에게 실패·재전송 사정을 길게 말하지 말고, 접수 표시 줄은 서버가 붙입니다. 내부 도구 이름은 말하지 않습니다.' }] : leadSent ? [{ type: 'text', text: '[봇에게] 이 대화에서는 이미 상담 접수가 됐어요(담당자에게 전달됨). 손님이 접수 여부를 물으면 "네, 접수돼 있어요"라고 답하고, 정보를 보태면 submit_lead로 추가하세요. 손님이 이미 말한 시간·날짜·장소·메뉴·수량을 바꾸면 submit_lead(isUpdate:true)에 바뀐 값 전부와 changes("무엇: 이전 → 변경")를 담아 다시 전달하고, "변경 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고만 답하세요 — "변경됐어요"·"변경 가능해요"처럼 확정된 것처럼 말하지 않습니다(그 시간에 차량이 되는지는 담당자가 확인). 내부 도구 이름은 말하지 않습니다.' }] : [];
   // 같은 말을 다시 보냄 — 이미 전달된 내용이라 알림을 또 보내지 않음.
   // 서버 장부의 '마지막으로 알림이 간 접수의 손님 말 지문'과 이번 말이 같을 때만(다른 요청의 봉인·화면 표시로는 건너뛰지 않음)
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
@@ -168,7 +171,7 @@ async function readConversation({ req, messages, meta }) {
   const prevQuote = inquiry.cleanState(req.body && req.body.state).quote;
   const cardNote = hasContact && (cardShown || cardSkipped || prevQuote === 'ok' || prevQuote === 'wait') && !quoteBefore && !leadSent
     ? [{ type: 'text', text: '[봇에게] 손님이 견적서 받을 곳(연락처)을 남겼어요. calculate_quote로 앞서 받은 조건을 다시 계산해 항목별 견적을 보여 주고, 같은 답에서 submit_lead로 접수하세요(이메일만 받았으면 phone은 비우고 email에).' }] : [];
-  return { lastUser, requestTime, urgentDays, urgentNote, menuData, menuText, knowledge, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
+  return { saveFailed, lastUser, requestTime, urgentDays, urgentNote, menuData, menuText, knowledge, setNote, english, askedBanner, leadSent, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote };
 }
 
 module.exports = { readConversation };
