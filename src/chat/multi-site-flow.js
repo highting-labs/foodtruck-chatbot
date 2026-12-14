@@ -217,24 +217,31 @@ function customerReply(ctx,q,english=false) {
   if(q.generatorPendingSites){
     // 일부 장소만 전기 조건을 말한 경우 나눠 안내(#259) — 금액은 그대로(발전기 미포함), 나머지 장소는 담당자 확인
     const part=/^(\d+)곳 전기 (사용 가능|사용 불가)/.exec(ctx.powerDetail||''), n=part?Number(part[1]):0, rest=q.siteCount-n;
-    if(part&&n>0&&rest>0)lines.push(part[2]==='사용 가능'?n+'곳은 전기 사용이 가능하다고 하셨어요. 나머지 '+rest+'곳은 전기 사용 여부와 발전기 필요 여부·비용을 담당자가 확인해 안내드려요. 발전기 비용은 예상 금액에 포함하지 않았어요.':n+'곳은 전기 사용이 어렵다고 하셨어요. 이 장소들의 발전기 비용과 나머지 '+rest+'곳의 전기 조건은 담당자가 확인해 안내드려요. 발전기 비용은 예상 금액에 포함하지 않았어요.');
-    lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
+    if(part&&n>0&&rest>0)lines.push(part[2]==='사용 가능'?n+'곳은 전기 사용이 가능하다고 하셨어요. 나머지 '+rest+'곳은 전기 사용 여부를 담당자가 확인하며, 전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요(예상 금액 미포함).':n+'곳은 전기 사용이 어렵다고 하셨어요. 이 장소들은 발전기 비용이 추가될 수 있고(예상 금액 미포함), 나머지 '+rest+'곳의 전기 조건과 함께 담당자가 확인해 안내드려요.');
+    else lines.push('전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요.');
   }
   else if(partialOwn)lines.push('발전기 대여 비용은 우선 전체 장소 기준으로 포함했어요. '+partialOwn+(ctx.partialGenerator.held?'은 발전기가 있다고 하셔서, 실제 사용 가능 여부와 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.':'은 고객님이 발전기를 준비하신다고 하셔서, 해당 장소의 대여비는 담당자가 확인해 조정해 드려요.'));
   else if(q.generator)lines.push('확인된 발전기 대여 비용을 포함했어요.');
   lines.push('현장마다 일정·메뉴·전기·출력물 등 조건이 다를 수 있어 최종 견적과 차량 배정은 운영 매니저가 확인해 드려요.');
   return lines.join('\n\n');
 }
-// 직원 문자 칸(#262·#289 관찰 A): 손님이 말한 행사 날짜·시간(가장 최근에 말한 것). 한 말에 날짜가 여럿이면 'multiple'(보드 확인).
-// 연락·회신 시각("3시에 전화 주세요")은 행사 시간으로 보지 않음. 달력에 없는 날짜는 버림
+// 직원 문자 칸(#262·#289 관찰 A): 손님이 말한 행사 날짜·시간. 처음 말한 값을 쓰고, 그 뒤에는 변경 요청 문장("○일로 바꿔 주세요")일 때만 바꿈
+// — 질문("오후 3시에도 가능한가요?")·마감("12월 20일까지 답 주세요")·지난 일("작년 12월 10일")이 확정값처럼 문자에 찍히지 않게(#293 검수).
+// 한 말에 날짜가 여럿이면 'multiple'(보드 확인). 연락·회신 시각은 행사 시간이 아님. 달력에 없거나 지난 날짜는 버림.
+// 시간은 손님이 말한 만큼만: 시작만 말하면 시작 시각만(기본 3시간 종료를 만들지 않음), 오전·오후 없는 1~6시는 확인 필요
 const CONTACT_TIME=/전화|통화|연락|회신|콜백|답변/;
-const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d;};
+const NOT_EVENT_DATE=/결제|입금|계약|회신|답\s*(?:을|좀)?\s*(?:주|부탁|드)|마감|작년|지난\s*(?:해|번|달)|예전/;
 function eventWhen(texts,now){
+  const today=new Date(now+9*3600e3).toISOString().slice(0,10);
+  const realDate=d=>{const t=new Date(d+'T00:00:00Z');return !isNaN(t)&&t.toISOString().slice(0,10)===d&&d>=today;};
   let date=null,time=null;
-  for(let i=texts.length-1;i>=0&&(!date||!time);i--){
-    const t=String(texts[i]||'');
-    if(!date){const ds=[...new Set(eventDates(t,now).filter(realDate))];if(ds.length)date=ds.length>1?'multiple':ds[0];}
-    if(!time&&!CONTACT_TIME.test(t)){const v=timeFromRequest(t).value;if(v)time=v;}
+  for(const raw of texts){
+    const t=String(raw||''), may=v=>v===null||looksLikeChange(t);
+    if(may(date)&&!NOT_EVENT_DATE.test(t)){const ds=[...new Set(eventDates(t,now).filter(realDate))];if(ds.length)date=ds.length>1?'multiple':ds[0];}
+    if(may(time)&&!CONTACT_TIME.test(t)){
+      const r=timeFromRequest(t), [s,e]=String(r.value||'').split('~'), v=r.value&&(r.defaulted||!e||e<=s?s:r.value), h=v&&Number(v.slice(0,2));   // 종료가 시작보다 앞서면("오후 1시부터 4시까지" → 04:00) 종료를 추측하지 않고 시작만
+      if(v&&!(h>=1&&h<=6&&!/오전|오후|새벽|아침|저녁|밤|낮/.test(t)))time=v;
+    }
   }
   return {date,time};
 }
@@ -247,9 +254,10 @@ function staffNoticeInfo(ctx,when){
 function contactNote(texts,own){
   const mine=[...own.phones,...own.emails].map(String);
   const digits=s=>String(s).replace(/\D/g,'');
+  // 보드·담당자 전달에만 감(직원 문자 아님). 연락처 외 긴 숫자(계좌·카드·주민번호 등)는 가리고 한 말당 120자까지
   return texts.filter(t=>mine.some(c=>String(t).includes(c)||(digits(c).length>=9&&digits(t).includes(digits(c)))))
     .map(t=>String(t).replace(new RegExp(PHONE_SRC,'g'),' ').replace(new RegExp(EMAIL_SRC,'g'),' ').split(CARD_SUBMIT).join(' ').split(CARD_SUBMIT_INQ).join(' ')
-      .replace(/(?:연락처|전화번호|번호|이메일|메일)\s*(?:는|은|:)?\s*(?:입니다|이에요|예요|요)?/g,' ').replace(/[\s.,:/]+/g,' ').trim())
+      .replace(/(?:\d[\s-]?){8,}\d/g,'(숫자 생략)').replace(/(?<![가-힣])(?:연락처|전화번호|번호|이메일|메일)\s*(?:는|은|:)?\s*(?:입니다|이에요|예요|요)?/g,' ').replace(/[\s.,:/]+/g,' ').trim().slice(0,120))
     .filter(t=>/[가-힣A-Za-z]{2,}/.test(t)).slice(-2).join(' / ');
 }
 function staffSummary(ctx,q){

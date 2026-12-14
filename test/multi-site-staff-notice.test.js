@@ -51,7 +51,7 @@ test('#262 A1 신규 문자: 손님이 말한 날짜·시간·지역·메뉴·�
   const s = r.calls.sms[0];
   assert.match(s, /신규 상담/);
   assert.deepEqual([field(s, '날짜'), field(s, '시간'), field(s, '지역'), field(s, '메뉴'), field(s, '장소 수'), field(s, '수량')],
-    ['12/24', '12:00~15:00', '경기권(세부 지역 확인 필요)', '간편세트(커피음료 4종)', '35곳', '장소당 200잔']);
+    ['12/24', '12:00', '경기권(세부 지역 확인 필요)', '간편세트(커피음료 4종)', '35곳', '장소당 200잔']);
   assert.ok(!s.includes('0297') && !s.includes('홍길동'), '문자에 손님 번호·이름 없음');
   assert.match(leadNote(r), /연락처와 함께 남긴 말: 홍길동 시험회사입니다/, '이름·회사를 추측하지 않고 손님 말 그대로 보존');
   assert.doesNotMatch(leadNote(r).match(/연락처와 함께 남긴 말: [^/]*/)[0], /0297/, '보존한 말에서 번호는 뺌');
@@ -95,7 +95,7 @@ test('#262 A4 전기 조건이 부분 변경되면 지난 "모든 장소 전기 
   const note = leadNote(r);
   assert.match(note, /10곳 전기 사용 가능 · 나머지 장소 별도 확인/);
   assert.doesNotMatch(note, /현장 조건\(손님 말\):[^/]*전기/, '지난 전기 원문이 현장 조건 경고로 남지 않음');
-  assert.match(r.reply, /10곳은 전기 사용이 가능하다고 하셨어요\. 나머지 25곳은 전기 사용 여부와 발전기 필요 여부·비용을 담당자가 확인/);
+  assert.match(r.reply, /10곳은 전기 사용이 가능하다고 하셨어요\. 나머지 25곳은 전기 사용 여부를 담당자가 확인하며, 전기 사용이 어려운 장소는 발전기 비용이 추가될 수 있어요\(예상 금액 미포함\)/);
   assert.match(r.reply, /35곳 기준 \*\*약 26,600,000원/, '금액은 기존 계산 그대로');
 });
 
@@ -106,4 +106,53 @@ test('#262 A5 날짜가 여러 개면 여러 날짜(보드 확인), 연락 시�
   const s = r.calls.sms[0];
   assert.equal(field(s, '날짜'), '여러 날짜(보드 확인)');
   assert.equal(field(s, '시간'), '확인 필요', '"3시에 전화"는 행사 시간 아님');
+});
+
+test('#293 검수 A6 질문·마감·지난 날짜는 행사 날짜·시간을 바꾸지 않음(0통), 변경 요청만 바꿈', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 13시부터 16시까지 진행해요');
+  const first = await say('연락받을 곳: ' + PHONE);
+  assert.deepEqual([field(first.calls.sms[0], '날짜'), field(first.calls.sms[0], '시간')], ['12/24', '13:00~16:00'], '말한 범위는 그대로');
+  for (const q of ['오후 3시에도 가능한가요?', '12월 20일까지 답 주세요', '결제는 12월 31일까지 하면 되나요?', '작년 12월 10일에도 했었어요']) {
+    const r = await say(q);
+    assert.equal(r.calls.sms.length, 0, `0통: ${q}`);
+  }
+  const moved = await say('시간을 오후 2시로 변경해 주세요');
+  assert.equal(moved.calls.sms.length, 1);
+  assert.deepEqual([field(moved.calls.sms[0], '날짜'), field(moved.calls.sms[0], '시간')], ['12/24', '14:00'], '날짜 유지, 바꾼 시작 시각만(종료를 만들지 않음)');
+});
+
+test('#293 검수 A7 오전·오후 없는 1~6시와 지난 연도 날짜는 확인 필요', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 2025년 12월 24일 1시 시작');
+  const r = await say('연락받을 곳: ' + PHONE);
+  assert.deepEqual([field(r.calls.sms[0], '날짜'), field(r.calls.sms[0], '시간')], ['확인 필요', '확인 필요']);
+});
+
+test('#293 검수 A8 연락처와 함께 남긴 말: 긴 숫자(계좌 등) 가림, 낱말 안의 "번호"는 그대로', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 견적 요청합니다');
+  const r = await say('시험회사 담당입니다. 계좌번호 110-123-456789 로 입금 예정 ' + PHONE);
+  const memo = leadNote(r).match(/연락처와 함께 남긴 말: [^/]*/)[0];
+  assert.doesNotMatch(memo, /456789|0297/);
+  assert.match(memo, /계좌번호/);
+  assert.match(memo, /숫자 생략/);
+});
+
+test('#293 검수 A9 전기와 진입 높이를 한 마디에 말하면 높이 값은 현장 조건에 남김 / #259 일부 장소 전기 불가 안내', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 견적 요청합니다');
+  await say('지하 주차장이라 전기 안 되고 진입 높이 2.1m예요');
+  const r = await say('연락받을 곳: ' + PHONE);
+  assert.match(leadNote(r), /현장 조건\(손님 말\):[^/]*2\.1m/);
+  const part = await say('전체 35곳 중 5곳은 전기 사용이 불가해요.');
+  assert.match(part.reply, /5곳은 전기 사용이 어렵다고 하셨어요\. 이 장소들은 발전기 비용이 추가될 수 있고\(예상 금액 미포함\), 나머지 30곳/);
+  assert.equal((part.reply.match(/발전기 비용이 추가될 수/g) || []).length, 1, '같은 안내 중복 없음');
+});
+
+test('#293 검수 A10 "오후 1시부터 4시까지"처럼 종료가 시작보다 앞서게 읽히면 종료를 추측하지 않고 시작 시각만', async () => {
+  const say = convo();
+  await say('경기권 35곳 간편세트 200잔씩 12월 24일 오후 1시부터 4시까지 진행해요');
+  const r = await say('연락받을 곳: ' + PHONE);
+  assert.equal(field(r.calls.sms[0], '시간'), '13:00');
 });
