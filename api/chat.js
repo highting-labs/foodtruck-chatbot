@@ -68,8 +68,9 @@ module.exports = async function handler(req, res) {
     const out = await recoverRec(recLeft, sid0);
     if (out.status === 'failed') { if (out.rest) recLeft = sealRec(out.rest, sid0) || recLeft; return 'failed'; }   // 부분 성공이면 남은 행만 다시 맡김
     recLeft = null;
-    if (out.status === 'invalid') await alertFailure('error', { where: '챗봇 접수(알림·시트·상담 기록 모두 실패)', reason: 'recovery_invalid', sessionId: sid0 }).catch(() => {});   // 만료·열쇠 교체 — 맡긴 기록을 잃음
-    if (out.status === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; if (opened) opened.dlv = p; }
+    // 열 수 없는 기록(변조·다른 상담·만료·열쇠 교체)은 조용히 버림 — 인증 없는 요청으로 실제 접수 실패 장애 알림을 울리거나 묻지 못하게(#296 재검수).
+    // 만료로 잃은 기록 알림은 장애 알림 장소 코드를 따로 둘 때(보드 SQL 변경) 추가
+    if (out.status === 'saved' && prevLedger && prevLedger.nb) { const { nb, ...p } = prevLedger; prevLedger = p; if (opened) opened.dlv = p; res.phoneOk = undefined; }   // 복구됐으면 저장 실패 때문에 허용한 대표번호도 거둠
     return out.status;
   };
   // 앞선 접수의 상담 기록 저장이 실패한 대화: 손님이 접수 여부를 물으면 대표번호 연락을 안내해야 하므로 번호를 허용(#290)

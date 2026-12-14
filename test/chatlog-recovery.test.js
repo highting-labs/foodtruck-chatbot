@@ -202,14 +202,15 @@ test('#296 검수 R11 시간 초과는 다시 넣지 않고, 복구 행의 손�
   assert.deepEqual([u1.meta.rk, a1.meta.rk], [u0.meta.rk, u0.meta.rk], '보드가 rk로 중복을 가를 수 있음');
 });
 
-test('#296 검수 R12 나눠 넣다 중간 실패하면 남은 행만 다시 맡김, 열 수 없는 기록은 장애 알림', async () => {
+test('#296 검수 R12 나눠 넣다 중간 실패하면 남은 행만 다시 맡김, 열 수 없는 기록은 조용히 버림(장애 알림 없음)', async () => {
   const { sealRec } = require('../src/chat/log-recovery.js');
   const six = Array.from({ length: 6 }, (_, i) => ({ session_id: SID, role: i % 2 ? 'assistant' : 'user', content: '행' + i, meta: { rk: 'r' + (i >> 1) }, page: 'test' }));
   const r = await run({ recover: true, state: { rec: sealRec(six, SID) } }, { board: ['ok', 'fail'] });
   assert.equal(r.recovered, false);
   assert.deepEqual(openRec(r.state.rec, SID).rows.map((x) => x.content), ['행4', '행5'], '이미 넣은 4행은 빼고 남은 2행만');
   const bad = await run({ recover: true, state: { rec: 'AAAA' + sealRec(six, SID).slice(4) } });
-  assert.ok(bad.calls.ops.length > 0, '맡긴 기록을 잃으면 장애 알림');
+  assert.equal(bad.calls.ops.length, 0, '엉터리 기록으로 실제 접수 실패 장애 알림을 울리지 못함');
+  assert.equal(bad.calls.saved.length, 0);
 });
 
 test('#296 검수 R13 화면: 새로 시작해도 맡긴 기록은 예전 상담 번호로 따로 남겨 다시 저장', async () => {
