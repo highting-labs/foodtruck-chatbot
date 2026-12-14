@@ -14,7 +14,7 @@ const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, LEAD_FAIL, URGENT_CONTACT, fixNoLeadReply, boardRequired } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
-const { stripCasePhotos, wrapCaseFor } = require('./case-photos.js');
+const { stripCasePhotos, wrapCaseFor, dropPhotoPointers, WRAP_CASE_MARK } = require('./case-photos.js');
 const menuSource = require('../menu/menu-source.js');   // 시험에서 바꿔 끼울 수 있게 모듈째로
 
 // 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
@@ -173,7 +173,9 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
       if (wc) {
         let body = reply, tail = '';
         if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }
-        reply = [body, wc, tail].filter(Boolean).join('\n\n'); meta.wrapCase = true;
+        const pics = wc.includes(WRAP_CASE_MARK);
+        if (pics) body = dropPhotoPointers(body);   // 사진은 아래에 붙으니 '위에 있는 사진' 같은 문장은 뺌
+        reply = [body, wc, tail].filter(Boolean).join('\n\n'); if (pics) meta.wrapCase = true; if (/아직 준비 중/.test(wc)) meta.casePhotoNote = true;
       }
       // 담당 매니저 연락처·소개서 링크(운영 설정에 있을 때만) — 한 대화에 한 번
       const pb = popupBlock(lang);

@@ -87,6 +87,44 @@ test('#135: 기업 렌탈 상담에서 랩핑을 처음 말하면 랩핑 사례 
   assert.equal(imgs(en.reply, 'wrap'), 0, en.reply);
 });
 
+test('#257 GPT 검수 P6: 사진 유형 구분 — 브랜딩 위치·스탠바이미 사진 요청에 랩핑 사례를 붙이지 않고 담당 매니저 안내, "사진"만으로는 붙이지 않음, 명시 요청·재요청·동시 요청은 그대로', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요. 성수동에서 12월 27일 하루예요.'), A('판매하실 제품과 필요한 설비를 알려 주시겠어요?')];
+  const ask = (t, reply = '판매하실 제품을 알려 주시겠어요?') => run({ messages: [...open, U(t)], state: st, script: [text(reply)] });
+  const loc = await ask('브랜딩 위치 사진 있어요?');
+  assert.equal(imgs(loc.reply, 'wrap'), 0, loc.reply);
+  assert.match(loc.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
+  assert.match(loc.reply, /담당 매니저가 안내/);
+  const sb = await ask('스탠바이미로 영상 튼 사진 볼 수 있어요?');
+  assert.equal(imgs(sb.reply, 'wrap'), 0, sb.reply);
+  assert.match(sb.reply, /스탠바이미\(영상\) 진행 사진은 아직 준비 중/);
+  const bare = await ask('사진 있어요?');
+  assert.equal(imgs(bare.reply, 'wrap'), 0, bare.reply);
+  const wrapLoc = await ask('랩핑 위치 사진 있어요?');
+  assert.equal(imgs(wrapLoc.reply, 'wrap'), 0, wrapLoc.reply);   // 위치를 묻는 말이면 랩핑 첫 언급이어도 사례를 위치 사진처럼 쓰지 않음
+  assert.match(wrapLoc.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
+  const wrap = await ask('랩핑 사례 사진 보여 주세요');
+  assert.equal(imgs(wrap.reply, 'wrap'), 2, wrap.reply);
+  const both = await ask('랩핑 사례랑 브랜딩 위치 사진, 스탠바이미 사진 다 보여 주세요');
+  assert.equal(imgs(both.reply, 'wrap'), 2, both.reply);
+  assert.match(both.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
+  assert.match(both.reply, /스탠바이미\(영상\) 진행 사진은 아직 준비 중/);
+  assert.equal((both.reply.match(/아직 준비 중/g) || []).length, 2);
+});
+
+test('#257 GPT 검수 P3: 사례 사진을 다시 붙일 때 "위에 있는 사진"처럼 실제 위치와 어긋나는 문장은 뺌, 중복 노출 방지는 그대로', async () => {
+  const st = { type: 'rental_event' };
+  const first = await run({ messages: [U('브랜드 팝업으로 푸드트럭 렌탈하고 싶어요. 랩핑도 가능한가요?')], state: st, script: [text('네, 랩핑은 비용이 따로 들어요.')] });
+  const r = await run({ messages: [U('브랜드 팝업으로 푸드트럭 렌탈하고 싶어요. 랩핑도 가능한가요?'), A(first.reply), U('사례 다시 보여 주세요')], state: st,
+    script: [text('랩핑 사례는 앞서 보내드린 랩핑 차량 사진도 위에 함께 있으니 참고해 주세요. 행사 날짜를 알려 주시겠어요?')] });
+  assert.equal(imgs(r.reply, 'wrap'), 2, r.reply);
+  assert.doesNotMatch(r.reply, /위에 함께 있으니/);
+  assert.match(r.reply, /행사 날짜를 알려 주시겠어요/);
+  const indoor = await run({ messages: [U('실내부스 사례 사진 다시 보여 주세요')], state: { type: 'catering' }, script: [text('위에 보내 드린 실내 사진을 참고해 주세요. 인원은 몇 분인가요?')] });
+  assert.equal(imgs(indoor.reply, 'indoor'), 2, indoor.reply);
+  assert.doesNotMatch(indoor.reply, /위에 보내 드린/);
+});
+
 test('사례 사진 파일: 채팅·확대용이 모두 있고, 파일 이름에 고객사 이름이 없고, 촬영 정보(EXIF)가 없음', () => {
   const dir = path.join(__dirname, '..', 'images', 'cases');
   const files = fs.readdirSync(dir).sort();
