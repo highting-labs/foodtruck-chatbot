@@ -83,6 +83,8 @@ const EXTRA_KEY = [
  */
 async function calculateQuote({ milkDrinks = [], items = [], region = "", eventDate = "", startTime = "", endTime = "", serviceHours: hoursIn, powerAvailable, venueStatus, sideBanners, extras = [], offMenu = "", topUpAgreed = false, ownGenerator = false, userTexts = [] }) {
   const data = await getMenuData();
+  // 계약 경로에서 메뉴판을 새로 읽지 못해 직전 값·사본으로 동작 중이면(data.commitBlocked) 신규 금액을 확약하지 않고 담당자 확인으로(이슈 #238). 기본 경로에는 이 표시가 없어 아무 영향 없음
+  if (data.commitBlocked) return { status: 'menu_unverified', source: data.source, message: '[봇에게] 지금 메뉴판 최신 값을 확인하지 못했어요. 금액을 계산하거나 말하지 말고 "메뉴판을 다시 확인해서 담당자가 금액을 안내드려요"라고 답하세요. 연락처가 있으면 손님이 말한 메뉴·수량을 note에 담아 submit_lead로 접수하세요.' };
   // 배식 시간 길이: 손님이 끝 시각을 말했으면 시작~끝이 우선(10~19시 = 9시간, 자정 넘김 포함), 아니면 말한 길이, 둘 다 없으면 기본 3시간(이슈 #86)
   const spanHours = startTime && endTime ? hoursBetween(startTime, endTime) : 0;
   const serviceHours = spanHours || (Number(hoursIn) > 0 ? Number(hoursIn) : RULES.BASE_HOURS);

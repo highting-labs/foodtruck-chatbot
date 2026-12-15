@@ -134,18 +134,22 @@ async function fetchLive() {
 }
 
 // 메뉴판 읽기 (5분 캐시 → 실패하면 직전 값 → 그것도 없으면 사본)
+// 계약 경로(MENU_SOURCE=contract)에서만: 읽기 실패로 직전 값·사본을 쓰는 동안은 source를 'stale'·'snapshot'으로 밝히고 commitBlocked=true를 붙임
+// → 신규 금액 확약을 막는 연결은 quote-engine.js calculateQuote 한 곳(기본 경로는 이 표시가 전혀 붙지 않음)
 async function getMenuData() {
   if (cache && Date.now() - cachedAt < TTL_MS) return cache;
+  const contractMode = process.env.MENU_SOURCE === 'contract';
   try {
     const live = await fetchLive();
-    if (live.meta && live.meta.content_hash && cache && cache.content_hash === live.meta.content_hash) {
-      cache.revision = live.meta.revision; cachedAt = Date.now();   // 내용이 같으면(content_hash 동일) 다시 만들지 않고 캐시 유지 — revision만 갱신
-    } else {
-      cache = build(live.rows, 'live'); cachedAt = Date.now();
-      if (live.meta) { if (live.meta.revision != null) cache.revision = live.meta.revision; if (live.meta.content_hash != null) cache.content_hash = live.meta.content_hash; }   // 기록만 함(캐시 검증 설계용)
-    }
+    cache = build(live.rows, 'live'); cachedAt = Date.now();
+    if (live.meta) { if (live.meta.revision != null) cache.revision = live.meta.revision; if (live.meta.content_hash != null) cache.content_hash = live.meta.content_hash; }   // 추적용 기록만(캐시 재사용 근거로 쓰지 않음)
   } catch (e) {
-    if (!cache) { const snap = require('./menu-snapshot.json'); cache = build(snap.rows || [], 'snapshot'); cachedAt = Date.now() - TTL_MS + 30000; }  // 30초 뒤 다시 시도
+    if (!cache) {
+      const snap = require('./menu-snapshot.json'); cache = build(snap.rows || [], 'snapshot'); cachedAt = Date.now() - TTL_MS + 30000;   // 30초 뒤 다시 시도
+      if (contractMode) cache.commitBlocked = true;
+    } else if (contractMode) {
+      return Object.assign({}, cache, { source: cache.source === 'snapshot' ? 'snapshot' : 'stale', commitBlocked: true });   // 캐시 자체는 그대로 둠(다음 읽기가 성공하면 새로 만듦)
+    }
   }
   return cache;
 }

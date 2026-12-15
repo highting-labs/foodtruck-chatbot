@@ -60,7 +60,7 @@ function load(source) {
   if (source) process.env.MENU_SOURCE = source; else delete process.env.MENU_SOURCE;
   return { ms: require('../src/menu/menu-source.js'), engine: require('../src/quote/quote-engine.js'), adapter: require('../src/menu/menu-contract-adapter.js') };
 }
-const strip = (d) => { const c = { ...d }; delete c.at; delete c.revision; delete c.content_hash; return c; };
+const strip = (d) => { const c = { ...d }; delete c.at; delete c.revision; delete c.content_hash; delete c.commitBlocked; return c; };
 const A = () => load(null), B = () => load('contract');
 
 test('A(기본)·B(계약) 메뉴 데이터 동일: menus(순서·이름·가격·cat·min·spec·note)·cats·extras·travel·fees·feeNotes', async () => {
@@ -112,16 +112,16 @@ test('경계: 세트 구성 비고(클래식 15종+ 포함)가 동일하고 하�
   assert.deepStrictEqual(db.menus.map((m) => m.note), da.menus.map((m) => m.note));
 });
 
-test('미정 가격 ≠ 0원: 미정은 null + ask_staff(0이 되지 않음), 확정 0원만 0', () => {
+test('미정 가격·확정 0원: 모두 null + ask_staff(0원이 되지 않음)', () => {
   const { contractToRows } = B().adapter;
-  const base = { schema_version: 1, fees: [] };
+  const base = { schema_version: 1, fees: CONTRACT.fees };
   const mk = (o) => ({ menu_code: 'X', group_code: 'X', name: '시험 메뉴', category: '간식류', scope: 'basic', price: null, price_status: 'fixed', price_unit: '인', serving: { quantity: 1, unit: '인' }, min_servings: 50, season: 'all', composition: null, aliases: [], sort_order: 1, ...o });
   const row = (o) => contractToRows({ ...base, menus: [mk(o)] })[0];
   assert.deepStrictEqual([row({ price: null, price_status: 'ask_staff' }).unit_price, row({ price: null, price_status: 'ask_staff' }).price_status], [null, 'ask_staff']);
   assert.equal(row({ price: 0, price_status: 'ask_staff' }).unit_price, null);   // 미정인데 0이 실려 와도 0원이 아님
   assert.equal(row({ price: 5000, price_status: 'request' }).unit_price, null);
-  assert.equal(row({ price: 0, price_status: 'fixed' }).unit_price, 0);   // 진짜 0원
-  assert.equal(row({ price: 0, price_status: 'fixed' }).price_status, 'fixed');
+  assert.equal(row({ price: 0, price_status: 'fixed' }).unit_price, null);   // 확정 0원: 승인된 정책이 없어 신규 자동 견적에서 제외(ask_staff로 취급, 0원으로 계산하지 않음)
+  assert.equal(row({ price: 0, price_status: 'fixed' }).price_status, 'ask_staff');
   assert.equal(row({ price: 7000, price_status: 'fixed', scope: 'request' }).unit_price, null);   // 요청 메뉴 가격은 쓰지 않음
   assert.equal(row({ price: 7000, price_status: 'fixed' }).unit_price, 7000);
 });
@@ -205,13 +205,15 @@ for (const f of FAILS) {
     assert.equal(b.source, 'snapshot'); assert.equal(a.source, 'snapshot');
     assert.deepStrictEqual(strip(b), strip(a));
     assert.ok(!('revision' in b));
+    assert.equal(b.commitBlocked, true); assert.ok(!('commitBlocked' in a));   // 계약 경로 사본에만 확약 차단 표시, 기본 경로에는 없음
   });
   test(`폴백(${f}): 직전 캐시가 있으면 그 값을 유지`, { timeout: 15000 }, async () => {
     const { ms } = B(); const first = await ms.getMenuData();
     assert.equal(first.source, 'live');
     net.contract = f; skew = 6 * 60 * 1000;   // 5분 TTL 만료
     const again = await ms.getMenuData();
-    assert.strictEqual(again, first);
+    assert.deepStrictEqual({ ...again, source: 'live', commitBlocked: undefined }, { ...first, commitBlocked: undefined });   // 내용은 직전 캐시 그대로
+    assert.equal(again.source, 'stale'); assert.equal(again.commitBlocked, true); assert.ok(!('commitBlocked' in first));
     assert.equal(again.revision, 7);
   });
 }
@@ -221,21 +223,21 @@ test('폴백: 계약 주소 미설정이면 읽기 실패로 보고 사본으로
   try { const d = await B().ms.getMenuData(); assert.equal(d.source, 'snapshot'); assert.deepStrictEqual(net.calls, []); } finally { process.env.MENU_CONTRACT_URL = keep; }
 });
 
-test('방어: 알 수 없는 fee_code·숫자가 아닌 가격은 그 줄만 건너뛰고 경고, 나머지는 그대로', () => {
+test('방어: 알 수 없는 fee_code는 그 줄만 경고하고 건너뜀 / 숫자가 아닌 필수 가격은 계약 전체 실패(줄만 빼고 live로 처리하지 않음)', async () => {
   const { contractToRows } = B().adapter;
   const warns = []; const realWarn = console.warn; console.warn = (...a) => warns.push(a.join(' '));
   try {
-    const c = clone(CONTRACT);
-    c.fees.push({ fee_code: 'mystery', name: '모르는 비용', unit: '건', price: 1000 });
-    c.fees.push({ fee_code: 'gen', name: '자가발전기 대여(중복)', unit: '대', price: 'abc' });
-    c.menus.push({ ...c.menus[0], name: '숫자 아님 메뉴', price: '5,000원', price_status: 'fixed', sort_order: 99999 });
-    c.menus.push({ ...c.menus[0], name: '음수 메뉴', price: -1, price_status: 'fixed', sort_order: 99999 });
-    const rows = contractToRows(c);
-    const base = contractToRows(CONTRACT);
-    assert.deepStrictEqual(rows, base);
-    assert.equal(warns.length, 4);
-    assert.ok(warns.some((w) => /mystery/.test(w)));
+    const c = clone(CONTRACT); c.fees.push({ fee_code: 'mystery', name: '모르는 비용', unit: '건', price: 1000 });
+    assert.deepStrictEqual(contractToRows(c), contractToRows(CONTRACT));
+    assert.equal(warns.length, 1); assert.ok(/mystery/.test(warns[0]));
   } finally { console.warn = realWarn; }
+  const withMenu = (o) => { const c = clone(CONTRACT); c.menus.push({ ...c.menus.find((m) => m.scope === 'basic'), menu_code: 'T-NEW', name: '숫자 이상 메뉴', ...o }); return c; };
+  for (const c of [withMenu({ price: '5,000원', price_status: 'fixed' }), withMenu({ price: -1, price_status: 'fixed' }), withMenu({ price: null, price_status: 'fixed' })]) assert.throws(() => contractToRows(c), /메뉴 계약 오류/);
+  const badFee = clone(CONTRACT); badFee.fees.find((x) => x.fee_code === 'gen').price = 'abc';
+  assert.throws(() => contractToRows(badFee), /비용/);
+  net.contractBody = badFee;
+  const d = await B().ms.getMenuData();   // 전체 실패 → 사본·확약 차단(정상 live가 아님)
+  assert.equal(d.source, 'snapshot'); assert.equal(d.commitBlocked, true);
 });
 
 test('검증: 형식이 틀린 계약은 throw(호출 쪽이 폴백)', () => {
@@ -245,16 +247,13 @@ test('검증: 형식이 틀린 계약은 throw(호출 쪽이 폴백)', () => {
   }
 });
 
-test('캐시: content_hash가 같으면 다시 만들지 않고 캐시 재사용(revision만 갱신), 다르면 새로 만듦', async () => {
+test('revision·content_hash는 기록만 함: 해시가 같아도 캐시를 재사용하지 않고 새로 읽어 만듦', async () => {
   const { ms } = B(); const first = await ms.getMenuData();
-  net.contractBody = { ...clone(CONTRACT), revision: 8 }; skew = 6 * 60 * 1000;
-  const same = await ms.getMenuData();
-  assert.strictEqual(same, first); assert.equal(same.revision, 8);
-  const c = clone(CONTRACT); c.revision = 9; c.content_hash = 'hash-b'; c.menus.find((m) => m.name === '츄러스(30cm)').price = 3100;
-  net.contractBody = c; skew = 12 * 60 * 1000;
-  const changed = await ms.getMenuData();
-  assert.notStrictEqual(changed, first); assert.equal(changed.content_hash, 'hash-b');
-  assert.equal(changed.menus.find((m) => m.name === '츄러스(30cm)').price, 3100);
+  const c = clone(CONTRACT); c.revision = 8; c.menus.find((m) => m.name === '츄러스(30cm)').price = 3100;   // 해시는 그대로(신뢰 근거로 쓰지 않음을 확인)
+  net.contractBody = c; skew = 6 * 60 * 1000;
+  const next = await ms.getMenuData();
+  assert.notStrictEqual(next, first); assert.equal(next.revision, 8); assert.equal(next.content_hash, 'hash-a');
+  assert.equal(next.menus.find((m) => m.name === '츄러스(30cm)').price, 3100);
 });
 
 test('과거 견적 결과는 메뉴 데이터가 바뀌어도 다시 계산되지 않음(계산은 입력만 보는 순수 함수, 어댑터는 저장된 견적·입력 계약을 바꾸지 않음)', async () => {
