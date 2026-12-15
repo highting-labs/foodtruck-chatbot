@@ -218,3 +218,17 @@ test('#247 서버가 확인한 예외만 대표번호 허용: 대화 길이 초�
     assert.match(lim.reply, /1877-6901/);
   } finally { process.env.RL_OFF = keep.off; rl.LIMITS.chat.perMin = keep.min; }
 });
+
+test('12-15 옛 대표번호 재노출 방지: 이전 대화의 옛 010 대표번호(매니저·회사 번호 아님)를 모델이 다시 옮겨도 손님에게 나가지 않음, 손님이 남긴 번호 되읽기는 유지', async () => {
+  const OLD = '010-0000-0911';
+  const old = `대표번호 ${OLD} / 1877-6901로 전화 주시면 돼요.`;
+  assert.doesNotMatch(cc.dropStaleCompanyPhone(`일정 알려 주세요. ${old}`), /0911/);
+  assert.equal(cc.dropStaleCompanyPhone('남겨 주신 010-5555-0101로 연락드릴게요.'), '남겨 주신 010-5555-0101로 연락드릴게요.');   // 이름표 없는 손님 번호는 그대로
+  assert.equal(cc.dropStaleCompanyPhone(`대표번호 ${BOTH}로 전화 주시면 돼요.`), `대표번호 ${BOTH}로 전화 주시면 돼요.`);
+  const r = await run({ messages: [{ role: 'user', content: '전화로 상담하고 싶어요' }, { role: 'assistant', content: old }, { role: 'user', content: '그 번호 다시 알려 주세요' }], script: [text(old)] });
+  assert.doesNotMatch(r.reply, /0911/);
+  assert.match(r.reply, /대표번호 \*\*010-2482-6901 \/ 1877-6901\*\*로 전화 주시면 돼요\./);
+  assert.doesNotMatch(JSON.stringify(r.calls.model[0].messages), /0911/);   // 모델에 보내는 이전 대화에서도 뺌
+  const mine = await run({ messages: [{ role: 'user', content: '제 번호는 010-5555-0101이에요' }], script: [text('남겨 주신 010-5555-0101로 연락드릴게요.')] });
+  assert.match(mine.reply, /010-5555-0101/);
+});

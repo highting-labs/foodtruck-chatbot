@@ -26,6 +26,19 @@ function companyPhoneRe(env = process.env, flags = '') {
   return new RegExp(companyPhones(env).map((p) => p.replace(/-/g, '[-\\s]?')).join('|'), flags);
 }
 
+// 옛 대표번호 재노출 방지(12-14): "대표번호" 이름표가 붙은 문장에 회사 번호가 아닌 번호가 있으면 그 문장을 뺌.
+// 이전 대화에 옛 모바일 대표번호(매니저 번호였을 수 있음)가 남아 모델이 다시 옮기는 경우를 막음 — 이름표 없는 문장(손님이 남긴 자기 번호를 되읽는 말)은 건드리지 않음
+const LABELED = /대표\s?번호|회사\s?번호|main number|call (?:us|our)/i;
+function dropStaleCompanyPhone(text, { english = false, env = process.env } = {}) {
+  const s = String(text || '');
+  const co = new Set(companyPhones(env).map(digits));
+  const stale = (x) => LABELED.test(x) && phoneDigits(x).some((d) => !co.has(d));
+  if (!s.split('\n').some((l) => stale(l))) return s;
+  const out = s.split('\n').map((l) => (!stale(l) ? l : l.split(/(?<=[.?!])\s+/).filter((x) => !stale(x)).join(' ').trim() || null))
+    .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return out || NO_PHONE_FALLBACK[english ? 'en' : 'ko'];
+}
+
 const PHONE_TEXT = phoneText();   // 배포마다 고정(환경변수는 실행 중 바뀌지 않음)
 const COMPANY_PHONE_RE = companyPhoneRe();
 
@@ -63,4 +76,4 @@ function unifyPhone(reply, { allowed = false, asked = false, english = false, en
   return out;
 }
 
-module.exports = { LANDLINE, MOBILE, companyMobile, companyPhones, phoneText, isCompanyPhone, companyPhoneRe, PHONE_TEXT, COMPANY_PHONE_RE, normPhone, phoneDigits, phoneLine, unifyPhone };
+module.exports = { dropStaleCompanyPhone, LANDLINE, MOBILE, companyMobile, companyPhones, phoneText, isCompanyPhone, companyPhoneRe, PHONE_TEXT, COMPANY_PHONE_RE, normPhone, phoneDigits, phoneLine, unifyPhone };

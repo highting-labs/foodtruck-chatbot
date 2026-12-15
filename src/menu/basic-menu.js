@@ -39,5 +39,11 @@ const BASIC_MENU = [
 const key = (s) => String(s || '').normalize('NFC').replace(/\s+/g, '');
 const BASIC_KEYS = new Set(BASIC_MENU.map(key));
 const isBasic = (name) => BASIC_KEYS.has(key(name));
+// 기본 메뉴의 개수별 줄("미니붕어빵(2ea)" — 기본은 미니붕어빵(5ea)): 추가 요청 메뉴가 아니라 개수 비례 단가(src/quote/portion-price.js)로 계산하는 같은 메뉴
+// 추가 요청 메뉴로 올리면 "담당자 확인"으로 안내되어 계산 도구가 불리지 않음(12-15 실제 모델 시험)
+const PURE_EA = /^[^()]+\(\s*\d+\s*ea\s*\)$/i;   // "이름(Nea)" 모양만 — 구성품·국물이 붙은 "어묵(2ea+국물)"·"어떡 세트(어묵2ea, 물떡1ea)"는 제외
+const baseKey = (s) => key(s).replace(/\(.*$/, '');
+const EA_BASE_KEYS = new Set(BASIC_MENU.filter((n) => PURE_EA.test(key(n))).map(baseKey));
+const isEaVariantOfBasic = (name) => PURE_EA.test(key(name)) && EA_BASE_KEYS.has(baseKey(name));
 
-module.exports = { BASIC_MENU, isBasic };
+module.exports = { BASIC_MENU, isBasic, isEaVariantOfBasic };

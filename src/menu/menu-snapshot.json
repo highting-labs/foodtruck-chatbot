@@ -488,6 +488,15 @@
 "sort_order": 480
 },
 {
+"category": "겨울간식",
+"name": "일반붕어빵 (2ea)",
+"spec": "인",
+"unit_price": 3000,
+"type": "menu",
+"note": null,
+"sort_order": 481
+},
+{
 "category": "식사-덮밥류",
 "name": "제육 덮밥",
 "spec": "인",

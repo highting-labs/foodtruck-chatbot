@@ -73,7 +73,7 @@ const NOT_SOLD = /^떡어세트/;
 // 사본(snapshot)의 예전 묶음 줄 이름에서 떡어를 뺀 표시 이름(가격·기본 메뉴 판정은 원래 이름 기준) — 모델·후보에 떡어가 보이지 않게
 const LEGACY_NAME = { '분식 2종(떡튀/떡순/떡어)': '분식 2종(떡튀/떡순)' };
 const norm = s => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
-const { isBasic } = require('./basic-menu.js');
+const { isBasic, isEaVariantOfBasic } = require('./basic-menu.js');
 
 // 커피 세트 4건의 구성 — 사무실 기본 구성(2026-11-27). 보드 DB 비고는 예전 구성이라, 이 4건만 여기 것으로 안내한다(가격·이름은 보드 DB 그대로).
 // 구성이 바뀌면 여기를 고친다. 모양은 "하절기: A / 동절기: B"(seasonNote가 지금 계절 것만 고름).
@@ -184,7 +184,8 @@ function menuPromptText(data) {
     lines.push(ms.map(m => `${m.name} ${won(m.price)}${m.note ? ` (구성: ${seasonNote(m.note)})` : ''}`).join(', '));   // 계절 고른 구성만 → 봇이 계절 헷갈리지 않게
   }
   // 고구마라떼 단품(보드 ID219): 12-04 실무 정정으로 신규 공개·추천 제외 — 메뉴판 글에서 빼고, 손님이 먼저 물으면 계속 추가 요청 메뉴(담당자 확인)로
-  const listed = (data.extras || []).filter((m) => !HIDDEN_EXTRAS.has(norm(m.name)));
+  // 기본 메뉴의 개수별 보드 줄(미니붕어빵 2ea 등)은 글에서 뺌 — "담당자 확인" 목록에 오르면 모델이 계산 도구를 안 부름(12-15 실제 모델 시험). 계산은 개수 비례 단가로
+  const listed = (data.extras || []).filter((m) => !HIDDEN_EXTRAS.has(norm(m.name)) && !isEaVariantOfBasic(m.name));
   if (listed.length) {
     lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
   }
