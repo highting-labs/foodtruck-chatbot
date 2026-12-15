@@ -1,52 +1,52 @@
+// test/quick-review.test.js — 간편견적 추가 선택(좌·우 현수막·X배너·스티커) 강조(#314). 고객용 확인 창은 보류(12-15 사용자 정정) — 접수 절차는 기존 그대로
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const source = html.split('// [quick-review:start]')[1].split('// [quick-review:end]')[0];
-const q = {contact:{name:'시험 담당자',phone:'010-5555-0199'}, items:[{name:'커피',qty:300}], region:'서울·경기남부',loc:'미정',elecOk:false,startH:22,endH:1,sides:{좌:true,우:false},xbannerQty:2,stickerBundles:1,sectorQty:0,monitorQty:1,offMenu:'별도 음료',inquiry:'<문의>'};
-const load = (document, window = {}) => new Function('document','window','won',source+'\nreturn {quickReviewRows,confirmQuickReview};')(document,window,n=>n+'원');
+const css = html.split('<style>')[1].split('</style>')[0];
 
-test('견적 확인 창은 실제 신청 데이터·다음 날 배식·추가 옵션·조정 수량을 표시', () => {
-  const {quickReviewRows}=load({});
-  const rows=Object.fromEntries(quickReviewRows(q,['최소 수량 조정'],'시험 주소'));
-  assert.equal(rows['메뉴·수량'],'커피 300인분');
-  assert.equal(rows['배식 시간'],'22:00 ~ 다음 날 01:00');
-  assert.equal(rows['기본 현수막'],'상단·중앙 (서비스)');
-  assert.equal(rows['추가 제작 현수막'],'좌측');
-  assert.equal(rows['추가 옵션'],'X배너 2개\n컵홀더 스티커 1000장\n스탠바이미 1대');
-  assert.equal(rows['연락처'],q.contact.phone);
-  assert.equal(rows['문의사항'],'<문의>');
-  assert.match(rows['상세 장소 (추가 제출)'],/최초 요청에는 포함되지 않/);
-  assert.equal(rows['자동 조정 안내'],'최소 수량 조정');
+test('화면 안 스크립트는 브라우저에서 구문 오류가 없음(컴파일만, 실행 안 함)', () => {
+  const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(blocks.length > 0);
+  blocks.forEach((code, i) => assert.doesNotThrow(() => new Function(code), `script #${i}`));
 });
 
-test('확인 창은 확인만 승인하고 수정 및 Esc 종료는 취소', async () => {
-  function node(){return {children:[],textContent:'',replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}}}
-  const fields=node(),total=node();
-  let close,shown=0;
-  const dialog={returnValue:'',addEventListener(name,fn,opts){assert.equal(name,'close');assert.equal(opts.once,true);close=fn},showModal(){shown++}};
-  const d={getElementById(id){return {quickReview:dialog,quickReviewFields:fields,quickReviewTotal:total}[id]},createElement:node,createTextNode:t=>({textContent:t})};
-  const {confirmQuickReview}=load(d);
-  for(const value of ['cancel','','confirm']){
-    const p=confirmQuickReview(q,{subtotal:1000000},true,[],'');
-    assert.equal(dialog.returnValue,'');
-    dialog.returnValue=value;close();
-    assert.equal(await p,value==='confirm');
-  }
-  assert.equal(shown,3);
-  assert.equal(total.children[1].textContent,'1000000원');
-  const p=confirmQuickReview(q,{subtotal:1000000},false,[],'');dialog.returnValue='cancel';close();await p;
-  assert.equal(total.children[1].textContent,'담당자 확인 후 금액 안내');
+test('추가 선택만 불투명 #003892 + 흰 글씨, 기본 제공(상단·중앙)은 locked로 제외', () => {
+  assert.match(css, /\.zonebtn\.on:not\(\.locked\)\{background:#003892;[^}]*color:#fff/);
+  assert.match(css, /\.poschip\.on:not\(\.locked\)\{background:#003892;[^}]*color:#fff/);
+  assert.equal((html.match(/class="zonebtn on locked"/g) || []).length, 2);
+  for (const label of ['좌측 선택', '우측 선택', 'X배너 선택', '스티커 선택']) assert.match(html, new RegExp(`aria-pressed="false" data-selected-label="${label}"`));
 });
 
-test('확인 승인 전 본견적 전송 금지, 추가 선택만 불투명 강조', () => {
-  const handler=html.split("document.getElementById('calc').onclick=async()=>{")[1].split('</script>')[0];
-  const guard=handler.indexOf('if(!approved) return;');
-  assert.ok(guard>handler.indexOf('await confirmQuickReview'));
-  for(const send of ['sendOwnerAlert(', 'quickFlow(']) assert.ok(handler.indexOf(send)>guard,send);
-  assert.match(html,/\.zonebtn\.on:not\(\.locked\)\{background:#003892/);
-  assert.match(html,/\.poschip\.on:not\(\.locked\)\{background:#003892/);
-  assert.match(html,/class="zonebtn on locked"/);
-  assert.match(html,/aria-pressed="false" data-selected-label="좌측 선택"/);
+test('강조 규칙은 기존 .zonebtn.zlight.on·.poschip.on 뒤에 있어야 X배너·스티커에도 적용됨(같은 우선순위면 뒤가 이김)', () => {
+  const at = (s) => css.indexOf(s);
+  assert.ok(at('.zonebtn.on:not(.locked){') > at('.zonebtn.zlight.on{'));
+  assert.ok(at('.poschip.on:not(.locked){') > at('.poschip.on{'));
+});
+
+test('사진 존 ↔ 하단 버튼·체크박스 양방향 동기화와 선택 해제(aria-pressed 포함)', () => {
+  const els = {};
+  const mk = (key) => (els[key] = { on: false, pressed: 'false', classList: { toggle(c, v) { els[key].on = v; } }, setAttribute(k, v) { if (k === 'aria-pressed') els[key].pressed = v; } });
+  const zoneL = mk('zoneL'), chipL = mk('chipL'), zoneX = mk('zoneX');
+  const cb = { checked: false, listeners: [], addEventListener(n, f) { this.listeners.push(f); }, dispatchEvent() { this.listeners.forEach((f) => f()); } };
+  const document = {
+    querySelectorAll: (sel) => (sel.includes('data-face="좌"') ? [zoneL, chipL] : sel.includes('data-opt="xbanner"') ? [zoneX] : []),
+    getElementById: (id) => (id === 'xbanner' ? cb : null),
+  };
+  const script = html.slice(html.indexOf('const faceState='), html.indexOf('// 옵션 이름 글자를'));
+  const api = new Function('document', 'Event', script + '\nreturn {toggleFace,toggleOpt,faceState};')(document, function Event() {});
+  api.toggleFace('좌');
+  assert.deepEqual([zoneL.on, chipL.on, zoneL.pressed, chipL.pressed], [true, true, 'true', 'true']);
+  api.toggleFace('좌');
+  assert.deepEqual([zoneL.on, chipL.on, chipL.pressed], [false, false, 'false']);
+  api.toggleOpt('xbanner');   // 사진 존을 누름 → 체크박스도 켜짐
+  assert.deepEqual([cb.checked, zoneX.on, zoneX.pressed], [true, true, 'true']);
+  cb.checked = false; cb.dispatchEvent();   // 하단 체크박스를 끔 → 사진 존도 꺼짐
+  assert.deepEqual([zoneX.on, zoneX.pressed], [false, 'false']);
+});
+
+test('고객용 확인 창 보류: 접수 절차는 기존 그대로(확인 창·대기 없이 견적 확인하기 → 기존 전송)', () => {
+  assert.doesNotMatch(html, /quickReview|confirmQuickReview|<dialog/);
+  assert.match(html, /document\.getElementById\('calc'\)\.onclick=\(\)=>\{/);
 });
