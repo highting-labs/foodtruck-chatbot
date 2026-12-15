@@ -53,7 +53,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
     }
   }
   // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
-  if (!english) reply = fixHanjaGlitch(reply);   // '최소 주문 金액 맞춤'처럼 한글 낱말에 섞인 한자(#306)
+  if (!english) reply = fixHanjaGlitch(reply);   // 모델 출력의 '金액'·'금額'만 '금액'으로(#306)
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);
   reply = withQuoteDetails(reply, redisplay ? [redisplay] : calcs, english, lastUserText);

@@ -33,9 +33,14 @@ test('#306 맞춤 줄 글자 변형(금액 빠짐·붙여 씀)도 가격 줄로 
   assert.ok(keep.includes('모자란 금액만 맞춤으로 더했어요.'));
 });
 
-test('#306 한글 낱말에 붙은 金·額만 한글로, 한자만 쓴 말은 그대로', () => {
+test('#306 금액 표현(金액·금額)만 금액으로, 고객명·업체명 등 다른 한자는 그대로(GPT 검수 #308)', () => {
   assert.equal(fixHanjaGlitch('최소 주문 金액 맞춤'), '최소 주문 금액 맞춤');
   assert.equal(fixHanjaGlitch('총 금額'), '총 금액');
   assert.equal(fixHanjaGlitch('金 한 돈'), '金 한 돈');
   assert.equal(fixHanjaGlitch('합계 700,000원'), '합계 700,000원');
+  // 고객명·업체명·고유명사 보존
+  assert.equal(fixHanjaGlitch('金영희 님, 견적 보내 드려요.'), '金영희 님, 견적 보내 드려요.');
+  assert.equal(fixHanjaGlitch('金성상사 행사 견적이에요.'), '金성상사 행사 견적이에요.');
+  assert.equal(fixHanjaGlitch('대金額 결제'), '대金額 결제');
+  assert.equal(fixHanjaGlitch('행사명: 額자 전시회'), '행사명: 額자 전시회');
 });
