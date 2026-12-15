@@ -108,9 +108,11 @@ test('quick-verify: 최신 확인 못 한 메뉴판(commitBlocked)이면 주문�
   const stale = await toStale(x);
   assert.equal(stale.commitBlocked, true);
   const v = x.qv.verifyQuick(QUICK({ claimedSubtotal: claimed }), stale);
-  assert.equal(v.status, 'review'); assert.equal(v.menu.fresh, false); assert.ok(v.review.some((t) => /메뉴판 최신 확인 필요/.test(t)));
-  const rec = x.qv.buildRecord(v); assert.match(rec.text, /메뉴판 최신 확인 필요/); assert.match(rec.text, /확정 아님/); assert.doesNotMatch(rec.text, /✅ 서버 계산 확인/);
-  assert.match(rec.sheet.note, /메뉴판 최신 확인 필요/); assert.equal(rec.board.quote, null);   // 보드에 확정 견적(calculate_quote)으로 남기지 않음
+  // 오래된 가격으로 새 금액을 계산하지 않음: 계산 결과(calc) 없이 '금액 미확정'(unverifiable)
+  assert.equal(v.status, 'unverifiable'); assert.equal(v.calc, null); assert.equal(v.menu.fresh, false); assert.equal(v.menu.blocked, true);
+  const rec = x.qv.buildRecord(v); assert.match(rec.text, /메뉴판 최신 확인 필요/); assert.match(rec.text, /금액 미확정/); assert.doesNotMatch(rec.text, /✅ 서버 계산 확인|예상금액|\d{3},\d{3}원/);
+  assert.match(rec.sheet.note, /메뉴판 최신 확인 필요/); assert.match(rec.sheet.quote, /금액 미확정/); assert.equal(rec.board.quote, null);   // 보드에 금액·확정 견적(calculate_quote)을 남기지 않음
+  assert.match(rec.board.reply, /금액 미확정/); assert.doesNotMatch(JSON.stringify(rec), /\d{3},\d{3}/);
   // 기본 경로: 같은 입력이면 예전처럼 verified(표시 없음)
   const y = load(null); const d = await y.ms.getMenuData(); assert.ok(!('commitBlocked' in d));
   assert.equal(y.qv.verifyQuick(QUICK({ claimedSubtotal: claimed }), d).status, 'verified');
@@ -126,10 +128,11 @@ test('api/notify: 최신 확인 못 한 메뉴판이면 금액을 확약하지 �
   const claimed = x.qv.verifyQuick(QUICK(), live).calc.subtotal;
   const stale = await toStale(x); assert.ok(stale.commitBlocked);
   const r = await postNotify(x, QUICK({ claimedSubtotal: claimed }));
-  assert.equal(r.code, 200, JSON.stringify(r.body)); assert.equal(r.body.verify, 'review');
+  assert.equal(r.code, 200, JSON.stringify(r.body)); assert.equal(r.body.verify, 'unverifiable');
   assert.equal(net.sms.length, 1); assert.match(net.sms[0], /메뉴판 최신 확인 필요\(금액 미확정\)/); assert.match(net.sms[0], /메뉴: 확인 필요/);
   assert.doesNotMatch(net.sms[0], /\d{3},\d{3}원|합계/);   // 문자에 금액 없음
   assert.ok(net.slack.some((b) => /메뉴판 최신 확인 필요/.test(JSON.stringify(b))) || net.sheet.some((b) => /메뉴판 최신 확인 필요/.test(JSON.stringify(b))));
+  assert.ok(net.sheet.every((b) => /금액 미확정/.test(JSON.stringify(b)) && !/\d{3},\d{3}/.test(JSON.stringify(b))), '시트 기록은 금액 미확정이고 금액 숫자 없음');
   // 기본 경로: 같은 내용이 verified, 문자에 새 줄 없음
   net.contract = 'ok'; skew = 0;
   const y = load(null); const d = await y.ms.getMenuData(); const c2 = y.qv.verifyQuick(QUICK(), d).calc.subtotal;
@@ -204,4 +207,17 @@ test('다회 행사 예상 금액(buildMultiSite): commitBlocked면 새 예상 �
   assert.equal(blocked.status, 'needs_details'); assert.equal(blocked.reason, 'menu_unverified'); assert.equal(blocked.subtotal, undefined);
   const y = load(null); const d = await y.ms.getMenuData();
   assert.equal(buildMultiSite(ctx, d).status, 'estimate');   // 기본 경로 영향 없음
+});
+
+// ── 화면(index.html): 차단 상태에서 금액을 보여 주지 않음(브라우저 확인은 별도 캡처, 여기서는 연결 지점 고정)
+test('index.html: /api/menu의 commitBlocked(=== true)일 때만 금액 표시를 끔 — 옵션 가격·기타비용 글·견적 결과 모두, 기본 경로 응답에는 그 키가 없어 화면 동작 불변', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /MENU_BLOCKED=d\.commitBlocked===true/);
+  assert.match(html, /\$\{MENU_BLOCKED\?'':/);   // 메뉴 옵션 가격
+  assert.match(html, /if\(MENU_BLOCKED\)\{ el\.textContent='확인 중'/);   // 기타비용 글
+  const at = html.indexOf('if(MENU_BLOCKED){\n'.replace('\n', '\r\n')) >= 0 ? html.indexOf('if(MENU_BLOCKED){\r\n') : html.indexOf('if(MENU_BLOCKED){\n');
+  const block = html.slice(at, at + 900);
+  assert.match(block, /메뉴판 최신 확인 중/); assert.match(block, /sendOwnerAlert\(Object\.assign\(\{kind:'quote', sid:quickSid\(\), claimedSubtotal:null\}, quickInput\)\)/);
+  assert.doesNotMatch(block, /won\(|subtotal|예상 금액/);   // 차단 분기에는 금액 표시가 없음
+  assert.ok(html.indexOf('if(MENU_BLOCKED){') < html.indexOf('const R=QuoteCalc.calc('), '금액 계산보다 앞에서 return');
 });

@@ -584,9 +584,10 @@ const feeMan = v => (v%10000===0 ? (v/10000)+'만' : v.toLocaleString('ko-KR')+'
 // 화면 글귀 속 금액(data-fee="gen" 등)을 메뉴판 값으로 채움
 function fillFeeTexts(){
   const F={gen:GEN,overHour:OVER_HOUR,print:XBANNER,sticker:STICKER,sector:SECTOR,monitor:MONITOR};
-  document.querySelectorAll('[data-fee]').forEach(el=>{ const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
+  document.querySelectorAll('[data-fee]').forEach(el=>{ if(MENU_BLOCKED){ el.textContent='확인 중'; return; } const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
 }
 let MENU_READY=false;
+let MENU_BLOCKED=false;   // /api/menu의 commitBlocked(계약 경로에서 메뉴판 최신 값을 못 읽음, 기본 경로에는 없음) — 금액을 보여 주지 않음(이슈 #238)
 let COMPANY_PHONE='010-2482-6901 / 1877-6901';   // 대표번호(이슈 #182, 12-14 확정) — 서버 공통 설정(/api/menu의 phone)으로 바꿈
 async function loadSiteMenu(){
   try{
@@ -595,7 +596,8 @@ async function loadSiteMenu(){
     d.cats.forEach(c=>{ CAT_LABEL[c.c]=c.label; MIN_QTY_BY_CAT[c.c]=c.min; });
     REGION=d.travel||{}; const F=d.fees||{};
     GEN=F.gen||0; OVER_HOUR=F.overHour||0; XBANNER=F.print||0; STICKER=F.sticker||0; SECTOR=F.sector||0; MONITOR=F.monitor||0;
-    MENU_READY=true;
+    MENU_READY=true; MENU_BLOCKED=d.commitBlocked===true;
+    { const old=document.getElementById('menuBlockedNote'); if(old) old.remove(); if(MENU_BLOCKED){ const n=document.createElement('div'); n.id='menuBlockedNote'; n.className='consult'; n.innerHTML='<b>⏳ 메뉴판 최신 확인 중</b>지금 메뉴판의 최신 가격을 확인하지 못해 금액을 표시하지 않아요. 메뉴와 조건을 입력해 요청하시면 금액은 담당자가 확인해 안내드려요.'; const mr=document.getElementById('menuRows'); if(mr&&mr.parentNode) mr.parentNode.insertBefore(n,mr); } }
     // 이미 그려진 메뉴 줄은 고른 메뉴(이름 기준)를 유지한 채 목록만 새로
     document.querySelectorAll('.mrow .msel').forEach(sel=>{ const old=sel.dataset.name||''; sel.innerHTML=menuOptions(); if(old){ const i=MENU.findIndex(m=>m.n===old); if(i>=0) sel.value=String(i); } });
     fillFeeTexts(); if(typeof updTimePreview==='function') updTimePreview();
@@ -610,7 +612,7 @@ function menuOptions(){
   let html='<option value="">메뉴 선택</option>';
   CATS.forEach(cat=>{
     html+=`<optgroup label="${(CAT_LABEL[cat]||cat)+(MIN_QTY_BY_CAT[cat]>50?' ('+MIN_QTY_BY_CAT[cat]+'인분~)':'')}">`;
-    MENU.forEach((m,i)=>{ if(m.c===cat) html+=`<option value="${i}">${m.n} (${m.p.toLocaleString()}원)</option>`; });
+    MENU.forEach((m,i)=>{ if(m.c===cat) html+=`<option value="${i}">${m.n}${MENU_BLOCKED?'':` (${m.p.toLocaleString()}원)`}</option>`; });
     html+='</optgroup>';
   });
   return html;
@@ -836,6 +838,16 @@ document.getElementById('calc').onclick=()=>{
     sides:{좌:!!faceState['좌'], 우:!!faceState['우']}, xbannerQty: xbannerOn?xbannerQty:0, stickerBundles: stickerOn?stickerBundle:0,
     sectorQty: exMap['섹터이동']||0, monitorQty: exMap['모니터']||0, offMenu, inquiry };
 
+  // 메뉴판 최신 값을 확인하지 못한 상태: 예상 금액을 만들지 않고 입력만 담당자에게 전달('금액 미확정' — 서버도 같은 상태로 받음)
+  if(MENU_BLOCKED){
+    const cb=document.getElementById('result'); cb.style.display='block';
+    cb.innerHTML='<div class="consult"><b>⏳ 메뉴판 최신 확인 중</b>'
+      +'지금 메뉴판의 최신 가격을 확인하지 못했어요. <b>금액은 담당자가 확인해 안내</b>드릴게요.<br>입력해 주신 내용은 그대로 담당자에게 전달돼요. 😊</div>'
+      +'<div id="sendStatus" class="qnote" style="margin-top:10px;font-weight:700;color:var(--tomato-deep)"></div>';
+    cb.scrollIntoView({behavior:'smooth'});
+    sendOwnerAlert(Object.assign({kind:'quote', sid:quickSid(), claimedSubtotal:null}, quickInput));
+    return;
+  }
   // ----- 비용 합산 · 상담 사유 · 확정/범위 — 공용 계산(src/quote/quote-calc.js), 챗봇과 같은 규칙 -----
   const R=QuoteCalc.calc({
     items: menus.map(m=>({name:m.label, price:m.price, qty:m.qty, cat:m.cat})),

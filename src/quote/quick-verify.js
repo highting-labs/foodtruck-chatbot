@@ -82,6 +82,8 @@ function verifyQuick(q, data, now = Date.now()) {
   const r = readQuick(q, data);
   const menu = { source: data.source, at: data.at || '', ...freshness(data, now) };
   if (r.kind === 'extra') return { ...r, status: r.problems.length ? 'unverifiable' : 'extra', menu };
+  // 메뉴판 최신 값을 확인하지 못한 상태(계약 경로에서만, 기본 경로에는 없음): 오래된 가격으로 새 금액을 계산하지 않음 — 금액 미확정으로 담당자 확인(이슈 #238)
+  if (data.commitBlocked) return { ...r, status: 'unverifiable', calc: null, menu };
   if (r.problems.length) return { ...r, status: 'unverifiable', calc: null, menu };
   const F = data.fees || {};
   const fee = (k) => (Number.isFinite(F[k]) && F[k] > 0 ? F[k] : 0);
@@ -175,10 +177,11 @@ function buildRecord(v, { retry = false } = {}) {
     lines.push('', '검토 필요: ' + v.review.join(' / '));
     if (v.calc.reasons.length || v.calc.large) lines.push('상담 필요: ' + [...v.calc.reasons, ...(v.calc.large ? ['큰 행사 — 담당자 확인'] : [])].join(' / '));
   } else {
-    amount = v.status === 'consult' ? '유선 상담 필요' : '서버 검증 불가 — 담당자 확인';
+    const unpriced = v.status === 'unverifiable' && v.menu && v.menu.blocked;   // 메뉴판 최신 확인 못 함 — 금액 미확정
+    amount = v.status === 'consult' ? '유선 상담 필요' : unpriced ? '금액 미확정 — 메뉴판 최신 확인 필요' : '서버 검증 불가 — 담당자 확인';
     const why = v.status === 'consult'
       ? (i.items && i.items.length ? `최소 주문(음식값 ${won(QuoteCalc.RULES.MIN_FOOD)}, 부가세 별도) 미달` : '메뉴 미선택/맞춤 문의')
-      : `입력 확인 필요: ${v.problems.join(', ')}`;
+      : unpriced ? '메뉴판 최신 확인 필요 — 금액 미확정' : `입력 확인 필요: ${v.problems.join(', ')}`;
     lines = [`[푸드트럭 상담 요청${head}]`, ...who, ...cond];
     if (menuText) lines.push(`메뉴: ${menuText}${v.calc ? ` (음식값 ${won(v.calc.food)})` : ''}`);
     lines.push('', `※ ${why} — 유선 상담 필요`);
