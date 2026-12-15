@@ -47,6 +47,15 @@ test('숫자만 한 답: 세트 가짓수와 같은 숫자, "N번"은 목록 순
   assert.match(pick('2번'), /실속세트\(2종\)/);
 });
 
+test('숫자만 한 답: 모델이 쓰는 여러 목록 모양(커피음료 N종·세트 생략·굵은 글씨)도 읽음 — 시험장 #315 실패 회차', () => {
+  for (const list of ['- 간편세트(커피음료 4종) 3,300원\n- 실속세트(커피음료 2종) 3,000원', '- **간편(4종)** 3,300원\n- **실속(2종)** 3,000원', '간편 4종 / 실속 2종 중에서 골라 주세요']) {
+    const at = (u) => expandSetPick([U('커피3종 200'), A(list), U(u)])[2].content;
+    assert.match(at('4'), /간편세트\(4종\)로 할게요/, list);
+    assert.match(at('2번'), /실속세트\(2종\)/, list);
+    assert.equal(at('3'), '3');
+  }
+});
+
 test('숫자만 한 답: 목록에 없는 숫자·다른 뜻일 수 있는 말·세트 목록이 없던 답 뒤는 그대로', () => {
   for (const u of ['3', '7', '4명', '400', '커피 4', '3번']) assert.equal(expandSetPick(convo(u))[2].content, u);
   assert.equal(expandSetPick([U('4')])[0].content, '4');
