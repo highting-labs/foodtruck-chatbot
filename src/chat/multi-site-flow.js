@@ -186,6 +186,7 @@ function readMultiSite(texts,data) {
 }
 function buildMultiSite(ctx,data) {
   if(!ctx||!ctx.siteCount||ctx.siteCount<2) return {status:'needs_details',priority:'important',needsManager:true};
+  if(data.commitBlocked) return {status:'needs_details',priority:'important',needsManager:true,reason:'menu_unverified'};   // 계약 경로에서 메뉴판 최신 값을 못 읽음 — 새 예상 금액을 만들지 않음(이슈 #238)
   const menu=(data.menus||[]).find(m=>m.name===ctx.menu);
   const compatible=menu&&ctx.servingsPerSite&&['잔','인분'].includes(ctx.servingUnit)&& (ctx.servingUnit!=='잔'||menu.cat==='커피음료') && ctx.servingsPerSite>=menu.min && Number.isSafeInteger(menu.price)&&menu.price>0;
   const exact=compatible && Number.isSafeInteger(menu.price*ctx.servingsPerSite) && menu.price*ctx.servingsPerSite<=1e9;

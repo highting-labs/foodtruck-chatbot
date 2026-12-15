@@ -128,7 +128,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
       }
     }
     // ② 전기 미정이면 계산 기준을 한 번 밝힘(TC-04: '전기 사용 가능 기준' 표현이 불분명)
-    const genFee = ((await getMenuData()).fees || {}).gen;
+    const genFee = ((md) => (md.commitBlocked ? {} : md.fees || {}))(await getMenuData()).gen;
     if (okLast && powerUnknownSaid && !okLast._gate && /\*\*(합계|Total)/.test(reply) && !/확인 전이라|연결 가능 기준/.test(reply)
       && !messages.some((m) => m.role === 'assistant' && /전기는 확인 전이라/.test(String(m.content || '')))) {
       reply += `\n\n※ 전기는 확인 전이라 220V 연결 가능 기준으로 계산했어요.${genFee ? ` 연결이 안 되면 자가발전기 ${Math.round(genFee).toLocaleString('ko-KR')}원이 더해져요.` : ''}`;
@@ -162,7 +162,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
       if (asked) {
         const free = sideFreeFrom(calcs, messages);
         reply = reply.split('\n').filter((l) => !/^상단·중앙 현수막은 기본으로 들어가요\(서비스\)\.?$/.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        reply += '\n\n' + bannerGuide({ print: ((await getMenuData()).fees || {}).print, free, askInfo: !leadKind && !/연락처|성함/.test(reply) });   // 이미 연락처를 묻는 답(연락처 카드 단계)이면 발행 정보 칸은 빼서 두 번 묻지 않게
+        reply += '\n\n' + bannerGuide({ print: ((md) => (md.commitBlocked ? {} : md.fees || {}))(await getMenuData()).print, free, askInfo: !leadKind && !/연락처|성함/.test(reply) });   // 이미 연락처를 묻는 답(연락처 카드 단계)이면 발행 정보 칸은 빼서 두 번 묻지 않게
         meta.bannerGuide = free === null ? 'no_quote' : free ? 'free' : 'paid';
       }
       reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';

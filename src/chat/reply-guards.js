@@ -305,7 +305,7 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   {
     const lu = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
     if (!english && milkQuestion(lu) && !reply.includes('실속세트 → 간편세트 가격')) {
-      const ms = (await getMenuData()).menus || [], p = (k) => { const m = ms.find((x) => x.name.startsWith(k + '세트')); return m ? ` 1잔 ${Number(m.price).toLocaleString('ko-KR')}원` : ''; };
+      const ms = ((md) => (md.commitBlocked ? [] : md.menus || []))(await getMenuData()), p = (k) => { const m = ms.find((x) => x.name.startsWith(k + '세트')); return m ? ` 1잔 ${Number(m.price).toLocaleString('ko-KR')}원` : ''; };
       reply = reply.replace(/\s*$/, '') + `\n\n기본 구성에 없는 우유 들어간 음료로 바꾸시면 한 단계 위 세트 가격이 적용돼요: 실속세트 → 간편세트 가격(${p('간편').trim() || '메뉴판 가격'}), 간편세트 → 베이직세트 가격(${p('베이직').trim() || '메뉴판 가격'}). 베이직·클래식 세트는 운영 매니저가 확인해서 안내드려요.`;
       meta.milkPriceLineGuard = true;
     }
@@ -329,7 +329,7 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   // 세트를 이미 정해 견적을 받은 답에는 붙이지 않음(선택 질문을 반복하지 않게). 간식은 권하기만 하고 견적에 넣지 않음
   if (!english && /간편/.test(reply) && /베이직/.test(reply) && /클래식/.test(reply) && !calcs.some((c) => c && c.status === 'ok') && !milkQuestion(String((messages.filter((m) => m.role === 'user').pop() || {}).content || ''))) {
     if (!/실속/.test(reply)) {
-      const vs = ((await getMenuData()).menus || []).find((m) => /^실속세트/.test(m.name));
+      const vs = ((md) => (md.commitBlocked ? [] : md.menus || []))(await getMenuData()).find((m) => /^실속세트/.test(m.name));
       const ls = reply.split('\n'), at = ls.findIndex((l) => /간편/.test(l));
       if (vs && at >= 0) {
         const bullet = (ls[at].match(/^\s*(?:[-·•*]|\d+\.)\s+/) || [''])[0].replace(/\d+\./, '-');

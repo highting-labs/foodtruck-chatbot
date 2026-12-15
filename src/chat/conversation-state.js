@@ -23,7 +23,7 @@ async function readConversation({ req, messages, meta }) {
   const urgentNote = urgentDays === null ? [] : [{ type: 'text', text: URGENT_EVENT_PROMPT }];
   const menuData = await getMenuData();
   const menuText = menuPromptText(menuData);   // 보드 견적 메뉴판 → 챗봇이 아는 메뉴·가격
-  const knowledge = knowledgeText(menuData);   // 지식 글(출력물 1장 가격은 메뉴판 값으로 채움)
+  const knowledge = knowledgeText(menuData.commitBlocked ? { ...menuData, fees: {} } : menuData);   // 지식 글(출력물 1장 가격은 메뉴판 값으로 채움)
   // 커피 세트 4종 중 지금 메뉴판(보드 견적 메뉴판의 '사용' 항목)에 없는 것이 있으면 모델에게 알림 — 없는 세트를 소개하거나 "가격이 없다"고 말하던 일(12-01: 실속세트가 보드에서 꺼져 있었음)
   // 가격·구성은 메뉴판에서만 읽는다(코드에 가격을 적지 않음). 메뉴판에 다시 켜지면 이 안내는 저절로 사라짐
   const SET_KEYS = [['실속', '실속세트(2종)'], ['간편', '간편세트(4종)'], ['베이직', '베이직세트(7종)'], ['클래식', '클래식세트(15종)']];
@@ -79,7 +79,7 @@ async function readConversation({ req, messages, meta }) {
   const boothRefused = /부스\s?(는|은)?\s?(빼|필요\s?없|안\s?(해|할|써)|없이)|트럭\s?(에서|으로)\s?(바로\s?)?(배식|판매)|밖에서\s?(배식|진행)/.test(userAll);
   const boothQty = 1;   // 실내부스 세팅 비용은 행사 1건당 1회(12-02 실무 확정) — 손님이 부스 수를 말해도 1
   const slopeSaid = siteSaid(SLOPE_SAID, userAll), entrySaid = siteSaid(ENTRY_SAID, userAll);   // "없어요"라고 한 말은 빼고
-  const boothFee = ((await getMenuData()).fees || {}).booth;
+  const boothFee = ((md) => (md.commitBlocked ? {} : md.fees || {}))(await getMenuData()).booth;
   const truckN = trucksAsked(userAll);
   const lastUserText0 = String((messages.filter((m) => m.role === 'user').pop() || {}).content || '');
   const milkQ = milkQuestion(lastUserText0), milkNow = milkWish([lastUserText0]);

@@ -191,10 +191,13 @@ function seasonNote(note) {
 function menuPromptText(data) {
   const won = v => Number(v).toLocaleString('ko-KR');
   const lines = ['# 현재 메뉴판 (보드 견적 메뉴판 기준 · 부가세 별도) — calculate_quote에는 아래 "메뉴 이름"을 그대로 넘기세요'];
+  // 계약 경로에서 최신 값을 못 읽은 상태(commitBlocked, 기본 경로에는 없음): 금액을 프롬프트에 싣지 않고 말하지 않게 함 — 신규 금액 확약 금지(이슈 #238)
+  const blocked = !!data.commitBlocked;
+  if (blocked) lines.push('★ 지금 메뉴판 최신 값을 확인하지 못했어요. 이 목록에는 금액을 싣지 않았어요 — 어떤 금액도(메뉴 단가·출장비·기타비용·합계) 새로 말하지 말고, 금액을 물으면 "메뉴판을 다시 확인해서 담당자가 안내드려요"라고 답하세요. 앞서 손님에게 이미 보여 드린 금액은 그대로 두세요.');
   for (const c of data.cats) {
     const ms = data.menus.filter(m => m.cat === c.cat);
     lines.push(`[${c.label}] (내부 확인용: 메뉴별 최소 ${c.min}인분 — 손님에게 먼저 말하지 않음. 손님이 이보다 적게 주문하려 할 때만 도구 결과대로 안내)`);
-    lines.push(ms.map(m => `${m.name} ${won(m.price)}${m.note ? ` (구성: ${seasonNote(m.note)})` : ''}`).join(', '));   // 계절 고른 구성만 → 봇이 계절 헷갈리지 않게
+    lines.push(ms.map(m => `${m.name}${blocked ? '' : ' ' + won(m.price)}${m.note ? ` (구성: ${seasonNote(m.note)})` : ''}`).join(', '));   // 계절 고른 구성만 → 봇이 계절 헷갈리지 않게
   }
   // 고구마라떼 단품(보드 ID219): 12-04 실무 정정으로 신규 공개·추천 제외 — 메뉴판 글에서 빼고, 손님이 먼저 물으면 계속 추가 요청 메뉴(담당자 확인)로
   // 기본 메뉴의 개수별 보드 줄(미니붕어빵 2ea 등)은 글에서 뺌 — "담당자 확인" 목록에 오르면 모델이 계산 도구를 안 부름(12-15 실제 모델 시험). 계산은 개수 비례 단가로
@@ -202,11 +205,11 @@ function menuPromptText(data) {
   if (listed.length) {
     lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
   }
-  const tv = Object.entries(data.travel).map(([k, v]) => `${k} ${v == null ? '별도 안내' : won(v)}`).join(' / ');
+  const tv = Object.entries(data.travel).map(([k, v]) => `${k} ${v == null || blocked ? '별도 안내' : won(v)}`).join(' / ');
   lines.push(`\n# 출장비 (차량 1대 기준)\n${tv}`);
-  const F = data.fees, fn = k => (F[k] == null ? '문의' : won(F[k]) + '원');
+  const F = data.fees, fn = k => (blocked || F[k] == null ? '문의' : won(F[k]) + '원');
   lines.push(`\n# 기타비용 (고객이 원할 때만 extras로 전달)\n자가발전기(전기 지원 불가 시) ${fn('gen')} · 초과 시간당 ${fn('overHour')} · 출력물(X배너·추가 현수막) 1개당 ${fn('print')} · 컵홀더 로고 스티커 1,000장당 ${fn('sticker')} · 섹터이동 1구역당 ${fn('sector')} · 모니터(영상재생) 1대당 ${fn('monitor')} · 실내부스(pop up 등) ${fn('booth')}`);
   return lines.join('\n');
 }
 
-module.exports = { getMenuData, findMenu, findExtra, suggest, menuPromptText, seasonNote, CAT_INFO };
+module.exports = { getMenuData, findMenu, findExtra, suggest, menuPromptText, seasonNote, CAT_INFO, FEE_KEYS };

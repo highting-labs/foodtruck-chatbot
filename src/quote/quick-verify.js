@@ -70,6 +70,7 @@ function readQuick(q, data) {
 // 메뉴판이 최신인지: 저장본(snapshot)이거나, 조회 실패로 5분 캐시보다 오래된 이전 값을 쓰면 최신 아님
 const FRESH_MS = 6 * 60 * 1000;
 function freshness(data, now = Date.now()) {
+  if (data.commitBlocked) return { fresh: false, blocked: true, note: '메뉴판 최신 확인 필요 — 계약 읽기 실패(이전 값·사본 기준)' };   // 계약 경로에서만 붙는 표시(이슈 #238)
   if (data.source === 'snapshot') return { fresh: false, note: '메뉴판 DB 연결 실패 — 저장본 가격 기준' };
   const at = Date.parse(data.at || '');
   if (!Number.isFinite(at) || now - at > FRESH_MS) return { fresh: false, note: '메뉴판 최신 조회 실패 — 이전 조회 가격 기준' };

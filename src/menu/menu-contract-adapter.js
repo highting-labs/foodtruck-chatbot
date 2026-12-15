@@ -17,8 +17,10 @@ const SCOPES = ['basic', 'request'];
 const EXCLUDED_SCOPES = ['legacy', 'retired', 'internal'];
 const PRICE_STATUSES = ['fixed', 'ask_staff', 'request'];   // 미확정
 
-// 필수 기타비용 fee_code — 하나라도 없거나 값이 틀리면 계약 전체 실패(금액 계산이 0원으로 빠지는 것을 막음)
+// 필수 기타비용 fee_code = 계산에 쓰는 비용 키(quote-calc의 fees.gen·overHour·print·sticker·sector·monitor·booth)와 일대일 — 하나라도 없거나 값이 틀리면 계약 전체 실패(금액 계산이 0원으로 빠지는 것을 막음)
+// build()는 줄 이름(name) 정규식(menu-source.js FEE_KEYS)으로 키를 다시 정하므로, 코드와 이름이 가리키는 키가 같은지도 검증함(임시 매핑 — 실제 계약 확정 전)
 const FEE_CODES = ['gen', 'overHour', 'print', 'sticker', 'monitor', 'sector', 'booth'];
+const feeKeyOfName = (name) => ((require('./menu-source.js').FEE_KEYS.find(([, re]) => re.test(name))) || [])[0];
 // 출장비는 계약에 아직 자리가 없음(열린 질문 7) — 임시로 fee_code가 'travel_'로 시작하면 출장비(지역 = name)로 봄. 확정되면 고칠 것
 const TRAVEL_PREFIX = 'travel_';
 
@@ -68,7 +70,7 @@ function menuRow(m) {
 }
 
 function feeRows(fees) {
-  const rows = [], seen = new Set();
+  const rows = [], seen = new Set(), names = new Set();
   for (const f of fees) {
     if (!isObj(f) || !isStr(f.fee_code)) bad('비용 줄에 fee_code 필요');
     const travel = f.fee_code.startsWith(TRAVEL_PREFIX);
@@ -76,6 +78,8 @@ function feeRows(fees) {
     if (seen.has(f.fee_code)) bad('fee_code 중복 ' + f.fee_code);
     seen.add(f.fee_code);
     if (!isStr(f.name) || !isStr(f.unit)) bad('비용 줄에 name·unit 필요 (' + f.fee_code + ')');
+    if (!travel && feeKeyOfName(f.name) !== f.fee_code) bad('비용 이름이 fee_code와 맞지 않음 (' + f.fee_code + ' ← ' + f.name + ')');
+    if (travel) { if (names.has(f.name)) bad('출장비 권역 이름 중복 ' + f.name); names.add(f.name); }
     if (travel ? !(f.price === null || (isNum(f.price) && f.price > 0)) : !(isNum(f.price) && f.price > 0)) bad('비용 가격이 올바르지 않음 (' + f.fee_code + ')');   // 출장비 null = 별도 안내(제주 등)만 허용
     if (f.note != null && typeof f.note !== 'string') bad('비용 note 형식 (' + f.fee_code + ')');
     rows.push({ category: travel ? '출장비' : '기타비용', name: f.name, spec: f.unit, unit_price: f.price, type: 'extra', note: f.note == null ? null : f.note, price_status: f.price == null ? 'ask_staff' : 'fixed', sort_order: f.sort_order == null ? null : f.sort_order });
@@ -118,4 +122,4 @@ async function fetchContract(headers) {
   } finally { clearTimeout(t); }
 }
 
-module.exports = { contractToRows, fetchContract, CONTRACT_URL_ENV, KNOWN_SCHEMA_VERSIONS };
+module.exports = { contractToRows, fetchContract, CONTRACT_URL_ENV, KNOWN_SCHEMA_VERSIONS, FEE_CODES };

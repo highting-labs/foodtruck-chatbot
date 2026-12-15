@@ -64,7 +64,7 @@ async function handleLead(input, ctx = {}) {
     return handleLead({ contactName: p.contactName, phone: p.phone, email: p.email, isUpdate: p.isUpdate },
       { ...ctx, calcs: [], lastUserText: '' });
   }
-  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time) {
+  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time && !(await getMenuData()).commitBlocked) {
     // 시간에 따라 바뀌는 비용만 재계산하고 직전 견적의 메뉴·출장비·옵션 단가를 유지한다.
     const fixed = pcq.subtotal - (pcq.costs.추가시간 || 0) - (pcq.costs.좌우현수막 || 0);
     const sides = Object.fromEntries((pc.sides || []).map((side) => [side, true]));
@@ -285,6 +285,9 @@ async function handleLead(input, ctx = {}) {
   } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸)' + (lc0 && lc0.milkUpgrade ? ' · 견적은 우유 음료 변경으로 위 세트 가격 적용(아래 ⚠ 우유 음료 변경)' : lc0 && lc0.milkCheck ? ' · 견적은 기존 세트 가격, 우유 음료 변경 가격은 운영 매니저 확인' : ' · 견적은 기존 세트 기준');   // 우유 음료 재계산과 어긋나 보이던 문구(테스터 G25)   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
   const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
+  // 계약 경로에서 메뉴판 최신 값을 못 읽은 상태(기본 경로에는 없음): 이번 금액은 확정하지 않고 담당자 확인 표시(이미 접수된 금액은 그대로)
+  const menuBlocked = !!(await getMenuData()).commitBlocked;
+  if (menuBlocked) { tags.push('메뉴판 최신 확인 필요'); warnTop.push('⚠ 메뉴판 최신 확인 필요 — 메뉴판 읽기 실패(이전 값·사본 기준)라 이번 금액은 확정하지 않음, 담당자 확인'); }
   if (xSaid.length) { tags.push('추가 요청 메뉴 — 담당자 확인'); warnTop.push(`⚠ 추가 요청 메뉴 문의: ${xSaid.join(', ')} — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인`); }
   if (/최소 금액 미달(?!\s?(아님|아니))/.test(quote)) tags.push('최소 금액 미달');   // 모델이 "최소 금액 미달 아님"이라고 쓴 것은 빼기(테스터 G24-1 #2)
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
@@ -479,7 +482,7 @@ async function handleLead(input, ctx = {}) {
   const mn = multi && multi.notice;   // 다회 행사 직원 문자 칸(손님 말에서 서버가 정리한 날짜·시간·지역·메뉴·장소 수·장소당 수량, #262)
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: mn ? mn.date || '' : p.eventDate || prevSnap?.date || '', time: mn ? mn.time || '' : ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region, multi: mn || null,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
-    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
+    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), menuBlocked, sessionId: ctx.sessionId,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
   // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
   // 직원 문자는 내용 대신 보드 바로가기만 담음 — 상담 번호가 없으면 보드에 기록도 바로가기도 없고, 응답 봉인도 못 해 턴마다 신규로 다시 보내게 됨(#290 관찰 B).
