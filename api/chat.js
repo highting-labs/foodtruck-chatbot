@@ -325,7 +325,10 @@ module.exports = async function handler(req, res) {
           } else if (tu.name === 'submit_lead' && vetContact(tu.input, messages).status) {
             // 접수하지 않는 경우: 연락처 없음 / 010 자릿수·손님 글에 없는 번호 / 이메일 모양 / 남의 번호로 말한 번호(먼저 확인)
             const vetted = vetContact(tu.input, messages), why = vetted.status;
-            const msg = vetted.reason === 'mismatch'
+            const msg = vetted.reason === 'pattern'
+              // 같은 숫자 반복·연속 숫자(010-2222-2222, 010-1234-5678) — 실제 번호로 보기 어려움(12-15 실무 요청)
+              ? '[봇에게] 남긴 번호가 같은 숫자 반복이나 연속 숫자라 실제 연락처로 보기 어려워 접수하지 않았어요. "연락처를 다시 한 번 확인해 주시겠어요?"라고만 물어보고, 접수했다고 말하지 마세요.'
+              : vetted.reason === 'mismatch'
               // 자릿수는 맞는데 손님 글의 숫자와 다름 — "한 자리 빠졌다"고 하면 틀린 안내(11-27 회귀: 그 말로 6번 사과함)
               ? '[봇에게] 접수하려는 번호가 손님이 쓴 번호와 달라 접수하지 않았어요. 손님이 쓴 번호를 그대로 넣어 다시 접수하세요. 번호를 읽기 어려우면 "번호를 숫자로 한 번만 다시 적어 주시겠어요?"라고만 물어보세요. "자릿수가 틀렸다"·"한 자리 빠졌다"고 말하지 말고, 접수했다고도 말하지 마세요.'
               : {

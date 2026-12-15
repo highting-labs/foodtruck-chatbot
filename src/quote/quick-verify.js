@@ -27,7 +27,7 @@ function readQuick(q, data) {
   const raw = q && typeof q === 'object' ? q : {};
   const contact = { name: str(raw.contact && raw.contact.name, 60), phone: str(raw.contact && raw.contact.phone, 20) };
   if (!contact.name) contactProblems.push('담당자/회사 없음');
-  if (!/^0\d{8,10}$/.test(contact.phone.replace(/\D/g, ''))) contactProblems.push('연락처 형식');
+  if (QuoteCalc.phoneProblem(contact.phone)) contactProblems.push('연락처 형식');   // 자릿수·같은 숫자 반복·연속 숫자(12-15 실무 요청)
   const kind = ['quote', 'extra'].includes(raw.kind) ? raw.kind : 'quote';
   const sid = /^quick-[\w-]{6,60}$/.test(String(raw.sid || '')) ? raw.sid : '';
   if (kind === 'extra') {

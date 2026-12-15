@@ -1,9 +1,11 @@
 -- 운영 주간 점검 (완성 기준 1·2·4·5·8의 "운영 점검 0건" 확인용) — 읽기 전용, 보드 DB chat_logs만 조회
 -- 돌리는 법: Supabase SQL 편집기(직원 계정) 또는 Claude의 Supabase 도구로 그대로 실행. 기간은 아래 since 한 줄만 바꿈
 -- 결과는 점검 항목별 1줄 + 걸린 대화 id. 손님 글은 내보내지 않음(걸린 대화는 보드 상담 기록 화면에서 직접 확인)
+-- 시험 대화 제외: 세션 이름이 test-·release-check-로 시작하거나, 보드 처리 메모에 [시험] 표기가 있는 대화
 with p as (select now() - interval '7 days' as since),
 logs as (
-  select l.* from chat_logs l, p where l.created_at >= p.since
+  select l.* from chat_logs l, p where l.created_at >= p.since and l.session_id !~ '^(test-|release-check-)'
+    and not exists (select 1 from chat_status s where s.session_id = l.session_id and s.memo like '%[시험]%')
 ),
 -- 한 번의 요청에서 손님 말과 봇 답은 같은 시각으로 들어감 → 짝지음
 pairs as (
