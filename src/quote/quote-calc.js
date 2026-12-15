@@ -107,6 +107,21 @@
   // 시작·끝 시각 → 시간 길이(끝이 시작보다 이르면 다음 날). 못 읽으면 0
   const hoursBetween = (start, end) => { const s = toMin(start), e = toMin(end); if (s == null || e == null || s === e) return 0; return ((e - s + 1440) % 1440) / 60; };
 
-  const api = { RULES, calc, serveHours, serveRange, hoursBetween, sideBannerCost, VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT, DISCOUNT_NOTICE };
+  // 손님 연락처 1차 검사(12-15 실무 요청) — 화면 연락처 칸·간편 견적·대화 접수가 같은 규칙을 쓰도록 브라우저·서버 공용인 여기에 둠
+  // 결과: null(통과) | 'length'(번호 종류에 맞지 않는 자릿수) | 'pattern'(같은 숫자 반복·연속 숫자)
+  // 8자리는 회사 대표번호 형식(15xx·16xx·18xx)만 받음. 대표번호는 반복 번호(1588-8888 등)도 실제로 있어 반복 검사는 하지 않음
+  const phoneProblem = (v) => {
+    let d = String(v || '').replace(/\D/g, '');
+    if (/^82(?=0?1[016789]\d{7,8}$|0?[2-8]\d{7,10}$)/.test(d)) d = '0' + d.slice(2).replace(/^0/, '');   // +82 국제 형식
+    if (/^1[568]\d{6}$/.test(d)) return null;
+    const ok = /^010\d{8}$/.test(d) || /^01[16789]\d{7,8}$/.test(d) || /^02\d{7,8}$/.test(d) || /^0[3-6][1-5]\d{7,8}$/.test(d) || /^070\d{8}$/.test(d) || /^050\d{8,9}$/.test(d) || /^080\d{7,8}$/.test(d);
+    if (!ok) return 'length';
+    const s = d.slice(-8), step = (t, k) => [...t].every((c, i) => !i || Number(c) - Number(t[i - 1]) === k);
+    if (/^(\d)\1+$/.test(s) || step(s, 1) || step(s, -1)) return 'pattern';   // 2222-2222, 1234-5678, 8765-4321
+    if (s.slice(0, 4) === s.slice(4) && (step(s.slice(0, 4), 1) || step(s.slice(0, 4), -1))) return 'pattern';   // 1234-1234
+    return null;
+  };
+
+  const api = { RULES, calc, serveHours, serveRange, hoursBetween, sideBannerCost, VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT, DISCOUNT_NOTICE, phoneProblem };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.QuoteCalc = api;
 })(typeof window !== 'undefined' ? window : this);

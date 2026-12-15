@@ -600,20 +600,24 @@ test('연락처 판정: 남의 번호도 챗봇이 확인하고 손님이 그렇
 });
 
 test('접수 검사: 자릿수·손님 글에 없는 번호·이메일 모양', () => {
-  const m = [{ role: 'user', content: '연락처 0101111111, 메일 a.b@example.com' }];
+  const m = [{ role: 'user', content: '연락처 0105551119, 메일 a.b@example.com' }];
   assert.equal(vetContact({}, m).status, 'need_contact');
-  assert.equal(vetContact({ phone: '0101111111' }, m).status, 'check_phone');
-  assert.equal(vetContact({ phone: '010-1111-1111' }, m).status, 'check_phone');        // 모델이 숫자를 보탠 번호
+  assert.equal(vetContact({ phone: '0105551119' }, m).status, 'check_phone');
+  assert.equal(vetContact({ phone: '010-5555-1119' }, m).status, 'check_phone');        // 모델이 숫자를 보탠 번호
   assert.equal(vetContact({ email: 'a.b@example' }, m).status, 'check_email');
   assert.equal(vetContact({ email: 'other@example.com' }, m).status, 'check_email');     // 손님 글에 없는 주소
-  assert.deepEqual(vetContact({ phone: '010-1111-1111', email: 'a.b@example.com' }, m), { status: null, dropPhone: true, dropEmail: false });
-  assert.equal(vetContact({ phone: '0101111111' }, m).reason, 'length');
-  assert.equal(vetContact({ phone: '010-1111-1111' }, m).reason, 'mismatch');
+  assert.deepEqual(vetContact({ phone: '010-5555-1119', email: 'a.b@example.com' }, m), { status: null, dropPhone: true, dropEmail: false });
+  assert.equal(vetContact({ phone: '0105551119' }, m).reason, 'length');
+  assert.equal(vetContact({ phone: '010-5555-1119' }, m).reason, 'mismatch');
+  // 같은 숫자 반복·연속 숫자는 손님이 그대로 써도 접수 안 함(12-15 실무 요청)
+  assert.equal(vetContact({ phone: '010-2222-2222' }, [{ role: 'user', content: '010-2222-2222' }]).reason, 'pattern');
+  assert.equal(vetContact({ phone: '010-1234-5678' }, [{ role: 'user', content: '010-1234-5678' }]).reason, 'pattern');
+  assert.equal(vetContact({ phone: '010-242-2421' }, [{ role: 'user', content: '010-242-2421' }]).reason, 'length');
   // 한글로 적은 번호는 정상 번호(11-27 회귀 FS-05: 계속 거절돼 접수 손실)
   const ko = [{ role: 'user', content: '제 번호는 공일공 공공공공 일일공오 입니다' }];
   assert.equal(vetContact({ phone: '010-0000-1105' }, ko).status, null);
   assert.equal(vetContact({ phone: '010-0000-1106' }, ko).status, 'check_phone');
-  assert.equal(vetContact({ phone: '010-1234-5678' }, [{ role: 'user', content: '010 일이삼사 5678' }]).status, null);
+  assert.equal(vetContact({ phone: '010-1234-5679' }, [{ role: 'user', content: '010 일이삼사 5679' }]).status, null);
   // 국제 형식(+82)으로 준 번호는 정상 번호(11-27 고정 세트 FS-14: 처음에 거절됨)
   const intl = [{ role: 'user', content: 'My number is +82 10 5555 0199' }];
   assert.equal(vetContact({ phone: '+82 10 5555 0199' }, intl).status, null);

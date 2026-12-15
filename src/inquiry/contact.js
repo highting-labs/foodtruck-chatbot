@@ -4,6 +4,7 @@
 // 숫자 계산·견적과는 무관. api/chat.js가 연락처 카드 단계·자동 접수·접수 검사에 쓴다.
 
 const { isCompanyPhone } = require('../config/company-contact.js');
+const { phoneProblem } = require('../quote/quote-calc.js');
 const PHONE_SRC ='\\+?82[-\\s.]?\\(?0?\\)?[-\\s.]?10[-\\s.]?\\d{4}[-\\s.]?\\d{4}|010[-\\s.]?\\d{4}[-\\s.]?\\d{4}|01[16789][-\\s.]?\\d{3,4}[-\\s.]?\\d{4}|0[2-6]\\d?[-\\s.]?\\d{3,4}[-\\s.]?\\d{4}';   // 휴대폰(010은 8자리) + 회사 유선(02·031 등)
 const EMAIL_SRC = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}';
 const EMAIL_RE = new RegExp(EMAIL_SRC);
@@ -47,7 +48,8 @@ function ownContacts(messages) {
     const re = new RegExp(`${PHONE_SRC}|${EMAIL_SRC}`, 'g');
     let x;
     while ((x = re.exec(t))) {
-      if (isCompanyPhone(x[0])) continue;   // 회사 대표번호(손님이 "1877-6901로 전화했는데…"처럼 말한 것)는 손님 연락처가 아님(이슈 #182)
+      if (isCompanyPhone(x[0])) continue;
+      if (!x[0].includes('@') && phoneProblem(x[0])) continue;   // 같은 숫자 반복·연속 숫자(010-2222-2222 등)는 연락처로 보지 않음(12-15 실무 요청) — 접수 안 함   // 회사 대표번호(손님이 "1877-6901로 전화했는데…"처럼 말한 것)는 손님 연락처가 아님(이슈 #182)
       const end = x.index + x[0].length;
       // 같은 문장 안에서만 봄 — 앞 문장의 "견적 주세요"를 "이 번호로 연락 달라"로 읽던 일(11-27 실제 모델 시험)
       const before = t.slice(Math.max(0, x.index - 30), x.index).split(/[.!?。]\s+|\n/).pop();
@@ -81,16 +83,21 @@ function vetContact(input, messages) {
   const KO = { 공: 0, 영: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 륙: 6, 칠: 7, 팔: 8, 구: 9 };
   const ud = digits(userAll), udKo = digits(userAll.replace(/[공영일이삼사오육륙칠팔구]{3,}/g, (run) => [...run].map((c) => KO[c]).join('')));   // 세 글자 이상 이어진 것만("메일"의 '일' 같은 글자는 숫자로 보지 않음)
   const own = ownContacts(messages);
-  const lengthBad = !!d && ((/^010/.test(d) && d.length !== 11) || d.length < 9 || d.length > 11);
-  const mismatch = !!d && !lengthBad && ![ud, udKo].some((u) => u.includes(d) || u.includes(d.slice(1)));
-  const phoneBad = lengthBad || mismatch;
+  const problem = d ? phoneProblem(d) : null;   // 자릿수·같은 숫자 반복·연속 숫자(src/quote/quote-calc.js, 화면과 같은 규칙)
+  const lengthBad = problem === 'length', patternBad = problem === 'pattern';
+  const mismatch = !!d && !problem && ![ud, udKo].some((u) => u.includes(d) || u.includes(d.slice(1)));
+  const phoneBad = !!problem || mismatch;
   const phoneOther = !!d && !phoneBad && !own.phones.some((x) => local(x) === d) && own.others.some((x) => local(x) === d);
   const emailBad = !!e && (!new RegExp(`^${EMAIL_SRC}$`).test(e) || !userAll.toLowerCase().includes(e.toLowerCase()));
   const phoneOk = !!d && !phoneBad && !phoneOther, emailOk = !!e && !emailBad;
   if (phoneOk || emailOk) return { status: null, dropPhone: !!d && !phoneOk, dropEmail: !!e && !emailOk };
   if (phoneOther) return { status: 'confirm_contact' };
-  if (d) return { status: 'check_phone', reason: lengthBad ? 'length' : 'mismatch' };   // 자릿수 문제와 손님 글 불일치는 안내가 다름
+  if (d) return { status: 'check_phone', reason: lengthBad ? 'length' : patternBad ? 'pattern' : 'mismatch' };   // 자릿수 문제와 손님 글 불일치는 안내가 다름
   return { status: 'check_email' };
 }
 
-module.exports = { EMAIL_RE, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ, ownContacts, vetContact };
+// 손님 말에 번호처럼 적었지만 1차 검사에 걸린 것(010-242-2421, 010-2222-2222, 1234-1234) — 다시 받도록 안내할 때 씀
+const PHONE_LIKE = /(?:\+?82[-\s.]?|(?<![\d,.]))0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}(?![\d,])|(?<![\d,.])\d{4}[-\s.]\d{4}(?![\d,])/g;
+const badPhonesIn = (text) => (String(text || '').match(PHONE_LIKE) || []).filter((v) => !isCompanyPhone(v) && phoneProblem(v));
+
+module.exports = { EMAIL_RE, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ, ownContacts, vetContact, badPhonesIn };
