@@ -58,7 +58,7 @@ function wrapCaseFor({ lastText, prevBot }) {
   if (NO_PHOTO.test(t)) return '';
   const show = SHOW_CASES.test(t);
   const loc = BRAND_LOC(t), stanby = show && STANBY_ASK.test(t) && !STANBY_OTHER.test(t);
-  const wrapAsked = show && (WRAP_WORD.test(t) ? (CASE_WORD.test(t) || !loc || WRAP_LISTED.test(t)) : (CASE_WORD.test(t) && !loc && !stanby && !LOC_ASK.test(t)));
+  const wrapAsked = show && (WRAP_WORD.test(t) ? (CASE_WORD.test(t) || !loc || WRAP_LISTED.test(t)) : (CASE_WORD.test(t) && !loc && !stanby && !LOC_ASK.test(t) && !STANBY_OTHER.test(t)));   // 영상 촬영·CCTV처럼 다른 유형 사례는 우리에게 사진이 없으니 랩핑으로 대신하지 않음
   const wrapFirst = WRAP_WORD.test(t) && !loc && !LOC_ASK.test(t) && !shown(prevBot, WRAP_CASE_MARK);
   return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }

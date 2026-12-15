@@ -185,10 +185,12 @@ test('#257 GPT 4문장 점검: "영상 촬영"·CCTV 모니터·사진 거절·�
   const st = { type: 'rental_event' };
   const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
   const ask = (t) => run({ messages: [...open, U(t)], state: st, script: [text('네, 알겠어요. 판매 제품을 알려 주시겠어요?')] });
-  // 영상 '촬영' 사례: 스탠바이미 아님. "사례 보여 주세요"는 기존 규칙대로 랩핑 사례(유형을 말하지 않은 사례 요청)
+  // 영상 '촬영' 사례: 스탠바이미도 랩핑도 아님(우리에게 그 사진이 없음). 유형 없는 "사례 보여 주세요"만 랩핑 사례
   const shoot = await ask('영상 촬영 사례 사진 보여 주세요');
   assert.equal(imgs(shoot.reply, 'standby'), 0, shoot.reply);
-  assert.equal(imgs(shoot.reply, 'wrap'), 2, shoot.reply);
+  assert.equal(imgs(shoot.reply, 'wrap') + imgs(shoot.reply, 'branding'), 0, shoot.reply);
+  assert.equal(imgs((await ask('CCTV 설치 사례 보여 주세요')).reply, 'wrap'), 0);
+  assert.equal(imgs((await ask('사례 보여 주세요')).reply, 'wrap'), 2);
   const cctv = await ask('CCTV 모니터 사진 있나요?');
   assert.equal(imgs(cctv.reply, 'standby') + imgs(cctv.reply, 'wrap') + imgs(cctv.reply, 'branding'), 0, cctv.reply);
   for (const q of ['스탠바이미 사진은 필요 없어요', '랩핑 사진은 괜찮아요', '브랜딩 위치 사진은 안 보여 줘도 돼요']) {
