@@ -14,7 +14,7 @@ const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
 const { looksLikeChange, LEAD_MARK_ANY, leadState, fixDeliveredClaim, leadMark, leadFailReply, leadFailReason, URGENT_CONTACT, fixNoLeadReply, boardRequired } = require('./lead-marks.js');
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { logChat } = require('../integrations/chat-log.js');
-const { stripCasePhotos, wrapCaseFor, dropPhotoPointers, WRAP_CASE_MARK, BRANDING_CASE_MARK, STANBY_CASE_MARK } = require('./case-photos.js');
+const { stripCasePhotos, wrapCaseFor, dropPhotoPointers, dropNoMaterial, WRAP_CASE_MARK, BRANDING_CASE_MARK, STANBY_CASE_MARK } = require('./case-photos.js');
 const menuSource = require('../menu/menu-source.js');   // 시험에서 바꿔 끼울 수 있게 모듈째로
 
 // 기업 팝업·렌탈 진행 과정(12-02 챗봇 강화 — 정책에 있는 단계만). 손님이 과정·절차를 물을 때 서버가 붙임
@@ -175,7 +175,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
         if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }
         const pics = /\/images\/cases\//.test(wc);
         if (wc.includes(BRANDING_CASE_MARK)) body = body.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '').trim();   // 위치 안내 그림이 블록에 들어가니 모델이 쓴 같은 그림은 뺌(한 답에 두 번 안 붙게)
-        if (pics) body = dropPhotoPointers(body, true);   // 사진은 아래에 붙으니 '위에 있는 사진' 같은 문장은 뺌
+        if (pics) body = dropNoMaterial(dropPhotoPointers(body, true));   // '위에 있는 사진'·'자료가 없어요' 같은 문장은 붙인 사진과 어긋나서 뺌   // 사진은 아래에 붙으니 '위에 있는 사진' 같은 문장은 뺌
         reply = [body, wc, tail].filter(Boolean).join('\n\n'); if (wc.includes(WRAP_CASE_MARK)) meta.wrapCase = true; if (wc.includes(BRANDING_CASE_MARK)) meta.brandingCase = true; if (wc.includes(STANBY_CASE_MARK)) meta.standbyCase = true;
       } else if (lang === 'ko') { const d = dropPhotoPointers(reply, true); if (d !== reply) { reply = d; meta.casePhotoStrip = true; } }   // 사진을 붙이지 않는 답에는 사진을 약속하는 문장을 남기지 않음
       // 담당 매니저 연락처·소개서 링크(운영 설정에 있을 때만) — 한 대화에 한 번

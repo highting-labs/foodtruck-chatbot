@@ -4,6 +4,9 @@
 // 브랜딩 위치(#268): 위치 안내 그림(banner-guide, 기존 공개 이미지 재사용) + 실제 행사 사진 1장(branding-01, 브랜드 프로모션 행사). 얼굴·QR·촬영 정보 지움. AI 생성 이미지는 실제 사례로 오인될 수 있어 쓰지 않음
 // 스탠바이미 사진 2장(#268): 12-08 실무 자료 엑셀 첨부 예시 — 얼굴·차량 번호판·가게 전화번호·QR·촬영 정보 지움(standby-01은 원본이 가로 998이라 확대용도 998)
 // 서버가 붙이는 때를 정함(모델이 사진 주소를 직접 쓰면 뺌). 한국어 손님만(현수막 예시와 같게)
+// 공개 승인된 사진(2026-12-15 사용자 승인, #257 — 7종 전체 공개, 가공 상태 그대로). images/cases에는 이 목록의 -chat·-zoom만 둠:
+// 목록에 없는 파일이 저장소에 있으면 시험이 실패함(test/case-photos.test.js) — 보류·제외 사진이 직접 주소로도 배포되지 않게
+const APPROVED_PHOTOS = ['indoor-01', 'indoor-02', 'wrap-01', 'wrap-02', 'branding-01', 'standby-01', 'standby-02'];
 const WRAP_CASE_MARK = '랩핑 차량 진행 사례예요';
 const INDOOR_CASE_MARK = '실내부스 진행 사례예요';
 const BRANDING_CASE_MARK = '브랜딩 위치 안내예요';
@@ -62,6 +65,18 @@ function wrapCaseFor({ lastText, prevBot }) {
   const wrapFirst = WRAP_WORD.test(t) && !loc && !LOC_ASK.test(t) && !shown(prevBot, WRAP_CASE_MARK);
   return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
+// 케이터링 상담에서 렌탈 말 없이 단독으로 브랜딩 위치·스탠바이미를 물을 때(#257 GPT HOLD S3·S4) — 렌탈 흐름과 같은 판정·같은 사진. 랩핑 사례는 렌탈 상담에서만
+function brandCaseFor({ lastText }) {
+  const t = String(lastText || '');
+  if (NO_PHOTO.test(t)) return '';
+  const loc = BRAND_LOC(t), stanby = SHOW_CASES.test(t) && STANBY_ASK.test(t) && !STANBY_OTHER.test(t);
+  return [loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
+}
+// 서버가 사진을 붙인 답에 모델이 쓴 "보여 드릴 자료가 없어요" 같은 문장은 화면과 어긋나서 뺌(#257 실제 모델 S4)
+const NO_MATERIAL = /(?:사진|자료|예시|사례)[^.?!\n]{0,24}(?:없어|없습|없는|없으|어렵|어려|못\s?(?:보여|드))/;   // 블로그 링크 안내는 더 많은 사례로 가는 길이라 남김(knowledge.js 사례 안내)
+function dropNoMaterial(text) {
+  return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sen) => !NO_MATERIAL.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 // 사진을 서버가 답 아래에 붙일 때, 모델이 쓴 "위에 있는 사진"·"앞서 보내 드린 사진" 같은 문장은 실제 위치와 어긋나서 뺌(실제 모델 시험 #257 P3)
 // promises: 기업 렌탈 답에서 서버가 사진을 붙이지 않았는데 모델이 "사진을 함께 보내 드릴게요"·"설치 예시예요"라고 쓴 문장도 뺌(글과 화면이 어긋남, #257 시험 B3)
 const PHOTO_PROMISE = /(?:사진|예시|그림)[^.?!\n]{0,12}(?:보내\s?드|보여\s?드|첨부)|(?:설치|진행|위치|브랜딩)\s?(?:참고\s?)?예시예요/;
@@ -77,4 +92,4 @@ function indoorCaseFor({ lastText, prevBot, indoorSaid }) {
   return asked || (indoorSaid && !shown(prevBot, INDOOR_CASE_MARK)) ? INDOOR_CASE_BLOCK : '';
 }
 
-module.exports = { WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, BRANDING_CASE_MARK, BRANDING_EX_MARK, BRANDING_GUIDE_SRC, STANBY_CASE_MARK, BRANDING_CASE_BLOCK, STANBY_CASE_BLOCK, stripCasePhotos, wrapCaseFor, indoorCaseFor, dropPhotoPointers };
+module.exports = { APPROVED_PHOTOS, WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, BRANDING_CASE_MARK, BRANDING_EX_MARK, BRANDING_GUIDE_SRC, STANBY_CASE_MARK, BRANDING_CASE_BLOCK, STANBY_CASE_BLOCK, stripCasePhotos, wrapCaseFor, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoPointers };

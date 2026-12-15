@@ -135,7 +135,11 @@ const CATERING_PURPOSE = (s) => { s = String(s || ''); return FOOD.test(s) && SE
 // "저희 상품"만으로는 개인 장사일 수 있어 정하지 않음(목적 확인 흐름 그대로) — 회사·브랜드 제품임이 드러날 때만
 const OWN_GOODS = /(자사|당사|기업|회사|브랜드)\s?(?:의\s?)?(제품|상품|굿즈|신제품|신상품)/;
 const POPUP_RENTAL = (s) => { s = String(s || ''); if (CATERING_PURPOSE(s)) return false;
-  return (/팝업|pop-?up/i.test(s) && /판매|팔|홍보|프로모션|렌탈|렌트|대여|빌리|빌려|하루당|1일당|일당/.test(s)) || (OWN_GOODS.test(s) && /판매|팔|홍보|프로모션/.test(s)); };
+  return (/팝업|pop-?up/i.test(s) && /판매|팔|홍보|프로모션|렌탈|렌트|대여|빌리|빌려|하루당|1일당|일당/.test(s)) || (OWN_GOODS.test(s) && /판매|팔|홍보|프로모션/.test(s)) || WRAP_RENTAL_ASK(s); };
+// 기업·행사 렌탈의 랩핑·브랜딩·스탠바이미 문의(사례 사진 포함)는 기업 렌탈 — 분류 모델이 '랩핑'을 개조로 보고 차량 제작(vehicle_build)으로 거절하던 일(#257 실제 모델 S2, 2회 중 1회)
+// 제작·개조·특장·구매를 함께 말하면 정하지 않고 분류로 넘김(차량 제작 거절 정책 그대로)
+function WRAP_RENTAL_ASK(s) { s = String(s || '');
+  return /렌탈|렌트|대여|빌리|빌려/.test(s) && /랩핑|래핑|브랜딩|스탠바이\s?미/.test(s) && !/제작|개조|특장|만들|구매|구입|매매|중고/.test(s); }
 
 function plan(userTexts, state) {
   const last = String(userTexts[userTexts.length - 1] || '');
