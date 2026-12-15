@@ -8,7 +8,7 @@ Object.assign(process.env, {
   SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote',
 });
 delete process.env.SLACK_WEBHOOK_LEAD;
-// 보드 메뉴판: 사본에 지금 보드에만 있는 메뉴(고구마라떼·떡어 세트·뿌링클호떡)를 더한 것
+// 보드 메뉴판: 사본에 지금 보드에만 있는 메뉴(고구마라떼·뿌링클호떡 — 떡어 세트 줄도 넣어 두되 챗봇은 무시)를 더한 것
 const rows = [...require('../src/menu/menu-snapshot.json').rows,
   { category: '커피음료', name: '고구마라떼', spec: '인', unit_price: 4000, type: 'menu', note: '', sort_order: 15 },
   { category: '분식류', name: '떡어 세트', spec: '인', unit_price: 6000, type: 'menu', note: '', sort_order: 999 },
@@ -41,7 +41,8 @@ test.after(() => { global.fetch = realFetch; });
 test('메뉴판 글: 기본 메뉴만 가격과 함께, 보드에만 있는 메뉴는 이름만 "추가 요청 메뉴"로', async () => {
   const d = await getMenuData();
   const names = d.extras.map((x) => x.name);
-  for (const n of ['고구마라떼', '팝콘(소)', '버터떡', '소프트아이스크림', '아츄(젤라또)', '냉소바', '떡어 세트', '뿌링클호떡']) assert.ok(names.includes(n), n);
+  for (const n of ['고구마라떼', '팝콘(소)', '버터떡', '소프트아이스크림', '아츄(젤라또)', '냉소바', '뿌링클호떡']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('떡어 세트') && !d.menus.some((m) => /^떡어/.test(m.name)));   // 떡어 세트는 판매 제외(12-14) — 보드에 줄이 남아 있어도 추가 요청 메뉴로도 안 올림
   assert.ok(!d.menus.some((m) => names.includes(m.name)));
   assert.ok(d.menus.some((m) => m.name === '아츄(스쿱)') && d.menus.some((m) => m.name === '스팸마요 덮밥'));
   const t = menuPromptText(d);
@@ -93,7 +94,7 @@ test('접수 알림: 손님이 추가 요청 메뉴를 말했으면 맨 위 경�
   assert.match(String(sheet[0].note), /\[추가 요청 메뉴\] 버터떡/);
 });
 
-test('엑셀과 보드 가격이 다른 스팸마요 덮밥은 챗봇에서만 엑셀 가격 8,000원(보드 9,000원이어도)', async () => {
+test('스팸마요 덮밥은 보드(사본) 값 그대로 8,000원 — 가격 덮어쓰기 없음(12-15 보드 반영)', async () => {
   const d = await getMenuData();
   assert.equal(d.menus.find((m) => m.name === '스팸마요 덮밥').price, 8000);
   const q = await calculateQuote({ items: [{ name: '스팸마요 덮밥', servings: 100 }], region: '강남구' });

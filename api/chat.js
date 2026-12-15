@@ -9,7 +9,7 @@ const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
 const { alertFailure } = require('../src/notification/slack-alert.js');
 const { hideManagers } = require('../src/inquiry/popup-contacts.js');
-const { unifyPhone, companyPhoneRe } = require('../src/config/company-contact.js');
+const { unifyPhone, companyPhoneRe, dropStaleCompanyPhone } = require('../src/config/company-contact.js');
 const { PHONE_ALLOWED, PHONE_ASKED } = require('../src/chat/contact-card.js');
 const { MODEL, IS_S55, S55_THINKING, S55_EFFORT, PRICE } = require('../src/chat/model-config.js');
 const { tools } = require('../src/chat/tool-defs.js');
@@ -114,7 +114,7 @@ module.exports = async function handler(req, res) {
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
-    const hidden = hideManagers(body.reply);
+    const hidden = hideManagers(dropStaleCompanyPhone(body.reply, { english: !/[가-힣]/.test(body.reply) }));
     // 대표번호를 둘 수 있는 건 서버가 확인한 상황만: 손님 요청·급한 연락, 접수 실패, 호출 제한, 대화 길이 초과·급건 행사(res.phoneOk)
     const allowed = PHONE_ALLOWED(lastAsk) || !!body.leadFailed || !!body.limited || res.phoneOk === true;
     return sendJson(Object.assign({}, body, { reply: unifyPhone(hidden, { allowed, asked: PHONE_ASKED(lastAsk), english: !/[가-힣]/.test(hidden + lastAsk) }) }));   // 번호만 있는 답도 손님 말로 언어 판단
@@ -130,7 +130,7 @@ module.exports = async function handler(req, res) {
       .slice(-MAX_MESSAGES)
       .map(m => ({ role: m.role, content: m.role === 'user' && m.content.length > MAX_USER_CHARS
         ? m.content.slice(0, MAX_USER_CHARS) + '\n\n(손님 말이 너무 길어 뒷부분이 잘렸어요. 놓친 내용이 있을 수 있으니 필요한 건 다시 여쭤보세요.)'   // 잘린 걸 챗봇이 알게
-        : m.role === 'assistant' ? hideManagers(m.content.slice(0, MAX_BOT_CHARS)) : m.content.slice(0, MAX_USER_CHARS) }));   // 앞 답에 남은 담당 매니저 번호를 모델이 다시 옮기지 않게(#246)
+        : m.role === 'assistant' ? hideManagers(dropStaleCompanyPhone(m.content.slice(0, MAX_BOT_CHARS), { english: !/[가-힣]/.test(m.content) })) : m.content.slice(0, MAX_USER_CHARS) }));   // 앞 답에 남은 담당 매니저 번호를 모델이 다시 옮기지 않게(#246)
     while (messages.length && messages[0].role !== 'user') messages.shift();
     if (!messages.length) return res.status(400).json({ error: '메시지가 비어 있어요.' });
 

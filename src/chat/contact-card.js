@@ -59,10 +59,12 @@ const managerCheckAsked = (text) => {
 // site: 손님이 현장 조건을 말했을 때만 "현장 조건을" — 없으면 일반 문구(테스터 #237 참고 ②). 화면 복원(index.html)은 두 문구에 같은 "확인해 연락드릴 수 있게 아래에 연락처"로 찾음
 // 회사 번호를 실제로 청하는 말만(GPT 검수 #247): "제 전화번호는 …", "전화번호 남길게요", "통화 가능한 시간은 오후예요"처럼 번호를 말하거나 주는 말은 아님
 const PHONE_REQ_KO = /(?:(?:전화|대표|회사|사무실|연락)\s?)?번호[^.?!\n]{0,12}?(?:알려|뭐|어떻게|무엇|궁금|있(?:나요|어요\?|을까요|으세요))|고객\s?센터|(?:전화|통화)\s?(?:로\s?)?(?:(?:상담|문의)(?:은|도|로)?\s?)?(?:하고\s?싶|할\s?수\s?있|하려면|드려도|드릴게|하면\s?되|해도\s?되|가능(?:할까|한가|하나|해요\?)|되나요)/;
+// 한 마디로 번호만 청하는 말("대표번호요", "대표번호?", "회사 번호", "연락처요") — 말 한 토막이 이것뿐일 때만("대표번호로 연락드릴게요"·"대표 메뉴" 같은 말은 아님)
+const PHONE_REQ_SHORT = /^\s*(?:(?:전화|대표|회사|사무실)\s?)?(?:번호|전화번호|연락처)\s?(?:요|를요|이요|가요|는요|좀요?)?\s*[?!.~]*\s*$/;
 const PHONE_REQ_EN = /\b(?:what(?:'s| is)|give|share|send|tell)\b[^.?!\n]{0,25}\b(?:phone|contact|main)\s?number\b|\b(?:can|could|may)\s+i\s+(?:call|phone)\b|\b(?:want|like|prefer)\s+to\s+(?:call|talk\s+(?:on|over)\s+the\s+phone)\b|\byour\s+(?:phone|main|contact)\s+number\b/i;
 const URGENT_EN = /\burgent\b[^.?!\n]{0,40}\b(?:call|phone)\b/i;   // 쉼표를 넘어 한 문장 안에서
 const PHONE_NO = /필요\s?없|필요하지\s?않|안\s?(?:알려|주셔도|해도)|않아도|싫|말고|괜찮아요|알려\s?드[리릴립]|\b(?:don'?t|do not|no need|not necessary|no thanks)\b/i;
-const PHONE_ASKED = (t) => String(t || '').split(/(?<=[.?!\n,])/).some((c) => (PHONE_REQ_KO.test(c) || PHONE_REQ_EN.test(c)) && !PHONE_NO.test(c)) || URGENT_EN.test(String(t || '')) || require('./lead-marks.js').URGENT_CONTACT.test(t);
+const PHONE_ASKED = (t) => String(t || '').split(/(?<=[.?!\n,])/).some((c) => (PHONE_REQ_KO.test(c) || PHONE_REQ_SHORT.test(c) || PHONE_REQ_EN.test(c)) && !PHONE_NO.test(c)) || URGENT_EN.test(String(t || '')) || require('./lead-marks.js').URGENT_CONTACT.test(t);
 // 서버가 대표번호를 안내해도 되는 말: 번호·통화 요청, 급한 연락, 번호를 남기기 싫다·지워 달라(knowledge.js 기존 승인 정책)
 const PHONE_ALLOWED = (t) => PHONE_ASKED(t) || /번호.{0,8}(?:싫|안\s?남|못\s?남|말고|부담)|남기기\s?(?:싫|어렵|부담)|삭제|지워/.test(String(t || ''));
 const managerLine = (english, phone = '', site = true) => (english

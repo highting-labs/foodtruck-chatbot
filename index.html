@@ -587,7 +587,7 @@ function fillFeeTexts(){
   document.querySelectorAll('[data-fee]').forEach(el=>{ const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
 }
 let MENU_READY=false;
-let COMPANY_PHONE='1877-6901';   // 대표번호(이슈 #182) — 서버 공통 설정(/api/menu의 phone)으로 바꿈. 모바일 번호는 저장소에 적지 않음
+let COMPANY_PHONE='010-2482-6901 / 1877-6901';   // 대표번호(이슈 #182, 12-14 확정) — 서버 공통 설정(/api/menu의 phone)으로 바꿈
 async function loadSiteMenu(){
   try{
     const r=await fetch('/api/menu'); const d=await r.json(); if(d&&typeof d.phone==='string'&&/^[\d -/]{9,40}$/.test(d.phone)) COMPANY_PHONE=d.phone; if(!d||!Array.isArray(d.menus)) throw new Error('메뉴판 형식');

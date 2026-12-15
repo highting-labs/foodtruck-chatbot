@@ -23,12 +23,12 @@ function popupBlock(lang = 'ko', env = process.env) {
 }
 // 담당 매니저 이름·개인 번호를 글에서 뺌(#246 후속 — 12-04 이전 대화에 붙어 있던 매니저 묶음을 모델이 다시 옮기지 않게, 손님 답에도 나가지 않게)
 // 번호가 든 문장·줄은 통째로 빼고, 이름만 나오면 "담당 매니저"로 바꿈. 설정이 없으면 예전 묶음 머리줄만 뺌
-// 번호는 하이픈·공백·점·괄호·+82 국제 형식을 국내 숫자열로 맞춰 비교(GPT 검수). 모바일 대표번호가 매니저 번호와 겹치면 공용 확인 전까지 매니저 번호로 보고 뺌
-// (그때 대표번호 안내는 1877-6901만 — src/config/company-contact.js). 다 지워지는 답이면 연락처 안내로 대신(빈 답 방지)
+// 번호는 하이픈·공백·점·괄호·+82 국제 형식을 국내 숫자열로 맞춰 비교(GPT 검수). 대표번호(010-2482-6901 / 1877-6901, 12-14 확정)는 매니저 번호와 겹쳐도 회사 번호로 두고 빼지 않음 — src/config/company-contact.js. 다 지워지는 답이면 연락처 안내로 대신(빈 답 방지)
 const EMPTY_AFTER_HIDE = { ko: '연락처를 남겨 주시면 담당 매니저가 상담 내용을 확인해 연락드려요.', en: 'Please leave your phone number or email and our manager will contact you.' };
 function hideManagers(text, env = process.env) {
-  const { phoneDigits } = require('../config/company-contact.js');
-  const ms = popupManagers(env), mine = new Set(ms.map((m) => m.phone.replace(/\D/g, '')));
+  const { phoneDigits, companyPhones } = require('../config/company-contact.js');
+  const ms = popupManagers(env), co = new Set(companyPhones(env).map((p) => p.replace(/\D/g, '')));
+  const mine = new Set(ms.map((m) => m.phone.replace(/\D/g, '')).filter((d) => !co.has(d)));   // 회사 대표번호는 매니저 번호로 보고 빼지 않음(12-14 확정)
   let s = String(text || '');
   const before = s;
   // 예전 묶음(머리줄 + 바로 아래 "· 이름 번호" 줄)은 통째로 뺌 — 남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과·정정함(미리보기 확인)

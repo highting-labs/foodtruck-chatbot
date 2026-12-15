@@ -9,7 +9,6 @@
 | 메뉴·단가·출장비·기타비용(발전기·X배너·실내부스 등) | 행사 보드 견적 메뉴판(Supabase `quote_menus`) | `src/menu/menu-source.js` → 챗봇·빠른 견적 | 보드 화면에서 수정(5분 안에 반영). 저장소에 금액을 적지 않음 |
 | 보드 연결 실패 때 쓰는 사본 | `src/menu/menu-snapshot.json` | `src/menu/menu-source.js` | 보드 값으로 다시 받아 갱신(손으로 값 고치지 않음) |
 | 챗봇이 소개·견적하는 기본 메뉴 목록 | `src/menu/basic-menu.js` `BASIC_MENU`(사무실 확정 엑셀) | 챗봇 | 엑셀이 바뀌면 같이 바꿈 |
-| 보드 가격 임시 덮어쓰기 | `src/menu/basic-menu.js` `PRICE_OVERRIDE` | 챗봇 | 보드 가격을 고치면 지움 |
 | 계산 기준(기본 시간·최소 주문·큰 행사·부가세·할인 검토) | `src/quote/quote-calc.js` `RULES` | 빠른 견적(브라우저)·챗봇 공용 | 대표 결정이 있을 때만, 결정일을 주석에 |
 | 지역 → 출장비 권역, 행사장 → 도시 | `src/quote/quote-engine.js` `REGION_KEYWORDS`·`VENUE_CITY` | 챗봇 | 근거 자료(실제 행사장 주소)가 있을 때만 추가 |
 | 문의 유형(케이터링·일반판매·렌탈·밥차 등)과 유형별 질문 | `src/inquiry/inquiry.js` | 챗봇 | 일반판매·밥차 비용은 정해진 것이 없어 담당자 확인으로만 |
