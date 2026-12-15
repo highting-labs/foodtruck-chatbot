@@ -121,6 +121,49 @@ test('#257 GPT 검수 P6 + #268: 사진 유형 구분 — 브랜딩 위치·스�
   assert.equal(imgs(again.reply, 'branding'), 1, again.reply); assert.equal(guides(again.reply), 1, again.reply);
 });
 
+test('#257 실제 모델 시험 B2: "로고 어디에 붙여요?"처럼 사진 말이 없어도 브랜딩 위치 질문이면 위치 안내+실제 예시, 서술·장소 질문은 0장', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
+  const ask = (t, reply = '판매하실 제품을 알려 주시겠어요?') => run({ messages: [...open, U(t)], state: st, script: [text(reply)] });
+  for (const q of ['로고 어디에 붙여요?', '현수막은 어디에 들어가요?', '브랜딩 위치가 어떻게 되나요?']) {
+    const r = await ask(q);
+    assert.equal(imgs(r.reply, 'branding'), 1, q + ' → ' + r.reply);
+    assert.equal(guides(r.reply), 1, q);
+    assert.equal(imgs(r.reply, 'wrap'), 0, q);
+  }
+  for (const q of ['로고 위치는 좌측으로 해 주세요', '행사장 어디에 있어요?']) {
+    const r = await ask(q);
+    assert.equal(imgs(r.reply, 'branding') + guides(r.reply) + imgs(r.reply, 'wrap'), 0, q + ' → ' + r.reply);
+  }
+});
+
+test('#257 실제 모델 시험 B3: "영상 모니터 설치한 모습"에 스탠바이미 사진이 붙고, 사진을 붙이지 않는 답에는 사진을 약속하는 문장이 남지 않음', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
+  const promise = '스탠바이미가 차량에 설치된 모습의 참고 사진을 함께 보내 드릴게요. 스탠바이미 설치 예시예요. 판매 제품을 알려 주시겠어요?';
+  const r = await run({ messages: [...open, U('영상 모니터 설치한 모습')], state: st, script: [text(promise)] });
+  assert.equal(imgs(r.reply, 'standby'), 2, r.reply);
+  assert.doesNotMatch(r.reply, /함께 보내 드릴게요|설치 예시예요/);
+  assert.match(r.reply, /판매 제품을 알려 주시겠어요/);
+  // 사진이 붙지 않는 질문에 모델이 사진을 약속해도 서버가 그 문장을 뺌
+  const none = await run({ messages: [...open, U('영상 모니터 설치 가능해요?')], state: st, script: [text('네, 가능해요. 설치 예시 사진을 함께 보내 드릴게요. 판매 제품을 알려 주시겠어요?')] });
+  assert.equal(imgs(none.reply, 'standby') + imgs(none.reply, 'wrap'), 0, none.reply);
+  assert.doesNotMatch(none.reply, /보내 드릴게요/);
+  assert.match(none.reply, /판매 제품을 알려 주시겠어요/);
+});
+
+test('#257 실제 모델 시험 B5: 랩핑을 따로 나열하면 브랜딩 위치 말과 함께여도 랩핑·브랜딩·스탠바이미가 각각 한 번씩', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
+  for (const q of ['랩핑이랑 브랜딩 위치, 스탠바이미 사진 다 보여 주세요', '브랜딩 위치와 랩핑, 스탠바이미 사진 보여 주세요']) {
+    const r = await run({ messages: [...open, U(q)], state: st, script: [text('보여 드릴게요.')] });
+    assert.equal(imgs(r.reply, 'wrap'), 2, q + ' → ' + r.reply);
+    assert.equal(imgs(r.reply, 'branding'), 1, q);
+    assert.equal(guides(r.reply), 1, q);
+    assert.equal(imgs(r.reply, 'standby'), 2, q);
+  }
+});
+
 test('#268: 브랜딩 위치 답에 모델이 위치 안내 그림을 직접 써도 한 번만, 케이터링 답의 기존 위치 그림은 그대로', async () => {
   const guide = '![푸드트럭 현수막 위치 안내](/images/banners/banner-guide-chat.jpg)';
   const r = await run({ messages: [U('브랜드 팝업 렌탈 문의예요.'), A('필요한 설비를 알려 주세요.'), U('현수막 위치 사진 보여 주세요')], state: { type: 'rental_event' },
