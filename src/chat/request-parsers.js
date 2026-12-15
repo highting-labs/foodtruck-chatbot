@@ -222,6 +222,9 @@ function expandSetPick(messages) {
     const sets = prev ? [...String(prev.content).matchAll(SET_LINE)].map((x) => ({ name: x[1], count: Number(x[2]) })) : [];
     const seen = sets.filter((s, k) => sets.findIndex((o) => o.name === s.name) === k);
     if (!seen.length) return m;
+    // 같은 답에서 시각·시간·인원·수량·날짜처럼 숫자로 답할 질문도 했으면 "4"가 무엇인지 모름 — 바꾸지 않고 모델이 되묻게 둠
+    const asks = String(prev.content).split(/(?<=[.?!？])\s+|\n+/).filter((x) => /\?|？|알려\s?주|말씀해\s?주|정해\s?주/.test(x));
+    if (asks.some((x) => /몇|시작\s?시|시간|인원|인분|수량|날짜|며칠|대수|명\b/.test(x))) return m;
     const n = Number(pick[1]);
     const chosen = pick[2] === '번' ? seen[n - 1] : seen.find((s) => s.count === n);
     if (!chosen) return m;
