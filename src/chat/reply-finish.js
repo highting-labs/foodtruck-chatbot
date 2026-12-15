@@ -5,7 +5,7 @@ const { VENUE_NOTICE_FULL, VENUE_NOTICE_SHORT } = require('../quote/quote-calc.j
 const { withUrgentEventGuidance } = require('../utils/urgent-event.js');
 const { LEAD_MARK_ANY, LEAD_MARKS, leadState, fixDeliveredClaim, leadMark, DELIVERED_CLAIM, endsWithLeadMark, URGENT_CONTACT, fixNoLeadReply, staffFollowup } = require('./lead-marks.js');
 const { drinkRequest } = require('./request-parsers.js');
-const { cleanLeadValue, fixWeekdays } = require('./text-fixes.js');
+const { cleanLeadValue, fixWeekdays, fixHanjaGlitch } = require('./text-fixes.js');
 const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
@@ -53,6 +53,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
     }
   }
   // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
+  if (!english) reply = fixHanjaGlitch(reply);   // '최소 주문 金액 맞춤'처럼 한글 낱말에 섞인 한자(#306)
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);
   reply = withQuoteDetails(reply, redisplay ? [redisplay] : calcs, english, lastUserText);

@@ -2,7 +2,8 @@ const { quoteSpec, condQuote, amounts, itemUnit } = require('../notification/quo
 const { DRINK_RESET } = require('./request-parsers.js');
 
 const TOTAL = /^\s*(?:[-·•]\s*)?(?:\*\*\s*)?(?:합계|총액|공급가액|음식값|Total|Food subtotal)\s*(?:[:—]\s*)?(?:\*\*\s*)?\d/i;
-const COST = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?|좌[·\s]*우\s*(?:맞춤\s*)?현수막|Custom side banners|자가발전기|발전기|Generator|추가\s*시간|Additional serving time|X\s*배너|스티커|섹터\s*이동|모니터|실내\s*부스|최소 주문 금액 맞춤)[^\n]*?(?:[:—=]|\d[\d,]*\s*(?:원|KRW)|무료|미포함|별도 확인)/i;
+// 최소 주문 맞춤 줄은 '金액'·'금액 없이'처럼 모델이 글자를 바꿔 써도 가격 줄로 봄 — 못 알아보면 서버 명세 아래에 한 번 더 남던 일(#306)
+const COST = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?|좌[·\s]*우\s*(?:맞춤\s*)?현수막|Custom side banners|자가발전기|발전기|Generator|추가\s*시간|Additional serving time|X\s*배너|스티커|섹터\s*이동|모니터|실내\s*부스|최소\s*주문(?:\s*\S{1,3})?\s*맞춤)[^\n]*?(?:[:—=]|\d[\d,]*\s*(?:원|KRW)|무료|미포함|별도 확인)/i;
 const ITEM = /(?:\d[\d,]*\s*(?:원|KRW)\s*[×x*]\s*\d|\d+\s*(?:잔|인분|cups?|servings?)\s*[:—=]\s*\d)/i;
 const VAT = /^\s*(?:[-·•]\s*)?(?:부가세\s*(?:별도|포함)|VAT\s*(?:excluded|included))/i;
 

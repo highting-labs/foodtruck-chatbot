@@ -47,4 +47,8 @@ function fixWeekdays(text, now = Date.now()) {
   });
 }
 
-module.exports = { cleanLeadValue, cleanLead, sheetSafe, fixPastDate, fixWeekdays };
+// 한글 낱말에 붙어 나온 한자 한 글자(모델 출력 '金액' 등)를 한글로 — 금액 글자만(#306). 한자만으로 된 낱말은 건드리지 않음
+const HANJA_IN_WORD = { '金': '금', '額': '액' };
+const fixHanjaGlitch = (text) => String(text || '').replace(/[金額](?=[가-힣])|(?<=[가-힣])[金額]/g, (c) => HANJA_IN_WORD[c]);
+
+module.exports = { cleanLeadValue, cleanLead, sheetSafe, fixPastDate, fixWeekdays, fixHanjaGlitch };
