@@ -41,7 +41,13 @@ const ASK_LIKE = new RegExp(SHOW_CASES.source + '|\\?|어디|어떻|알려|궁�
 const BRAND_LOC = (t) => (/어디에?\s?(?:붙|들어|부착)/.test(t) || (/위치|자리|부분|어디/.test(t) && BRAND_WORD.test(t))) && ASK_LIKE.test(t);
 // 랩핑을 따로 나열("랩핑이랑 브랜딩 위치, …")하면 브랜딩 위치 말과 함께 나와도 랩핑 사례도 붙임(#257 시험 B5)
 const WRAP_LISTED = /(?:랩핑|래핑)(?:\s?(?:사례|사진))?\s*(?:이랑|랑|와|과|하고|및|,)|(?:이랑|랑|와|과|하고|및|,)\s*(?:랩핑|래핑)/;
-const STANBY_ASK = /스탠바이미|영상|모니터|stanbyme/i;
+// 스탠바이미 = 우리 영상 출력 모니터 상품. "영상 촬영"·CCTV 모니터 같은 다른 뜻은 제외(#257 GPT 4문장 점검)
+const STANBY_ASK = /스탠바이미|stanbyme|영상\s?(?:출력|송출|재생|상영|틀|튼|모니터)|(?:홍보|광고)\s?(?:영상\s?)?모니터|모니터\s?(?:를\s?)?설치/i;
+const STANBY_OTHER = /CCTV|씨씨티비|촬영/i;
+// 사진을 안 보여 줘도 된다는 말(거절·부정)이면 어떤 사진도 붙이지 않음
+const NO_PHOTO = /필요\s?(?:없|하지\s?않)|안\s?(?:보여|봐도|보내)|괜찮아요|괜찮습니다|됐어요|됐습니다|않아도|싫어/;
+// 장소 위치를 묻는 말(P6와 같은 원리) — 실내부스 사례 요청에서도 제외
+const PLACE_LOC = /위치|자리|어디/;
 const WRAP_WORD = /랩핑|래핑/;
 const CASE_WORD = /사례|레퍼런스|포트폴리오/;
 
@@ -49,8 +55,9 @@ const CASE_WORD = /사례|레퍼런스|포트폴리오/;
 // 브랜딩 위치·스탠바이미 사진을 물으면 해당 사진(여러 유형을 한 번에 물어도 각각, 다시 물으면 또)
 function wrapCaseFor({ lastText, prevBot }) {
   const t = String(lastText || '');
+  if (NO_PHOTO.test(t)) return '';
   const show = SHOW_CASES.test(t);
-  const loc = BRAND_LOC(t), stanby = show && STANBY_ASK.test(t);
+  const loc = BRAND_LOC(t), stanby = show && STANBY_ASK.test(t) && !STANBY_OTHER.test(t);
   const wrapAsked = show && (WRAP_WORD.test(t) ? (CASE_WORD.test(t) || !loc || WRAP_LISTED.test(t)) : (CASE_WORD.test(t) && !loc && !stanby && !LOC_ASK.test(t)));
   const wrapFirst = WRAP_WORD.test(t) && !loc && !LOC_ASK.test(t) && !shown(prevBot, WRAP_CASE_MARK);
   return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
@@ -66,7 +73,7 @@ function dropPhotoPointers(text, promises) {
 }
 // 케이터링 상담: 실내부스 비용이 들어간 견적을 처음 보여 줄 때(indoorSaid), 손님이 실내 사례·사진을 보여 달라고 할 때
 function indoorCaseFor({ lastText, prevBot, indoorSaid }) {
-  const asked = /실내|부스|로비|강당/.test(lastText) && SHOW_CASES.test(lastText);
+  const asked = /실내|부스|로비|강당/.test(lastText) && SHOW_CASES.test(lastText) && !PLACE_LOC.test(lastText) && !NO_PHOTO.test(lastText);
   return asked || (indoorSaid && !shown(prevBot, INDOOR_CASE_MARK)) ? INDOOR_CASE_BLOCK : '';
 }
 

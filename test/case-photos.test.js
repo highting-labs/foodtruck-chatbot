@@ -181,6 +181,27 @@ test('#257 재시험: 사진 약속 문장만 지우고 거절·안내 문장(�
   assert.match(p.reply, /네, 가능해요/);
 });
 
+test('#257 GPT 4문장 점검: "영상 촬영"·CCTV 모니터·사진 거절·실내 행사장 위치 질문에 엉뚱한 사진을 붙이지 않음', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
+  const ask = (t) => run({ messages: [...open, U(t)], state: st, script: [text('네, 알겠어요. 판매 제품을 알려 주시겠어요?')] });
+  // 영상 '촬영' 사례: 스탠바이미 아님. "사례 보여 주세요"는 기존 규칙대로 랩핑 사례(유형을 말하지 않은 사례 요청)
+  const shoot = await ask('영상 촬영 사례 사진 보여 주세요');
+  assert.equal(imgs(shoot.reply, 'standby'), 0, shoot.reply);
+  assert.equal(imgs(shoot.reply, 'wrap'), 2, shoot.reply);
+  const cctv = await ask('CCTV 모니터 사진 있나요?');
+  assert.equal(imgs(cctv.reply, 'standby') + imgs(cctv.reply, 'wrap') + imgs(cctv.reply, 'branding'), 0, cctv.reply);
+  for (const q of ['스탠바이미 사진은 필요 없어요', '랩핑 사진은 괜찮아요', '브랜딩 위치 사진은 안 보여 줘도 돼요']) {
+    const r = await ask(q);
+    assert.equal(imgs(r.reply, 'standby') + imgs(r.reply, 'wrap') + imgs(r.reply, 'branding') + guides(r.reply), 0, q + ' → ' + r.reply);
+  }
+  // 케이터링: 실내 행사장 "위치" 질문에는 실내부스 사례를 붙이지 않음, 사례를 물으면 그대로 붙음
+  const cat = (t) => run({ messages: [U(t)], state: { type: 'catering' }, script: [text('실내 행사 가능 여부는 담당자가 확인해요.')] });
+  assert.equal(imgs((await cat('실내 행사장 위치 사진 있어요?')).reply, 'indoor'), 0);
+  assert.equal(imgs((await cat('실내부스 사진은 괜찮아요')).reply, 'indoor'), 0);
+  assert.equal(imgs((await cat('실내부스 사례 사진 보여 주세요')).reply, 'indoor'), 2);
+});
+
 test('#268: 브랜딩 위치 답에 모델이 위치 안내 그림을 직접 써도 한 번만, 케이터링 답의 기존 위치 그림은 그대로', async () => {
   const guide = '![푸드트럭 현수막 위치 안내](/images/banners/banner-guide-chat.jpg)';
   const r = await run({ messages: [U('브랜드 팝업 렌탈 문의예요.'), A('필요한 설비를 알려 주세요.'), U('현수막 위치 사진 보여 주세요')], state: { type: 'rental_event' },
