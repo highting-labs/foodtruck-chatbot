@@ -1,7 +1,7 @@
 // src/chat/quote-tool.js — calculate_quote 도구 실행 — 모델 입력 보정(현수막·허가·음료 기준 세트·시간·옵션·실내부스·전기·발전기) 뒤 계산, 연락처 카드 단계별로 모델에게 넘길 결과 정하기
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { fixPastDate } = require('./text-fixes.js');
-const { drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange, timeFromRequest } = require('./request-parsers.js');
+const { setPickCandidates, drinkRequest, STD_DRINK_COUNTS, milkWish, endTimeChange, timeFromRequest } = require('./request-parsers.js');
 const { sidesDecision, parseSides } = require('./side-banner-consent.js');
 const { staffFollowup } = require('./lead-marks.js');
 const { calculateQuote, resolveRegion } = require('../quote/quote-engine.js');
@@ -57,7 +57,18 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
   if (dreq && (cin.items || []).some((it) => isSet(it.name))) {
     // 손님이 말한 세트 중 가장 나중에 말한 것(앞에서 간편을 말했다가 "베이직으로"라고 바꾼 경우)
     const lastPos = ([k, n]) => Math.max(userAll.lastIndexOf(k), ...[...userAll.matchAll(new RegExp('(^|\\D)' + n + '\\s?종', 'g'))].map((m) => m.index));
-    const userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].map((s) => [s, lastPos(s)]).filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)[0];
+    let userSet = [['실속', '2'], ['간편', '4'], ['베이직', '7'], ['클래식', '15']].map((s) => [s, lastPos(s)]).filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)[0];
+    // 세트 목록 바로 뒤 숫자만 한 답("4", "2번"): 모델이 고른 세트가 그 숫자의 후보와 같으면 손님이 고른 세트로 인정(12-15 실무 대화 — request-parsers.js setPickCandidates).
+    // 그 숫자 답이 세트 이름을 말한 마지막 말보다 뒤일 때만(앞서 "베이직"이라 했다가 목록에 "4"로 바꾼 경우 포함)
+    {
+      const pick = setPickCandidates(messages);
+      const modelSet = (cin.items || []).map((it) => String(it.name || '')).find(isSet) || '';
+      const hit = pick && pick.sets.find((s) => modelSet.startsWith(s.name));
+      const userMsgs = messages.filter((m) => m.role === 'user' && typeof m.content === 'string');
+      const lastNamed = userMsgs.map((m) => /(실속|간편|베이직|클래식)/.test(m.content)).lastIndexOf(true);
+      const pickOrder = pick ? userMsgs.indexOf(messages[pick.index]) : -1;
+      if (hit && pickOrder > lastNamed) { userSet = [hit.name, String({ 실속: 2, 간편: 4, 베이직: 7, 클래식: 15 }[hit.name])]; meta.setPickGuard = { said: messages[pick.index].content, set: hit.name }; }
+    }
     if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {
       cin.items = cin.items.map((it) => (isSet(it.name) && !/간편/.test(it.name) ? Object.assign({}, it, { name: '간편세트(커피음료 4종)' }) : it));
       drinkBasis = '간편세트(4종)'; meta.drinkBasisGuard = true;
