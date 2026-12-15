@@ -119,14 +119,17 @@ function findExtra(data, name) {
   return (data.extras || []).find((m) => norm(m.name) === n) || (!sharedBase && (data.extras || []).find((m) => base(m.name) === n)) || null;
 }
 
+// 읽기: 기본은 site_menus(기존 그대로). MENU_SOURCE=contract일 때만 공통 메뉴 계약 경로(이슈 #238 1단계, src/menu/menu-contract-adapter.js)
+// 반환 { rows, meta } — meta는 계약 경로의 revision·content_hash(기본 경로는 null)
 async function fetchLive() {
+  if (process.env.MENU_SOURCE === 'contract') return require('./menu-contract-adapter.js').fetchContract({ apikey: SB_KEY });
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
   try {
     const r = await fetch(`${SB_URL}/rest/v1/site_menus?select=*&order=sort_order`, { headers: { apikey: SB_KEY }, signal: ctl.signal });
     if (!r.ok) throw new Error('메뉴판 응답 ' + r.status);
     const rows = await r.json();
     if (!Array.isArray(rows) || !rows.length) throw new Error('메뉴판이 비어 있음');
-    return rows;
+    return { rows, meta: null };
   } finally { clearTimeout(t); }
 }
 
@@ -134,7 +137,13 @@ async function fetchLive() {
 async function getMenuData() {
   if (cache && Date.now() - cachedAt < TTL_MS) return cache;
   try {
-    cache = build(await fetchLive(), 'live'); cachedAt = Date.now();
+    const live = await fetchLive();
+    if (live.meta && live.meta.content_hash && cache && cache.content_hash === live.meta.content_hash) {
+      cache.revision = live.meta.revision; cachedAt = Date.now();   // 내용이 같으면(content_hash 동일) 다시 만들지 않고 캐시 유지 — revision만 갱신
+    } else {
+      cache = build(live.rows, 'live'); cachedAt = Date.now();
+      if (live.meta) { if (live.meta.revision != null) cache.revision = live.meta.revision; if (live.meta.content_hash != null) cache.content_hash = live.meta.content_hash; }   // 기록만 함(캐시 검증 설계용)
+    }
   } catch (e) {
     if (!cache) { const snap = require('./menu-snapshot.json'); cache = build(snap.rows || [], 'snapshot'); cachedAt = Date.now() - TTL_MS + 30000; }  // 30초 뒤 다시 시도
   }
