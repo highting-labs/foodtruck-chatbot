@@ -31,7 +31,7 @@ const { cardAndFollowups } = require('../src/chat/card-and-followups.js');
 const { minOrderExit } = require('../src/chat/min-order-exit.js');
 const { buildNextState } = require('../src/chat/next-state.js');
 const { LEAD_SAVE_PENDING, leadFailReply, leadFailReason, leadMark, leadState, looksLikeChange, cancellationRequested, quoteInquiry, proceedIntent, resolveStaffFollowup, receiptOk, channelState, boardRequired } = require('../src/chat/lead-marks.js');
-const { drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
+const { expandSetPick, drinkRequest, extrasSaid, drinkPicker, milkAskPending, nonMilkPart, milkWish } = require('../src/chat/request-parsers.js');
 const { cleanLead, fixPastDate, fixWeekdays } = require('../src/chat/text-fixes.js');
 const { todayText, contactWhen } = require('../src/knowledge/runtime-notes.js');
 
@@ -132,6 +132,7 @@ module.exports = async function handler(req, res) {
         ? m.content.slice(0, MAX_USER_CHARS) + '\n\n(손님 말이 너무 길어 뒷부분이 잘렸어요. 놓친 내용이 있을 수 있으니 필요한 건 다시 여쭤보세요.)'   // 잘린 걸 챗봇이 알게
         : m.role === 'assistant' ? hideManagers(dropStaleCompanyPhone(m.content.slice(0, MAX_BOT_CHARS), { english: !/[가-힣]/.test(m.content) })) : m.content.slice(0, MAX_USER_CHARS) }));   // 앞 답에 남은 담당 매니저 번호를 모델이 다시 옮기지 않게(#246)
     while (messages.length && messages[0].role !== 'user') messages.shift();
+    messages.splice(0, messages.length, ...expandSetPick(messages));   // 세트 목록 뒤 숫자만 한 답("4")을 고른 세트로 — src/chat/request-parsers.js
     if (!messages.length) return res.status(400).json({ error: '메시지가 비어 있어요.' });
 
     // 호출 횟수 제한 — 걸리면 AI를 부르지 않고 안내만 (손님 화면엔 보통 답처럼 보임)
