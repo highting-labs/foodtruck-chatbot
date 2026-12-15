@@ -12,6 +12,7 @@ const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
+const { blockedReply } = require('./blocked-reply.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
@@ -183,6 +184,8 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   reply = withGasNotice(reply, allUserTexts, english, [CARD_LINE, RANGE_LINE].map(x=>english?x.en:x.ko).find(t=>reply.endsWith(t)) || '');
   if (leadKind) reply += '\n\n' + leadMark(lstate === 'delivered' ? 'delivered' : 'stored', leadKind, english);
   if (lstate) meta.leadState = lstate;
+  // 계약 경로에서 메뉴판 최신 값을 못 읽은 상태(기본 경로에는 없음): 가격 인쇄 메뉴판 이미지·"바로 계산" 약속·메뉴판 가격 지칭을 뺌(이슈 #238)
+  if (!english && (await getMenuData()).commitBlocked) { const fixed = blockedReply(reply); if (fixed !== reply) { reply = fixed; meta.blockedReplyGuard = true; } }
   return { lstate, reply };
 }
 

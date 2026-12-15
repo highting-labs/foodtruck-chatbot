@@ -221,3 +221,46 @@ test('index.html: /api/menu의 commitBlocked(=== true)일 때만 금액 표시�
   assert.doesNotMatch(block, /won\(|subtotal|예상 금액/);   // 차단 분기에는 금액 표시가 없음
   assert.ok(html.indexOf('if(MENU_BLOCKED){') < html.indexOf('const R=QuoteCalc.calc('), '금액 계산보다 앞에서 return');
 });
+
+// ── 실제 모델 시험(3a65c53) 지적 3건
+test('차단 중 최종 답: 가격이 인쇄된 메뉴판 이미지는 빼고 음식 사진은 남김 / 기본 경로는 그대로', async () => {
+  const img = '![커피·음료 세트 메뉴판](/images/menus/menu-coffee-set-chat.jpg)\n\n![커피·음료 15종 메뉴판](/images/menus/menu-coffee-classic-chat.jpg)\n\n![간식 메뉴판](/images/menus/menu-snack-chat.jpg)';
+  const food = '![아메리카노](/images/foods/americano.webp)';
+  const say = `커피 세트를 소개해 드려요.\n\n${img}\n\n${food}`;
+  net.contract = 'http500'; net.site = 'ok';
+  const x = load('contract');
+  const r = await chat(x, [U('아메리카노 한 잔 얼마예요?')], [text(say)]);
+  assert.doesNotMatch(r.reply, /\/images\/menus\/|menu-[a-z-]+-chat\.jpg/); assert.match(r.reply, /americano\.webp/); assert.equal(r.body.reply === r.reply, true);
+  const y = load(null);   // 기본 경로: 이미지 그대로
+  const d = await chat(y, [U('아메리카노 한 잔 얼마예요?')], [text(say)]);
+  assert.match(d.reply, /menu-coffee-set-chat\.jpg/);
+});
+
+test('차단 중 최종 답: "바로 계산해 드릴게요" 약속과 "메뉴판 가격" 지칭을 담당자 안내로 바꿈 / 프롬프트에 같은 금지 문구 / 기본 경로 그대로', async () => {
+  const say = "**X배너**: 1장당 메뉴판 '출력물' 가격이에요.\n정확한 금액은 아래를 알려 주시면 바로 계산해 드릴게요.";
+  net.contract = 'http500'; net.site = 'ok';
+  const x = load('contract');
+  const r = await chat(x, [U('발전기 비용이랑 X배너 가격 알려 주세요')], [text(say)]);
+  assert.doesNotMatch(r.reply, /계산해 드릴게요|메뉴판\s?'?출력물'?\s?가격|메뉴판 가격/); assert.match(r.reply, /담당자가 확인해서 안내드려요/);
+  assert.match(menuBlock(net.models[0]), /바로 계산해 드릴게요"라고 약속하지 말고/); assert.match(menuBlock(net.models[0]), /가격이 인쇄된 메뉴판 사진 첨부도 하지 마세요/);
+  const y = load(null);
+  const d = await chat(y, [U('발전기 비용이랑 X배너 가격 알려 주세요')], [text(say)]);
+  assert.match(d.reply, /바로 계산해 드릴게요/);
+  const { blockedReply } = require('../src/chat/blocked-reply.js');
+  assert.equal(blockedReply('안녕하세요.'), '안녕하세요.');   // 해당 없는 글은 그대로
+});
+
+test('차단 접수: 금액은 미확정이어도 손님이 말한 메뉴·수량은 직원 알림에 남음(calculate_quote 입력 → 없으면 접수 글) / 기본 경로 접수는 기존 그대로', async () => {
+  const lead = { contactName: '시험회사', phone: '010-5555-0199', menu: '베이직세트 200잔', region: '용인', eventDate: '2026-12-20', serveTime: '14:00~17:00' };
+  const msgs = [U('베이직세트 200잔 용인 12월 20일 14시 전기 가능, 연락처 010-5555-0199 시험회사예요')];
+  const calc = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '용인', eventDate: '2026-12-20', startTime: '14:00', powerAvailable: true };
+  net.contract = 'http500';
+  const x = load('contract');
+  await chat(x, msgs, [tool('calculate_quote', calc), tool('submit_lead', lead), text('접수했어요.')]);
+  assert.match(net.sms.join('\n'), /메뉴: 베이직세트\(커피음료 7종\)/); assert.match(net.sms.join('\n'), /수량: 200잔/); assert.match(net.sms.join('\n'), /메뉴판 최신 확인 필요\(금액 미확정\)/);
+  assert.doesNotMatch(net.sms.join('\n'), /\d{3},\d{3}원/);
+  // 계산 없이 접수만 부른 경우: 접수 글의 "이름 N잔"에서
+  const x2 = load('contract');
+  await chat(x2, msgs, [tool('submit_lead', lead), text('접수했어요.')]);
+  assert.match(net.sms.join('\n'), /메뉴: 베이직세트/); assert.match(net.sms.join('\n'), /수량: 200잔/);
+});
