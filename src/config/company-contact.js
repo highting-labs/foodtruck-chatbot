@@ -1,7 +1,7 @@
 // src/config/company-contact.js — 회사 대표번호 공통 설정(이슈 #182)
 // 고객 안내는 "모바일 대표번호 / 기존 대표번호" 순서. 확정된 공개 회사 번호(12-14 결정): 010-2482-6901 / 1877-6901.
-// 모바일 번호는 기본값 MOBILE이고, 운영 설정(환경변수 COMPANY_MOBILE)에 형식이 맞는 번호가 있으면 그 값이 우선한다.
-// 형식이 틀린 COMPANY_MOBILE은 무시하고 기본값을 쓴다.
+// 모바일 대표번호는 확정값 MOBILE 하나만 쓴다. 환경변수 COMPANY_MOBILE은 더 이상 쓰지 않는다(운영 값이 매니저 개인 번호여도 손님에게 나가지 않게).
+// 회사 번호는 MOBILE·LANDLINE 두 개뿐이고, 그 밖의 번호(매니저 번호 포함)는 회사 번호로 보지 않는다.
 const LANDLINE = '1877-6901';
 const MOBILE = '010-2482-6901';   // 회사 모바일 대표번호(12-14 확정)
 const digits = (s) => String(s || '').replace(/\D/g, '');
@@ -11,11 +11,8 @@ function normPhone(v) { let d = digits(v); if (/^82(?=0?1\d{8,9}$|0?[2-6]\d{7,9}
 const PHONE_TOKEN = /(?:(?:\+\s?|(?<![\d+]))82[\s.\-]*(?:\(0\)[\s.\-]*)?|\b0)\d{1,2}[\s.\-)]*\d{3,4}[\s.\-]*\d{4}(?!\d)|(?<!\d)1[5-9]\d{2}[\s.\-]*\d{4}(?!\d)/g;
 const phoneDigits = (text) => (String(text || '').match(PHONE_TOKEN) || []).map(normPhone);
 
-function rawMobile(env = process.env) {
-  const m = String(env.COMPANY_MOBILE || '').trim();
-  return /^010-\d{4}-\d{4}$/.test(m) ? m : MOBILE;
-}
-function companyMobile(env = process.env) { return rawMobile(env); }
+function rawMobile() { return MOBILE; }   // env 인자·COMPANY_MOBILE 무시(12-14 확정값 고정)
+function companyMobile() { return MOBILE; }
 function companyPhones(env = process.env) { return [companyMobile(env), LANDLINE].filter(Boolean); }
 // 손님에게 보여 줄 대표번호 글: "010-2482-6901 / 1877-6901"
 function phoneText(env = process.env) { return companyPhones(env).join(' / '); }
