@@ -126,6 +126,31 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
 .tochat b{color:var(--blue);font-size:15px}
 @media (hover:hover){.tochat:hover{background:var(--bg-soft)}}
 
+
+/* 추가 출력물은 기본 서비스와 확실히 구분: 불투명 브랜드 블루 + 흰 글씨 + 체크 */
+.zonebtn.on:not(.locked){background:#003892;border:2px solid #fff;box-shadow:0 0 0 2px #003892;color:#fff;display:flex;align-items:center;justify-content:center}
+.zonebtn.on:not(.locked)::before{content:attr(data-selected-label);font-size:clamp(10px,2vw,15px);font-weight:800;line-height:1.25;text-align:center;padding:3px}
+.zonebtn.on:not(.locked)::after{background:#fff;color:#003892}
+.poschip.on:not(.locked){background:#003892;border-color:#003892;color:#fff;box-shadow:none}
+.poschip.on:not(.locked) small{color:#fff}
+.poschip.on:not(.locked)::after{background:#fff;color:#003892}
+.zonebtn:focus-visible,.poschip:focus-visible{outline:3px solid #f59e0b;outline-offset:3px}
+#quickReview{box-sizing:border-box;width:min(520px,calc(100% - 24px));max-height:min(88dvh,760px);padding:0;border:1px solid var(--line);border-radius:16px;color:var(--ink);background:var(--white);box-shadow:0 16px 64px #060c1f40;overflow:auto}
+#quickReview::backdrop{background:rgba(6,12,31,.56)}
+.qreview-form{padding:20px;margin:0}
+.qreview-form h2{font-size:20px;margin:0 0 6px;color:var(--navy)}
+.qreview-intro{color:var(--ink-3);font-size:14px;margin:0 0 14px}
+.qreview-fields{margin:0}
+.qreview-row{display:grid;grid-template-columns:minmax(76px,.7fr) minmax(0,1.3fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px;line-height:1.45}
+.qreview-row dt{color:var(--ink-3)}
+.qreview-row dd{margin:0;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
+.qreview-total{margin:14px 0;padding:14px;background:var(--bg-soft);border-radius:12px;font-size:15px;line-height:1.5}
+.qreview-total strong{display:block;font-size:22px;color:var(--navy);margin-top:4px}
+.qreview-actions{position:sticky;bottom:0;background:var(--white);display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 0 0}
+.qreview-actions button{min-height:48px;border:1px solid var(--blue);border-radius:12px;font:inherit;font-weight:700;cursor:pointer;background:var(--white);color:var(--blue)}
+.qreview-actions button[value="confirm"]{background:var(--blue);color:#fff}
+.qreview-actions button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
 /* 결과 */
 .result{padding:0 16px 24px}
 @media (min-width:900px){
@@ -450,17 +475,17 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
           <!-- 사진 위 클릭 존: 상단·중앙은 고정 체크, 좌·우·X배너·스티커는 클릭 토글(하단과 동기화). 좌표는 % (필요 시 미세조정) -->
           <button type="button" class="zonebtn on locked" style="top:31.7%;left:25.7%;width:33.3%;height:8.3%" aria-label="상단 (기본 무료)"></button>
           <button type="button" class="zonebtn on locked" style="top:56.6%;left:28.6%;width:36.2%;height:17.4%" aria-label="행사 메뉴판 (기본 무료)"></button>
-          <button type="button" class="zonebtn" data-face="좌" onclick="toggleFace('좌')" style="top:52.2%;left:2.7%;width:14.9%;height:23.5%" aria-label="좌측 현수막 추가"></button>
-          <button type="button" class="zonebtn" data-face="우" onclick="toggleFace('우')" style="top:51.9%;left:66.2%;width:15.2%;height:23.6%" aria-label="우측 현수막 추가"></button>
-          <button type="button" class="zonebtn zlight" data-opt="xbanner" onclick="toggleOpt('xbanner')" style="top:50.8%;left:83.1%;width:14.7%;height:41.8%" aria-label="X배너 추가"></button>
-          <button type="button" class="zonebtn zlight" data-opt="sticker" onclick="toggleOpt('sticker')" style="top:78%;left:48%;width:23%;height:14.6%" aria-label="컵홀더 스티커 추가"></button>
+          <button type="button" class="zonebtn" data-face="좌" aria-pressed="false" data-selected-label="좌측 선택" onclick="toggleFace('좌')" style="top:52.2%;left:2.7%;width:14.9%;height:23.5%" aria-label="좌측 현수막 추가"></button>
+          <button type="button" class="zonebtn" data-face="우" aria-pressed="false" data-selected-label="우측 선택" onclick="toggleFace('우')" style="top:51.9%;left:66.2%;width:15.2%;height:23.6%" aria-label="우측 현수막 추가"></button>
+          <button type="button" class="zonebtn zlight" data-opt="xbanner" aria-pressed="false" data-selected-label="X배너 선택" onclick="toggleOpt('xbanner')" style="top:50.8%;left:83.1%;width:14.7%;height:41.8%" aria-label="X배너 추가"></button>
+          <button type="button" class="zonebtn zlight" data-opt="sticker" aria-pressed="false" data-selected-label="스티커 선택" onclick="toggleOpt('sticker')" style="top:78%;left:48%;width:23%;height:14.6%" aria-label="컵홀더 스티커 추가"></button>
         </div>
         <div class="poslabel">현수막 부착 위치 <span class="pl-sub">(상단·중앙은 서비스 · 좌·우는 기본 디자인, 따로 제작은 추가 요금 — 원하시면 눌러 주세요)</span></div>
         <div class="pos-grid">
           <div class="poschip on locked">상단<small>서비스</small></div>
-          <button type="button" class="poschip" data-face="좌" onclick="toggleFace('좌')">좌측<small>추가</small></button>
+          <button type="button" class="poschip" data-face="좌" aria-pressed="false" onclick="toggleFace('좌')">좌측<small>추가</small></button>
           <div class="poschip on locked">중앙<small>서비스</small></div>
-          <button type="button" class="poschip" data-face="우" onclick="toggleFace('우')">우측<small>추가</small></button>
+          <button type="button" class="poschip" data-face="우" aria-pressed="false" onclick="toggleFace('우')">우측<small>추가</small></button>
         </div>
         <div class="opt">
           <input type="checkbox" id="xbanner">
@@ -510,6 +535,18 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
       <button type="button" class="tochat" onclick="switchTab('chat')">찾는 메뉴가 없거나 더 궁금한 점이 있나요?<br><b>대화 상담으로 편하게 물어보기 →</b></button>
     </div>
 
+    <dialog id="quickReview" aria-labelledby="quickReviewTitle">
+      <form method="dialog" class="qreview-form">
+        <h2 id="quickReviewTitle">견적 내용 확인</h2>
+        <p class="qreview-intro">입력하신 내용을 확인해 주세요. 견적 요청하기를 누르면 담당자에게 전달돼요.</p>
+        <dl class="qreview-fields" id="quickReviewFields"></dl>
+        <div class="qreview-total" id="quickReviewTotal"></div>
+        <div class="qreview-actions">
+          <button type="submit" value="cancel" autofocus>내용 수정</button>
+          <button type="submit" value="confirm">견적 요청하기</button>
+        </div>
+      </form>
+    </dialog>
     <div class="result" id="result" style="display:none"></div>
   </section>
 
@@ -688,7 +725,7 @@ sH.value=11; eH.value=14;
 const faceState={상단:true,중앙:true,좌:false,우:false};
 function toggleFace(name){
   faceState[name]=!faceState[name];
-  document.querySelectorAll('[data-face="'+name+'"]').forEach(function(el){ el.classList.toggle('on',faceState[name]); });
+  document.querySelectorAll('[data-face="'+name+'"]').forEach(function(el){ el.classList.toggle('on',faceState[name]); el.setAttribute('aria-pressed',String(faceState[name])); });
 }
 /* X배너·스티커: 사진 존 ↔ 하단 체크박스 양방향 동기화 */
 function toggleOpt(id){
@@ -699,7 +736,7 @@ function toggleOpt(id){
 ['xbanner','sticker'].forEach(function(id){
   var cb=document.getElementById(id);
   if(cb) cb.addEventListener('change',function(){
-    document.querySelectorAll('.zonebtn[data-opt="'+id+'"]').forEach(function(z){ z.classList.toggle('on',cb.checked); });
+    document.querySelectorAll('.zonebtn[data-opt="'+id+'"]').forEach(function(z){ z.classList.toggle('on',cb.checked); z.setAttribute('aria-pressed',String(cb.checked)); });
   });
 });
 // 옵션 이름 글자를 눌러도 그 줄 체크가 바뀌게(체크칸 22px만 눌리던 것 — 폰에서 누르기 어려움)
@@ -795,7 +832,57 @@ function quickFlow(quote, hooks){
 }
 // [quick-send:end]
 
-document.getElementById('calc').onclick=()=>{
+// [quick-review:start] — 접수 전 확인 창. 현재 quickInput과 계산 결과의 스냅샷을 보여 준다.
+function quickReviewRows(q, adjusted, address){
+  const extra=[];
+  if(q.xbannerQty) extra.push('X배너 '+q.xbannerQty+'개');
+  if(q.stickerBundles) extra.push('컵홀더 스티커 '+q.stickerBundles*1000+'장');
+  if(q.sectorQty) extra.push('섹터 이동 '+q.sectorQty+'구역');
+  if(q.monitorQty) extra.push('스탠바이미 '+q.monitorQty+'대');
+  const sides=[q.sides.좌?'좌측':'',q.sides.우?'우측':''].filter(Boolean);
+  const time=(h)=>String(h).padStart(2,'0')+':00';
+  const rows=[
+    ['메뉴·수량',q.items.map(x=>x.name+' '+x.qty+'인분').join('\n')||'별도 상담'],
+    ['행사 지역',q.region||'미정'],
+    ['트럭 진행 장소',q.loc||'미정'],
+    ['배식 시간',time(q.startH)+' ~ '+(q.endH<q.startH?'다음 날 ':'')+time(q.endH)],
+    ['전기 지원',q.elecOk?'가능':'불가능 (발전기 필요)'],
+    ['기본 현수막','상단·중앙 (서비스)'],
+    ['추가 제작 현수막',sides.join('·')||'없음'],
+    ['추가 옵션',extra.join('\n')||'없음'],
+    ['담당자명 / 회사명',q.contact.name],
+    ['연락처',q.contact.phone]
+  ];
+  if(address) rows.push(['상세 장소 (추가 제출)',address+'\n※ 최초 요청에는 포함되지 않으며 견적 후 추가 정보로 전달해 주세요.']);
+  if(q.offMenu) rows.push(['추가 요청 메뉴',q.offMenu]);
+  if(q.inquiry) rows.push(['문의사항',q.inquiry]);
+  if(adjusted.length) rows.push(['자동 조정 안내',adjusted.join('\n')]);
+  return rows;
+}
+function confirmQuickReview(q,R,eligible,adjusted,address){
+  const rows=quickReviewRows(q,adjusted,address);
+  const dialog=document.getElementById('quickReview'), fields=document.getElementById('quickReviewFields'), total=document.getElementById('quickReviewTotal');
+  const price=eligible?'예상 견적 (부가세 별도)\n'+won(R.subtotal):'별도 상담 대상 · 담당자 확인 후 금액 안내';
+  if(typeof dialog.showModal!=='function') return Promise.resolve(window.confirm(rows.map(r=>r[0]+': '+r[1]).join('\n')+'\n\n'+price+'\n\n견적 요청을 전달할까요?'));
+  fields.replaceChildren();
+  rows.forEach(([key,val])=>{
+    const row=document.createElement('div'); row.className='qreview-row';
+    const dt=document.createElement('dt'),dd=document.createElement('dd');
+    dt.textContent=key; dd.textContent=val; row.append(dt,dd); fields.append(row);
+  });
+  total.replaceChildren();
+  total.append(document.createTextNode(eligible?'예상 견적 (부가세 별도)':'별도 상담 대상'));
+  const strong=document.createElement('strong'); strong.textContent=eligible?won(R.subtotal):'담당자 확인 후 금액 안내'; total.append(strong);
+  if(eligible){ const hint=document.createElement('div'); hint.textContent='확정 전 예상 금액이며 담당자가 최종 확인해요.'; total.append(hint); }
+  dialog.returnValue='';
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});
+    dialog.showModal();
+  });
+}
+// [quick-review:end]
+
+document.getElementById('calc').onclick=async()=>{
  try{
   const menus=[]; let food=0; const adjusts=[];
   document.querySelectorAll('.mrow').forEach(r=>{
@@ -848,6 +935,15 @@ document.getElementById('calc').onclick=()=>{
   // ----- 견적 가능 여부: 음식값 60만 이상(부가세 별도, 출장비 따로)만 자동 견적, 그 외는 유선 상담으로 -----
   // (챗봇은 모자란 금액을 '최소 주문 금액 맞춤'으로 더해 견적 — 간편 견적에서도 할지는 결정 대기, 11-25 질문지 A-2)
   const eligible = menus.length>0 && R.eligible;
+  // 확인 전에는 본견적/상담 요청을 보내지 않는다. 수정 또는 Esc는 기존 입력 그대로 복귀.
+  const calcBtn=document.getElementById('calc');
+  if(calcBtn.disabled) return;
+  const detailAddress=document.getElementById('addr').value.trim();
+  calcBtn.disabled=true;
+  let approved=false;
+  try { approved=await confirmQuickReview(quickInput,R,eligible,adjusts,detailAddress); }
+  finally { calcBtn.disabled=false; }
+  if(!approved) return;
   if(!eligible){
     const cb=document.getElementById('result'); cb.style.display='block';
     cb.innerHTML='<div class="consult"><b>📞 유선 상담 안내</b>'
@@ -906,6 +1002,7 @@ document.getElementById('calc').onclick=()=>{
     <button type="button" class="ogo" id="oGo">보내기</button>
     <div class="omsg" id="oMsg"></div>
   </div>`;
+  if(detailAddress) document.getElementById('oAddr').value=detailAddress;
   box.scrollIntoView({behavior:'smooth'});
   document.getElementById('oGo').onclick=function(){
     const dt=document.getElementById('oDate').value, pay=document.getElementById('oPay').value,
