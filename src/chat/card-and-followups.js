@@ -17,6 +17,34 @@ const { CONTACT_CLOSING, PHONE_RECHECK } = require('./reply-guards.js');
 // 담당자 카드 답에서 뺄 "연락처 문장의 꼬리": 이어 주는 말로 시작해 무엇을 알려 달라는 문장, 연락 수단 하나만 남겨도 된다는 문장
 const CONTACT_TAIL = /^(?:함께|같이|그리고|또는|아니면|혹은)\s[^.?!]*(?:알려|남겨|보내)\s?주|^(?:이메일|번호|휴대폰|전화번호|연락처)(?:만|으로만|로만)\s?(?:남기|알려|주셔|보내)/;
 
+// #310 후속: 사진·일반 정보 문의가 아니라 실제 금액 산정/견적 인계인 경우만 마지막 멘트.
+const MANUAL_PRICE = new Set(['drink_basis_unconfirmed', 'portion_unconfirmed', 'extra_menu']);
+function shouldCloseForQuote({ lastUserText, reply, calcs = [], tools = [], waiting = false }) {
+  const t = String(lastUserText || '');
+  const sentences = String(reply || '').split(/\n+|(?<=[.!?？])\s+/);
+  const lastTool = [...tools].reverse().find((x) => x && x.name === 'calculate_quote');
+  // 실제 계산 결과와 기존 조건 대기 상태가 모델 문구보다 우선한다.
+  if (waiting || calcs.some((c) => c && (c._wait || c.status === 'ok')) ||
+      (lastTool && (lastTool.waitConditions?.length || ['unknown_menu', 'below_minimum', 'below_min_servings', 'need_conditions', 'ok'].includes(lastTool.status)))) return false;
+  const field = /메뉴|수량|인원|인분|잔수|날짜|일정|장소|주소|지역|시각|시간|전기|220V|배식/;
+  const ask = /알려\s*주|말씀해\s*주|정해\s*주|선택해\s*주|여쭤|원하시|어디|언제|몇\s*(?:명|인분|잔|시|일|개)|어떤|가능하신가|가능한가/;
+  if (sentences.some((s) => field.test(s) && ask.test(s))) return false;
+  if (sentences.some((s) => /(?:합계|총액|총\s*금액|총\s*견적)[^.!?\n]{0,25}\d[\d,]*(?:\s*만)?\s*원/.test(s))) return false;
+  const handoff = sentences.some((s) => !/^\s*([-·•*]|\d+\.)\s/.test(s) &&
+    /담당(?:자|(?:\s*매니저))[^.!?\n]{0,24}(?:확인|조율)/.test(s) &&
+    /금액|견적|가격|비용|단가|요금|추가금/.test(s));
+  if (!handoff) return false;
+  // 명시적 금액 요청 또는 실제 행사 견적에 해당하는 메뉴/수량. 사진 요청 자체를 견적으로 보지 않는다.
+  const amount = /얼마|(?:금액|가격(?!표)|단가|비용|요금|추가금|출장비)[^.!?\n]{0,24}(?:알려|궁금|문의|부탁|어떻|어느\s*정도|[?？])|(?:금액|가격(?!표)|단가|비용|요금|추가금|출장비)\s*$/.test(t.trim());
+  const quoteAsk = /견적(?:서)?\s*(?:을|를|도|이|은)?\s*(?:문의|부탁|요청|알려|내|뽑|계산|받|보여)/.test(t);
+  const infoAsk = /사진|사례|이미지|모습|촬영|디자인\s*예시|가격표/.test(t);
+  if (infoAsk && !amount && !quoteAsk) return false;
+  const concrete = /\d[\d,]*(?:\s*[-~～]\s*\d[\d,]*)?\s*(?:명|인분|잔|개|대|세트)/.test(t) &&
+    /커피|음료|간식|메뉴|행사|렌탈|대여|트럭|케이터링|뷔페|주문|배식/.test(t);
+  return Boolean(amount || quoteAsk || concrete || (lastTool && MANUAL_PRICE.has(lastTool.status)) ||
+    calcs.some((c) => c && MANUAL_PRICE.has(c.status)));
+}
+
 async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, cardShown, cardSkipped, condUnknown, english, followup, gate, inState, lastUser, lastUserText, leadBefore, leadDeliveries, leadKind, messages, meta, own, ownGenSaid, powerState, preTexts, proceedAsk, reply, req, resent, retryAsNew, sessionId, sidesSaid, timeState, wantsGo }) {
   // 연락처 카드: 이번에 금액을 막았으면(ask) 정해진 카드 문장 + 화면에 카드, 건너뛴 손님(range)은 처음 한 번만 안내 문장 + '견적서 받기' 버튼
   // (카드 문장에 '연락처'가 있어 다음 답부터는 연락처 재요청이 빠짐 — 한 번만 묻기와 같은 장치)
@@ -244,13 +272,14 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (input.isUpdate ? 'update' : 'new');
   }
   // 12-15 실무 요청 — 카드·연락처 정리 처리가 끝난 뒤에 붙임(앞 단계가 연락처 문장을 지우므로)
-  // ① 접수 직전 마지막 멘트: 금액·구성을 담당자 확인으로 넘기는 답이면 견적 전이어도 그 자리에서 이 문장으로 연락처를 받음(한 대화에 한 번, 카드가 뜨는 답·최소 미달 안내 중 제외)
+  // ① 접수 직전 마지막 멘트: 실제 금액·견적을 담당자 확인으로 넘기는 답이면 조건 추가 질문이 없을 때 그 자리에서 이 문장으로 연락처를 받음(한 대화에 한 번, 카드가 뜨는 답·최소 미달 안내 중 제외)
   //   실무 캡처: "담당자가 확인해서 금액과 함께 안내드릴게요" 뒤에 연락처 요청이 지워져 "얼마예요"가 두 번 더 오감. 성함 없이 번호만 받아도 접수는 그대로
   const noContact = !meta.lead && !own.phones.length && !own.emails.length;
   const badNow = noContact && !english && badPhonesIn(lastUserText).length > 0;   // 이번 말에 검사에 걸린 번호 — 마지막 멘트 대신 다시 받기 한 문장만(PR #310 검수: 두 요청이 한 답에 겹침)
-  const handoff = reply.split('\n').some((l) => /담당자.{0,20}(확인|조율)/.test(l) && /금액|견적|가격|구성/.test(l) && !/^\s*([-·•*]|\d+\.)\s/.test(l));
+  const handoff = shouldCloseForQuote({ lastUserText, reply, calcs, tools: meta.tools,
+    waiting: Boolean(meta.condReask?.length || (inState.quote === 'wait' && !okNow)) });
   const closingSaid = messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(CONTACT_CLOSING));
-  if (!english && noContact && !badNow && !card && !minBlock && handoff && !closingSaid) {
+  if (!english && noContact && !leadBefore && !badNow && !card && !cardSkipped && !minBlock && handoff && !closingSaid) {
     reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn) && !/성함|회사명|상호/.test(sn)).join(' ').trim() || null))
       .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     reply += '\n\n' + CONTACT_CLOSING;
@@ -264,4 +293,4 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
   return { card, reply, leadKind };
 }
 
-module.exports = { cardAndFollowups };
+module.exports = { cardAndFollowups, shouldCloseForQuote };
