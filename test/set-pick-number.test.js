@@ -43,10 +43,14 @@ const names = (msgs) => { const p = setPickCandidates(msgs); return p ? p.sets.m
 test('후보: 같은 가짓수 세트와 목록 순서, "N번"은 순서만, 여러 목록 모양', () => {
   assert.deepEqual(names(convo('4')), ['간편']);
   assert.deepEqual(names(convo('4로')), ['간편']);
-  assert.deepEqual(names(convo('2')), ['실속']);   // 2종=실속, 둘째 줄도 실속
-  assert.deepEqual(names([U('x'), A('1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)'), U('2')]), ['실속', '간편']);   // 2종=실속, 둘째 줄=간편 — 어느 쪽인지는 모델이 정하고 서버는 일치만 확인
+  assert.deepEqual(names(convo('2')), ['실속']);   // 번호 없는 목록: 가짓수로만
   assert.deepEqual(names(convo('1번')), ['간편']);
   assert.deepEqual(names(convo('2번')), ['실속']);
+  assert.deepEqual(names([U('x'), A('1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)'), U('2')]), []);   // 2종=실속 vs 2번=간편 → 애매, 후보 없음
+  assert.deepEqual(names([U('x'), A('1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)'), U('3')]), ['베이직']);   // 번호 3=베이직, 3종 세트 없음
+  assert.deepEqual(names([U('x'), A('1. 간편(4종)\n2. 베이직(7종)'), U('2번')]), ['베이직']);
+  assert.deepEqual(names([U('커피3종 200'), A('- 실속(2종)\n- 간편(4종)\n- 베이직(7종)\n- 클래식(15종)'), U('3')]), []);   // 번호 없는 목록의 순서로는 안 읽음(3종 손님의 "3")
+  assert.deepEqual(names([U('x'), A('- 실속(2종)\n- 간편(4종)\n- 베이직(7종)\n- 클래식(15종)'), U('4')]), ['간편']);   // 4번째(클래식)가 아니라 4종
   for (const list of ['- 간편세트(커피음료 4종) 3,300원\n- 실속세트(커피음료 2종) 3,000원', '- **간편(4종)** 3,300원\n- **실속(2종)** 3,000원', '간편 4종 / 실속 2종 중에서 골라 주세요'])
     assert.deepEqual(names([U('커피3종 200'), A(list), U('4')]), ['간편'], list);
 });
@@ -76,10 +80,10 @@ test('모델이 숫자를 다른 뜻으로 보고 다른 세트로 부르면 인
   assert.equal(statusOf(r), 'drink_basis_unconfirmed');
 });
 
-test('번호 목록 "1. 실속 2. 간편" 뒤 "2" — 모델이 간편으로 부르면 순서 후보와 같아 인정', async () => {
-  const msgs = [U('2027년 1월 22일 15시 20분부터 16시까지 행사예요. 커피3종 200, 전기불가, 서울입니다.'), A('번호로 골라 주세요.\n1. 실속(2종)\n2. 간편(4종)'), U('2')];
-  const r = await run({ messages: msgs, script: [tool('calculate_quote', CALC), text('**합계 0원**')] });
-  assert.equal(statusOf(r), 'ok');
+test('번호 목록 "1. 실속 2. 간편" 뒤 "2"는 애매해 인정 안 함(모델이 간편으로 불러도 담당자 확인) — "2번"이면 인정', async () => {
+  const pre = [U('2027년 1월 22일 15시 20분부터 16시까지 행사예요. 커피3종 200, 전기불가, 서울입니다.'), A('번호로 골라 주세요.\n1. 실속(2종)\n2. 간편(4종)')];
+  assert.equal(statusOf(await run({ messages: [...pre, U('2')], script: [tool('calculate_quote', CALC), text('...')] })), 'drink_basis_unconfirmed');
+  assert.equal(statusOf(await run({ messages: [...pre, U('2번')], script: [tool('calculate_quote', CALC), text('**합계 0원**')] })), 'ok');
 });
 
 test('대조: "3"(목록에 없는 숫자)은 기존대로 담당자 확인', async () => {
