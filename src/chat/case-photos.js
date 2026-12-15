@@ -72,10 +72,18 @@ function brandCaseFor({ lastText }) {
   const loc = BRAND_LOC(t), stanby = SHOW_CASES.test(t) && STANBY_ASK.test(t) && !STANBY_OTHER.test(t);
   return [loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
-// 서버가 사진을 붙인 답에 모델이 쓴 "보여 드릴 자료가 없어요" 같은 문장은 화면과 어긋나서 뺌(#257 실제 모델 S4)
-const NO_MATERIAL = /(?:사진|자료|예시|사례)[^.?!\n]{0,24}(?:없어|없습|없는|없으|어렵|어려|못\s?(?:보여|드))/;   // 블로그 링크 안내는 더 많은 사례로 가는 길이라 남김(knowledge.js 사례 안내)
-function dropNoMaterial(text) {
-  return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sen) => !NO_MATERIAL.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+// 서버가 사진을 붙인 답에서, 붙인 사진과 바로 어긋나는 '사진(자료)이 없어요'류 단순 미보유 문장만 뺌(#257 실제 모델 S4, GPT 검수 57376f8로 좁힘)
+// 남기는 것: 설치·진행 가능 여부, 디자인 제한, 비용, 소개서 미보유, 다른 종류 사진(예: 스탠바이미 사진을 붙였는데 '랩핑 사진은 없어요') 안내
+const NO_PHOTO_SAID = /(?:사진|이미지|자료|예시|사례)[^.?!\n]{0,16}(?:없어요|없습니다|없네요|없는\s?상태|드리기\s?어려|드릴\s?수\s?없|보여\s?드리기\s?어려|보여\s?드릴\s?수\s?없|못\s?보여)/;
+const KEEP_INFO = /소개서|설치|진행\s?가능|가능\s?여부|디자인|비용|금액|요금|\d\s?원|제한|규격|크기|일정|날짜|블로그/;
+const PHOTO_KINDS = { indoor: /실내|부스|로비/, wrap: /랩핑|래핑/, branding: /브랜딩|현수막|위치|로고/, standby: /스탠바이|모니터|영상/ };
+function dropNoMaterial(text, attached) {
+  const has = Object.keys(PHOTO_KINDS).filter((k) => new RegExp(`/images/cases/${k}-`).test(String(attached || '')));
+  if (!has.length) return String(text);
+  const other = Object.keys(PHOTO_KINDS).filter((k) => !has.includes(k));
+  const contradicts = (sen) => NO_PHOTO_SAID.test(sen) && !KEEP_INFO.test(sen)
+    && (has.some((k) => PHOTO_KINDS[k].test(sen)) || !other.some((k) => PHOTO_KINDS[k].test(sen)));   // 붙인 종류를 말하거나 종류를 말하지 않은 문장만
+  return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sen) => !contradicts(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 // 사진을 서버가 답 아래에 붙일 때, 모델이 쓴 "위에 있는 사진"·"앞서 보내 드린 사진" 같은 문장은 실제 위치와 어긋나서 뺌(실제 모델 시험 #257 P3)
 // promises: 기업 렌탈 답에서 서버가 사진을 붙이지 않았는데 모델이 "사진을 함께 보내 드릴게요"·"설치 예시예요"라고 쓴 문장도 뺌(글과 화면이 어긋남, #257 시험 B3)

@@ -266,8 +266,8 @@ test('공개 승인 목록: images/cases에는 승인된 사진의 -chat·-zoom�
 
 test('S2: 기업 렌탈 + 랩핑·브랜딩·스탠바이미 문의는 규칙으로 렌탈(분류 모델 거치지 않음), 제작·개조를 말하면 분류로 넘김(차량 제작 거절 정책 그대로)', () => {
   const { plan } = require('../src/inquiry/inquiry.js');
-  for (const t of ['기업 렌탈로 차량 랩핑 사례 볼 수 있을까요?', '행사용으로 트럭 대여하고 브랜딩 하고 싶어요', '스탠바이미 렌탈 가능해요?'])
-    assert.equal(plan([t], null).keep, 'rental_event', t);
+  for (const t of ['기업 렌탈로 차량 랩핑 사례 볼 수 있을까요?', '행사용으로 트럭 대여하고 브랜딩 하고 싶어요'])
+    assert.equal(plan([t], null).keep, 'rental_event', t);   // 목적이 안 보이는 '스탠바이미 렌탈 가능해요?'는 아래 GPT 검수 후속 시험에서 목적 확인 흐름으로
   for (const t of ['랩핑 차량 제작해 주세요', '푸드트럭 개조하고 랩핑까지 하려고요', '랩핑된 중고 트럭 렌탈 말고 구매하고 싶어요'])
     assert.notEqual(plan([t], null).keep, 'rental_event', t);
   assert.equal(plan(['푸드트럭 대여해서 학생들에게 간식 제공'], null).keep, 'catering');
@@ -304,4 +304,36 @@ test('실내 사례 사진을 붙인 답에는 "사진 자료가 없어요" 문�
   assert.ok(!/사진 자료가 없어요/.test(r.reply), r.reply);
   assert.ok(/블로그/.test(r.reply), r.reply);
   assert.ok(/실내 로비 행사도 상담 가능해요/.test(r.reply), r.reply);
+});
+
+// ── GPT 최종 검수(57376f8) 후속: 분류 범위·미보유 문장 범위·위치 사진과 현수막 안내 분리 ──
+test('WRAP_RENTAL_ASK: 기업·기관·행사 목적이 보일 때만 기업 렌탈, 개인 장사·창업·목적 불명·제작·매매는 규칙으로 정하지 않음', () => {
+  const { plan } = require('../src/inquiry/inquiry.js');
+  for (const t of ['기업 렌탈로 차량 랩핑 사례 볼 수 있을까요?', '행사용으로 트럭 대여하고 브랜딩 하고 싶어요', '저희 회사 팝업 행사에 스탠바이미 렌탈 되나요?', '학교 축제에 랩핑 트럭 대여 가능한가요?'])
+    assert.equal(plan([t], null).keep, 'rental_event', t);
+  for (const t of ['스탠바이미 렌탈 가능해요?', '개인 장사로 트럭 대여하고 랩핑하려고요', '창업 준비 중인데 브랜드 랩핑 트럭 대여 돼요?', '상시 판매용으로 랩핑 트럭 빌리고 싶어요', '랩핑 차량 제작해 주세요', '회사 행사로 랩핑 트럭 중고 구매'])
+    assert.notEqual(plan([t], null).rule, 'popup_rental', t);
+});
+
+test('dropNoMaterial: 붙인 사진과 어긋나는 단순 미보유 문장만 빼고, 소개서·설치·디자인·비용·다른 종류 사진 안내는 남김', () => {
+  const { dropNoMaterial } = require('../src/chat/case-photos.js');
+  const S = '![s](/images/cases/standby-01-chat.jpg)', I = '![i](/images/cases/indoor-01-chat.jpg)';
+  assert.equal(dropNoMaterial('스탠바이미 사진은 보여 드릴 자료가 없어요. 담당자가 안내드릴게요.', S), '담당자가 안내드릴게요.');
+  assert.equal(dropNoMaterial('지금은 사진 자료가 없어요.', I), '');
+  for (const keep of ['렌탈 소개서는 아직 없어요.', '랩핑 사진은 아직 없어요.', '실내 설치가 어려운 곳도 있어요.', '디자인 예시는 없어요.', '모니터는 1대당 30,000원이에요.', '실내 진행 가능 여부는 담당자가 확인해요.'])
+    assert.equal(dropNoMaterial(keep, keep.includes('실내') ? I : S), keep, keep);
+  assert.equal(dropNoMaterial('사진 자료가 없어요.', ''), '사진 자료가 없어요.');   // 사진을 안 붙인 답은 그대로
+});
+
+test('브랜딩 위치 사진과 현수막 안내 분리: 위치 사진을 붙여도 현수막 무료·추가 비용 안내는 남고, 디자인 예시 사진만 생략', async () => {
+  const r = await run({ messages: [U('현수막은 차 어디에 붙어요? 위치 예시 보여 주세요')], state: { type: 'catering' }, script: [text('상단·좌측·우측에 붙어요.')] });
+  assert.equal(imgs(r.reply, 'branding'), 1, r.reply);
+  assert.equal(guides(r.reply), 1, r.reply);
+  assert.ok(!/banner-ex/.test(r.reply), r.reply);
+  assert.ok(r.meta.bannerGuide, '현수막 안내(무료·추가 비용) 유지: ' + r.reply);
+  assert.ok(r.reply.indexOf('/images/cases/branding-01') > r.reply.indexOf('현수막'), '안내 글 뒤에 사진');
+  // 위치 말이 없는 디자인 질문은 기존대로 안내 + 예시 사진
+  const d = await run({ messages: [U('현수막 디자인 어떤 거 있어요?')], state: { type: 'catering' }, script: [text('기본 디자인이 있어요.')] });
+  assert.ok(/banner-ex/.test(d.reply) && d.meta.bannerGuide, d.reply);
+  assert.equal(imgs(d.reply, 'branding'), 0, d.reply);
 });
