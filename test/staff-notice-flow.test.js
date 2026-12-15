@@ -96,7 +96,9 @@ test('#264 흐름: 중요 변경 1건(변경 템플릿), 계산 실패한 비교
 test('#264 보드 저장 실패: 알림이 갔어도 정상 접수로 안내하지 않음(직원 알림은 상세가 보드에만 있음)', async () => {
   const r = await run([start], [coffee(400), lead(), text('예상 견적이에요.')], undefined, { boardOK: false, sessionId: 'aaaaaaaa-2640-4000-8000-000000000002' });
   assert.equal(r.leadFailed, true);
-  assert.match(r.reply, /전달되지 않았어요/);
+  // #290: 문자는 접수됐으므로 "전달되지 않았어요·다시 보내 주세요"는 사실과 다름(다시 보내면 중복 문자) → 저장 지연 안내, 접수 완료 표시 없음
+  assert.doesNotMatch(r.reply, /접수 완료|전달되지 않았어요|다시 보내/);
+  assert.match(r.reply, /상담 내용을 저장하지 못해/);
 });
 
 test('#264 알림 실패(잔액 부족): 상담 기록은 저장, 손님에겐 접수까지만, 기록에 실패·잔액 부족 표시', async () => {
@@ -120,11 +122,12 @@ test('#264 최종 결과 확인(Cron): 비밀값 없으면 401, 접수 → 수�
       if (url.includes('/rpc/staff_notice_due')) return json([{ notice_key: 'a', message_id: 'MA', check_count: 0 }, { notice_key: 'b', message_id: 'MB', check_count: 3 }, { notice_key: 'c', message_id: 'MC', check_count: 1 }, { notice_key: 'd', message_id: 'MD', check_count: 47 }]);
       if (url.startsWith('https://api.solapi.com/messages/v4/list')) return json({ messageList: { MA: { statusCode: '4000' }, MB: { statusCode: '4000', replacement: true, type: 'LMS' }, MC: { statusCode: '3104', reason: '카카오톡 미사용자' }, MD: { statusCode: '3000' } } });
       if (url.includes('/rpc/staff_notice_update')) { updates.push(...JSON.parse(opts.body).p_rows); return json(4); }
+      if (url.includes('/rpc/ops_lead_fail_claim')) return json([{ id: null, claimed: false, send_state: null, fail_count: 0 }]);   // #287 접수 문자 실패 요약(0건이면 안 보냄)
       throw new Error('예상하지 않은 호출: ' + url);
     };
     const r = out(); await statusHandler({ headers: { authorization: 'Bearer cron-test' } }, r);
     assert.equal(r.code, 200);
-    assert.deepEqual(r.body, { ok: true, checked: 4, delivered: 2, failed: 1, pending: 0, unknown: 1 });
+    assert.deepEqual(r.body, { ok: true, checked: 4, delivered: 2, failed: 1, pending: 0, unknown: 1, leadFail: { count: 0 } });
     const by = Object.fromEntries(updates.map((u) => [u.notice_key, u]));
     assert.equal(by.a.final_state, 'delivered'); assert.equal(by.a.replaced, false);
     assert.equal(by.b.replaced, true); assert.equal(by.b.replaced_type, 'LMS');
@@ -155,17 +158,4 @@ test('#264 최종 결과 확인(Cron) 실패 노출: 기록 조회·솔라피 �
   } finally { global.fetch = original; if (keep === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = keep; }
 });
 
-test('#264 장애 알림(Slack 없음): 손님 오류 답은 직원 번호로 짧은 문자 1건, 10분 안 반복은 0건, 접수 알림 실패는 문자로 다시 안 보냄', async () => {
-  const { alertFailure } = require('../src/notification/slack-alert.js');
-  const original = global.fetch;
-  const sent = [];
-  try {
-    global.fetch = async (url, opts = {}) => { sent.push({ url, body: JSON.parse(opts.body) }); return { ok: true, status: 200, json: async () => ({ statusCode: '2000', messageId: 'X' }) }; };
-    await alertFailure('error', { where: 'AI 호출', reason: '오류', sessionId: SID, summary: '손님 010-0000-0199' });
-    await alertFailure('error', { where: 'AI 호출', reason: '오류' });
-    await alertFailure('sms', { where: '챗봇 접수', reason: 'balance_low' });
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].body.message.to, '01000000901');
-    assert.ok(!JSON.stringify(sent[0].body).includes('0199') && !JSON.stringify(sent[0].body).includes(SID), '손님 번호·상담 id 없음');
-  } finally { global.fetch = original; }
-});
+// #264의 '장애 문자를 직원(접수 담당) 번호로' 시험은 #287(개발자 장애 문자 분리)로 바뀜 — test/ops-alert.test.js

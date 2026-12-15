@@ -6,6 +6,9 @@ Wants=network-online.target
 [Service]
 User=smsrelay
 EnvironmentFile=/etc/sms-relay.env
+# 장애 문자 보낸 시각 기록(#287 — 재시작해도 상한 유지). /var/lib/sms-relay는 systemd가 만들고 이 서비스만 씀
+StateDirectory=sms-relay
+Environment=OPS_STATE_FILE=/var/lib/sms-relay/ops-sent.json
 ExecStart=/usr/bin/node /opt/sms-relay/server.js
 Restart=always
 RestartSec=3

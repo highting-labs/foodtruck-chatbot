@@ -1,9 +1,9 @@
 // src/config/company-contact.js — 회사 대표번호 공통 설정(이슈 #182)
-// 고객 안내는 "모바일 대표번호 / 기존 대표번호" 순서. 모바일 번호는 공개 저장소에 적지 않고 운영 설정(Vercel 환경변수 COMPANY_MOBILE)에서만 읽는다.
-// 설정이 없거나 형식이 틀리면 기존 대표번호만 안내한다(잘못된 번호를 내보내지 않음).
-// 모바일 번호가 팝업 담당 매니저 설정(POPUP_MANAGERS) 번호와 같으면 회사 공용 번호로 확인되기 전까지 손님에게 안내하지 않고 1877-6901만 안내한다(#246 후속).
-//   공용 번호로 확인되면 POPUP_MANAGERS에서 그 번호를 빼면 다시 "모바일 / 1877-6901"로 안내됨(코드 변경 없음)
+// 고객 안내는 "모바일 대표번호 / 기존 대표번호" 순서. 확정된 공개 회사 번호(12-14 결정): 010-2482-6901 / 1877-6901.
+// 모바일 대표번호는 확정값 MOBILE 하나만 쓴다. 환경변수 COMPANY_MOBILE은 더 이상 쓰지 않는다(운영 값이 매니저 개인 번호여도 손님에게 나가지 않게).
+// 회사 번호는 MOBILE·LANDLINE 두 개뿐이고, 그 밖의 번호(매니저 번호 포함)는 회사 번호로 보지 않는다.
 const LANDLINE = '1877-6901';
+const MOBILE = '010-2482-6901';   // 회사 모바일 대표번호(12-14 확정)
 const digits = (s) => String(s || '').replace(/\D/g, '');
 // 국내 숫자열로 맞춤: +82 10…, +82 (0)10…, 82-10… → 010…
 function normPhone(v) { let d = digits(v); if (/^82(?=0?1\d{8,9}$|0?[2-6]\d{7,9}$)/.test(d)) d = '0' + d.slice(2).replace(/^0/, ''); return d; }
@@ -11,20 +11,12 @@ function normPhone(v) { let d = digits(v); if (/^82(?=0?1\d{8,9}$|0?[2-6]\d{7,9}
 const PHONE_TOKEN = /(?:(?:\+\s?|(?<![\d+]))82[\s.\-]*(?:\(0\)[\s.\-]*)?|\b0)\d{1,2}[\s.\-)]*\d{3,4}[\s.\-]*\d{4}(?!\d)|(?<!\d)1[5-9]\d{2}[\s.\-]*\d{4}(?!\d)/g;
 const phoneDigits = (text) => (String(text || '').match(PHONE_TOKEN) || []).map(normPhone);
 
-function rawMobile(env = process.env) {
-  const m = String(env.COMPANY_MOBILE || '').trim();
-  return /^010-\d{4}-\d{4}$/.test(m) ? m : '';
-}
-function companyMobile(env = process.env) {
-  const m = rawMobile(env);
-  if (!m) return '';
-  const { popupManagers } = require('../inquiry/popup-contacts.js');
-  return popupManagers(env).some((p) => digits(p.phone) === digits(m)) ? '' : m;   // 매니저 번호와 겹치면 공용 확인 전까지 안내하지 않음
-}
+function rawMobile() { return MOBILE; }   // env 인자·COMPANY_MOBILE 무시(12-14 확정값 고정)
+function companyMobile() { return MOBILE; }
 function companyPhones(env = process.env) { return [companyMobile(env), LANDLINE].filter(Boolean); }
-// 손님에게 보여 줄 대표번호 글: "010-0000-0000 / 1877-6901" 또는 "1877-6901"
+// 손님에게 보여 줄 대표번호 글: "010-2482-6901 / 1877-6901"
 function phoneText(env = process.env) { return companyPhones(env).join(' / '); }
-// 회사 번호인지(손님 연락처로 받지 않으려고) — 하이픈·공백·국제 형식(+82 10…) 무시. 안내하지 않는 모바일 번호도 회사 번호로 봄
+// 회사 번호인지(손님 연락처로 받지 않으려고) — 하이픈·공백·국제 형식(+82 10…) 무시.
 function isCompanyPhone(v, env = process.env) {
   const d = normPhone(v);
   return !!d && [rawMobile(env), LANDLINE].filter(Boolean).some((p) => digits(p) === d);
@@ -32,6 +24,19 @@ function isCompanyPhone(v, env = process.env) {
 // 답 안에 회사 번호가 있는지 보는 정규식(하이픈 그대로 쓴 형태)
 function companyPhoneRe(env = process.env, flags = '') {
   return new RegExp(companyPhones(env).map((p) => p.replace(/-/g, '[-\\s]?')).join('|'), flags);
+}
+
+// 옛 대표번호 재노출 방지(12-14): "대표번호" 이름표가 붙은 문장에 회사 번호가 아닌 번호가 있으면 그 문장을 뺌.
+// 이전 대화에 옛 모바일 대표번호(매니저 번호였을 수 있음)가 남아 모델이 다시 옮기는 경우를 막음 — 이름표 없는 문장(손님이 남긴 자기 번호를 되읽는 말)은 건드리지 않음
+const LABELED = /대표\s?번호|회사\s?번호|main number|call (?:us|our)/i;
+function dropStaleCompanyPhone(text, { english = false, env = process.env } = {}) {
+  const s = String(text || '');
+  const co = new Set(companyPhones(env).map(digits));
+  const stale = (x) => LABELED.test(x) && phoneDigits(x).some((d) => !co.has(d));
+  if (!s.split('\n').some((l) => stale(l))) return s;
+  const out = s.split('\n').map((l) => (!stale(l) ? l : l.split(/(?<=[.?!])\s+/).filter((x) => !stale(x)).join(' ').trim() || null))
+    .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return out || NO_PHONE_FALLBACK[english ? 'en' : 'ko'];
 }
 
 const PHONE_TEXT = phoneText();   // 배포마다 고정(환경변수는 실행 중 바뀌지 않음)
@@ -71,4 +76,4 @@ function unifyPhone(reply, { allowed = false, asked = false, english = false, en
   return out;
 }
 
-module.exports = { LANDLINE, companyMobile, companyPhones, phoneText, isCompanyPhone, companyPhoneRe, PHONE_TEXT, COMPANY_PHONE_RE, normPhone, phoneDigits, phoneLine, unifyPhone };
+module.exports = { dropStaleCompanyPhone, LANDLINE, MOBILE, companyMobile, companyPhones, phoneText, isCompanyPhone, companyPhoneRe, PHONE_TEXT, COMPANY_PHONE_RE, normPhone, phoneDigits, phoneLine, unifyPhone };

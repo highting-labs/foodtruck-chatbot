@@ -587,7 +587,7 @@ function fillFeeTexts(){
   document.querySelectorAll('[data-fee]').forEach(el=>{ const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
 }
 let MENU_READY=false;
-let COMPANY_PHONE='1877-6901';   // 대표번호(이슈 #182) — 서버 공통 설정(/api/menu의 phone)으로 바꿈. 모바일 번호는 저장소에 적지 않음
+let COMPANY_PHONE='010-2482-6901 / 1877-6901';   // 대표번호(이슈 #182, 12-14 확정) — 서버 공통 설정(/api/menu의 phone)으로 바꿈
 async function loadSiteMenu(){
   try{
     const r=await fetch('/api/menu'); const d=await r.json(); if(d&&typeof d.phone==='string'&&/^[\d -/]{9,40}$/.test(d.phone)) COMPANY_PHONE=d.phone; if(!d||!Array.isArray(d.menus)) throw new Error('메뉴판 형식');
@@ -953,6 +953,45 @@ document.getElementById('calc').onclick=()=>{
   let sessionId = saved.sid;
   let chatState = saved.state || null;   // 서버가 정한 문의 유형(케이터링·일반판매·렌탈 등) — 다음 요청에 그대로 돌려줌
   function keep(){ try { localStorage.setItem(KEEP_KEY, JSON.stringify({ sid: sessionId, at: Date.now(), msgs: history, state: chatState })); } catch (e) {} }
+  // [chat-recover:start]
+  // 상담 기록 저장 실패분(#292): 서버가 암호화해 맡긴 기록(state.rec)이 있으면 손님이 더 말하지 않아도 화면이 열려 있는 동안 조용히 다시 저장 요청
+  // (20초·90초·5분 뒤, 새로고침해 돌아오면 다시). 화면에는 아무것도 띄우지 않음. 그 사이 손님이 새로 말해 상태가 바뀌었으면 복구 응답은 버림
+  function makeRecover(o){
+    var timer = null, tries = 0, waits = o.waits || [20000, 90000, 300000];
+    function run(){
+      timer = null;
+      var st = o.get();
+      if (!st || !st.rec) return;
+      if (o.busy()) { plan(); return; }
+      o.post({ recover: true, sessionId: o.sid(), state: st }).then(function(d){
+        if (d && d.state && o.get() === st) o.set(d.state);
+      }).catch(function(){}).then(plan);
+    }
+    function plan(){ var st = o.get(); if (timer || !st || !st.rec || tries >= waits.length) return; timer = setTimeout(run, waits[tries++]); }
+    return { plan: plan, reset: function(){ tries = 0; plan(); } };
+  }
+  // '새로 시작'을 눌러도 맡긴 기록은 예전 상담 번호와 함께 따로 남겨 다시 저장(#296 검수 — 새 상담 번호로 바뀌면 그 기록을 다시 보낼 곳이 없어짐)
+  // 저장되거나(맡긴 기록이 빠진 상태가 오면) 열 수 없어 서버가 버리면 목록에서 지움. 최근 3개까지
+  function makeOldRec(o){
+    function list(){ try { return JSON.parse(o.load() || '[]') || []; } catch (e) { return []; } }
+    function save(l){ o.save(JSON.stringify(l.slice(-3))); }
+    function flush(){
+      var l = list();
+      if (!l.length) return Promise.resolve();
+      return Promise.all(l.map(function(x){
+        return o.post({ recover: true, sessionId: x.sid, state: x.state }).then(function(d){
+          if (d && d.state) return d.state.rec ? { sid: x.sid, state: d.state } : null;
+          return x;
+        }).catch(function(){ return x; });
+      })).then(function(r){ save(r.filter(Boolean)); });
+    }
+    return { add: function(sid, st){ if (!st || !st.rec) return Promise.resolve(); var l = list(); l.push({ sid: sid, state: st }); save(l); return flush(); }, flush: flush };
+  }
+  // [chat-recover:end]
+  const recoverLog = makeRecover({ get: function(){ return chatState; }, set: function(s){ chatState = s; keep(); }, busy: function(){ return busy; }, sid: function(){ return sessionId; },
+    post: function(b){ return fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(function(r){ return r.json(); }); } });
+  const oldRec = makeOldRec({ load: function(){ try { return localStorage.getItem('ftq_rec_old'); } catch (e) { return null; } }, save: function(v){ try { localStorage.setItem('ftq_rec_old', v); } catch (e) {} },
+    post: function(b){ return fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b), keepalive: true }).then(function(r){ return r.json(); }); } });
 
   const GREETING = '안녕하세요! 푸드트럭하우스 견적 도우미예요 🚚\n행사에 필요하신 메뉴나 인원, 지역을 알려주시면 정확한 견적을 안내해 드릴게요.\n\n※ 상담 내용은 담당자 확인을 위해 1년간 보관돼요.';
   const QUICK = [
@@ -1306,6 +1345,7 @@ document.getElementById('calc').onclick=()=>{
         history.push({ role: 'assistant', content: reply });
         if (data.state) chatState = data.state;
         keep();
+        if (chatState && chatState.rec) recoverLog.reset();   // 상담 기록 저장 실패분 조용히 다시 저장(#292)
         if (data.picker && data.picker.kind === 'drinks') renderDrinkPicker(data.picker);
         else if (data.card === 'ask' || data.card === 'reopen' || data.card === 'mini') renderContactCard(data.card, data.cardKind);
         else renderChips([{ label: '↺ 새로 시작', action: restart }]);   // 대화 도중에도 처음부터 할 수 있게(전에는 새로고침 뒤에만 보였음)
@@ -1332,6 +1372,7 @@ document.getElementById('calc').onclick=()=>{
   });
 
   function restart(){
+    oldRec.add(sessionId, chatState);   // 못 넣은 상담 기록이 있으면 예전 상담 번호로 따로 남겨 다시 저장(#296)
     history.length = 0; sessionId = newSid(); chatState = null;
     try { localStorage.removeItem(KEEP_KEY); } catch (e) {}
     streamEl.innerHTML = '';
@@ -1349,6 +1390,8 @@ document.getElementById('calc').onclick=()=>{
   } else {
     renderChips(QUICK);
   }
+  recoverLog.plan();   // 지난번에 못 넣은 상담 기록이 맡겨져 있으면 다시 저장(#292)
+  oldRec.flush();      // 새로 시작 전 대화의 못 넣은 기록(#296)
 })();
 </script>
 </body>

@@ -14,7 +14,7 @@ const BASIC_MENU = [
   '떡볶이', '튀김', '순대', '어묵(2ea+국물)', '어떡(어묵1+물떡1)', '분식 2종(떡튀/떡순/떡어)', '분식 3종(떡튀순/떡튀어/떡순어)', '떡튀순어',
   '떡튀순 세트', '떡튀어 세트', '떡순어 세트', '떡순 세트', '떡튀 세트',
   // 운영 보드 DB의 12-04 이름(조합별 세트 줄 — 2종 6,000·3종 8,000·4종 10,000, 어떡 3,000). 위 옛 이름은 사본(snapshot) 대비로 남김
-  '떡튀 세트(떡볶이, 튀김4ea)', '떡순 세트(떡볶이, 순대)', '떡어 세트(떡볶이, 어묵2ea)',
+  '떡튀 세트(떡볶이, 튀김4ea)', '떡순 세트(떡볶이, 순대)',
   '떡튀순 세트(떡볶이, 튀김4ea, 순대)', '떡튀어 세트(떡볶이, 튀김4ea, 어묵2ea)', '떡순어 세트(떡볶이, 순대, 어묵2ea)',
   '떡튀순어 세트(떡볶이, 튀김4ea, 순대, 어묵2ea)', '어떡 세트(어묵1ea, 물떡1ea)',
   // 디저트&베이커리(엑셀은 아이스크림·컵과일도 여기에 둠)
@@ -34,15 +34,16 @@ const BASIC_MENU = [
   '뷔페 하', '뷔페 우',
 ];
 
-// 엑셀(=메뉴판 사진)과 보드 가격이 다른 메뉴는 챗봇에서만 엑셀 가격으로(사용자 결정 12-01 — 보드 DB는 그대로)
-// 보드 가격을 엑셀에 맞추면 여기서 지운다
-// 일반붕어빵(2ea): 12-04 최신 시즌 메뉴판 3,000원(실무 정정, 이슈 #238 — 1ea 비례 1,500원). 보드 DB(2,500원)는 공동 검수 전 변경 금지라 여기서만
-const PRICE_OVERRIDE = { '스팸마요 덮밥': 8000, '일반붕어빵 (2ea)': 3000 };
+// 가격은 보드 값 그대로 쓴다 — 보드 = 메뉴판·시트 기준으로 맞춰짐(12-15). 예전 PRICE_OVERRIDE(일반붕어빵·스팸마요 덮밥)는 제거함
 
 const key = (s) => String(s || '').normalize('NFC').replace(/\s+/g, '');
 const BASIC_KEYS = new Set(BASIC_MENU.map(key));
 const isBasic = (name) => BASIC_KEYS.has(key(name));
+// 기본 메뉴의 개수별 줄("미니붕어빵(2ea)" — 기본은 미니붕어빵(5ea)): 추가 요청 메뉴가 아니라 개수 비례 단가(src/quote/portion-price.js)로 계산하는 같은 메뉴
+// 추가 요청 메뉴로 올리면 "담당자 확인"으로 안내되어 계산 도구가 불리지 않음(12-15 실제 모델 시험)
+const PURE_EA = /^[^()]+\(\s*\d+\s*ea\s*\)$/i;   // "이름(Nea)" 모양만 — 구성품·국물이 붙은 "어묵(2ea+국물)"·"어떡 세트(어묵2ea, 물떡1ea)"는 제외
+const baseKey = (s) => key(s).replace(/\(.*$/, '');
+const EA_BASE_KEYS = new Set(BASIC_MENU.filter((n) => PURE_EA.test(key(n))).map(baseKey));
+const isEaVariantOfBasic = (name) => PURE_EA.test(key(name)) && EA_BASE_KEYS.has(baseKey(name));
 
-const overridePrice = (name, price) => { const k = Object.keys(PRICE_OVERRIDE).find((n) => key(n) === key(name)); return k ? PRICE_OVERRIDE[k] : price; };
-
-module.exports = { BASIC_MENU, isBasic, overridePrice, PRICE_OVERRIDE };
+module.exports = { BASIC_MENU, isBasic, isEaVariantOfBasic };

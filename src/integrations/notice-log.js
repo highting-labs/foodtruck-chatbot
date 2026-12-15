@@ -25,4 +25,12 @@ const dueNotices = (limit = 50) => rpc('staff_notice_due', { p_limit: limit });
 /** 확인 결과 반영 */
 const updateNotices = (rows) => rpc('staff_notice_update', { p_rows: rows });
 
-module.exports = { claimNotices, settleNotices, dueNotices, updateNotices };
+// 개발자용 장애 알림 기록(ops_alerts, #287 — docs/integrations/ops-alerts.sql)
+/** 장애 선점 → data: [{ id, claimed, send_state }] (claimed이고 sending이면 이 서버가 보냄) */
+const opsClaim = (a) => rpc('ops_alert_claim', { p_kind: a.kind, p_place: a.place, p_send: a.send !== false });
+/** 직원 접수 문자 실패·불명 집계 + 요약 선점 → data: [{ id, claimed, send_state, fail_count }] */
+const opsLeadFailClaim = (a = {}) => rpc('ops_lead_fail_claim', { p_send: a.send !== false });
+/** 장애 문자 발송 결과(선점한 sending 행 1개만) → data: 바뀐 행 수(1이어야 기록 성공) */
+const opsSettle = (a) => rpc('ops_alert_settle', { p_id: a.id, p_state: a.state, p_message_id: a.messageId || null, p_fail_reason: a.reason || null });
+
+module.exports = { claimNotices, settleNotices, dueNotices, updateNotices, opsClaim, opsLeadFailClaim, opsSettle };

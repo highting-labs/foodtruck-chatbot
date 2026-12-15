@@ -1,6 +1,7 @@
 // src/chat/reply-guards.js — 최종 답 조립·보정(도구 전 글 합치기, 지어낸 금액·연락처 재요청·중복 문장 빼기, 배식 시간·세트 메뉴판·희망 구성 줄 보장 등)
 // api/chat.js handler에서 옮김(구조 개선 4-3 — 코드 내용 그대로, 함수로 감싸 결과를 같은 이름으로 돌려줌)
 const { amounts } = require('../notification/quote-spec.js');
+const { RULES: QUOTE_RULES } = require('../quote/quote-calc.js');
 const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 const { foodPhotosFor } = require('../menu/food-photos.js');
@@ -28,7 +29,21 @@ function buffetDisplayNames(text) {
 }
 
 // 조합 없이 "분식 2종·3종"만 말한 손님: 모델이 조합을 묻지 않았으면 정해진 조합 질문 한 줄(테스터 #240 ①: 낱개 메뉴 2가지를 묻고 도구를 안 부름)
-const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
+const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)', 3: '떡튀순·떡튀어·떡순어' };
+// 간식 주문 방식 질문(이슈 #265): 간식·분식 이야기 + "현장에서 골라 먹나요"·"메뉴별로 몇 인분씩"·"나눠서/섞어서 N인분" 같은 방식·배분 질문
+const SNACK_WORD = /간식|분식|떡볶이|츄러스|핫바|소떡|어묵|튀김|순대|호떡|붕어빵|snack/i;
+const SNACK_HOW = /(?:현장|그\s?자리|당일)에서.{0,12}(?:골라|고르|선택|가져|드시|먹)|자유롭게|골라\s?(?:먹|드시|가)|(?:메뉴|간식|분식)\s?(?:별로|마다)|(?:몇\s?인분|인분)\s?씩|(?:간식|분식).{0,10}(?:어떻게|방식)\s?(?:준비|제공|나가|운영|진행|주문)?|pick\s+(?:freely|on\s+site)|per\s+menu/i;
+// 나눠·섞어는 전체 인분 숫자가 같이 있을 때만 — "떡볶이랑 츄러스 섞어서 주문 돼요?" 같은 혼합 가능 문의는 #85대로(GPT 검수 #285)
+const SNACK_SPLIT = /나눠|나누|섞어|배분|split|divide/i;
+const SERVINGS_NUM = /\d+\s?(?:인분|명|servings|portions)/i;
+// 앞 답에서 간식 주문 방식을 설명했으면 이어지는 간식·배분 질문도 같은 문맥(여러 턴, GPT 검수 #285)
+const SNACK_EXPLAINED = /골라\s?드시는\s?방식이\s?아니|메뉴별\s?인분\s?수|not\s+(?:a\s+)?(?:free|pick)/i;
+function snackOrderQuestion(text, prevBot = '') {
+  const t = String(text || '');
+  if (SNACK_WORD.test(t) && (SNACK_HOW.test(t) || (SNACK_SPLIT.test(t) && SERVINGS_NUM.test(t)))) return true;
+  return SNACK_EXPLAINED.test(String(prevBot || '')) && (SNACK_WORD.test(t) || SNACK_SPLIT.test(t) || /인분|구성/.test(t));
+}
+
 function bunsikComboAsk(reply, lastUserText, english) {
   const m = String(lastUserText || '').match(/분식\s?([23])\s?(?:종|가지)/);
   // 손님이 조합을 풀어 말했거나("떡볶이랑 튀김") 이미 접수한 답이면 묻지 않음(리뷰 #240 3번)
@@ -73,11 +88,17 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
     }));
     messages.forEach((m) => addNums(typeof m.content === 'string' ? m.content : ''));
     // 같은 상담 턴에 모델에게 전달한 지식과 메뉴판을 금액 검증에도 사용한다(#155).
+    // 수량을 곱한 금액("츄러스 50인분이면 15만 원")은 이번 계산·앞선 대화·최소 주문 기준 금액에 있을 때만 인정 —
+    // 메뉴판·지식의 다른 금액(출장비 150,000원 등)과 숫자가 우연히 같아 통과하던 일(실제 모델 시험 #285 S5a, GPT 검수)
+    const convoKnown = new Set(known);
+    [QUOTE_RULES.MIN_FOOD, QUOTE_RULES.SIDE_FREE].forEach((n) => convoKnown.add(n));
     addNums(menuText); addNums(knowledge);
+    const QTY_SAID = /\d[\d,]*\s?(?:인분|잔|개|명분|servings|cups|portions)/i;
+    const badAmount = (sen) => amounts(sen).some((n) => n >= 100000 && !(QTY_SAID.test(sen) ? convoKnown : known).has(Math.round(n)));
     let dropped = false;
     const cleaned = reply.split('\n').map((line) => {
-      if (!amounts(line).some((n) => n >= 100000 && !known.has(Math.round(n)))) return line;
-      const keep = line.split(/(?<=[.?!。])\s+/).filter((sen) => !amounts(sen).some((n) => n >= 100000 && !known.has(Math.round(n))));
+      if (!line.split(/(?<=[.?!。])\s+/).some(badAmount)) return line;
+      const keep = line.split(/(?<=[.?!。])\s+/).filter((sen) => !badAmount(sen));
       dropped = true;
       return keep.length ? keep.join(' ') : null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -153,11 +174,24 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   // 계산 전이라도 손님이 50보다 적은 수량을 말했고(예: "츄러스 30인분") 답이 최소 인분으로 계산할지 묻는 경우도 그대로 — 이유 문장만 빠져 "50인분으로 계산해 볼까요?"만 남던 일(사용자 검수 12-02)
   const fewSaid = [...String(lastUserText || '').matchAll(/(?<![\d,])(\d{1,2})\s?(?:인분|잔|개|명|인)(?![가-힣]*\s?(?:이상|넘))/g)].some((m) => Number(m[1]) < 50);
   const minProposal = /(?:50|100|200)\s?(?:인분|잔|개)\s?(?:으로|로)\s?(?:계산|늘|맞|진행|바꿔|주문)/.test(reply);
-  if (!/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
-    const PER_MENU_MIN = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+  // 간식 주문 방식(현장에서 골라 먹는지, 메뉴별로 몇 인분씩 나누는지)을 물으면 메뉴별 최소 50인분까지 설명하는 게 정책(12-14 확정, 이슈 #265)
+  // — "커피랑 분식 같이 되나요?" 같은 일반 혼합 문의·메뉴 소개는 해당 없음(#85 유지)
+  const snackPrevBot = ([...(messages || [])].reverse().find((m) => m.role === 'assistant' && typeof m.content === 'string') || {}).content || '';
+  const snackOrderAsk = snackOrderQuestion(lastUserText, snackPrevBot);
+  if (snackOrderAsk) meta.snackOrderAsk = true;
+  if (!snackOrderAsk && !/최소|몇\s?(인분|잔|개)\s?(부터|이상)|minimum/i.test(lastUserText) && !calcs.some((c) => c && c.status === 'below_min_servings') && !(fewSaid && minProposal)) {
+    const PER_MENU_MIN_ONLY = /(?:50|100|200)\s?(?:인분|잔|개|명)\s?(?:부터|이상(?:부터|이어야|\s?주문)|\s?단위)|(?:from|minimum(?: of)?|at least)\s?(?:50|100|200)\s?(?:servings|cups|portions)/i;
+    // 간식 주문 방식의 배분 예시("150인분이면 떡볶이 50인분, 츄러스 50인분…")도 메뉴별 50인분 단위를 먼저 보여 주는 셈 — 주문 방식 질문이 아니고
+    // 손님이 수량을 말하지 않았으면 뺌(실제 모델 시험 #285 S3b, GPT 검수). 손님이 말한 수량을 되짚는 문장·계산 결과는 그대로
+    const ALLOC_EX = /\d+\s?인분이면.{0,40}(?:50|100)\s?인분|(?:50|100)\s?인분\s?[,·+와과]\s?[^.?!\n]{0,20}(?:50|100)\s?인분/;
+    const qtyByUser = /\d+\s?(?:인분|잔|개|명)/.test(String(lastUserText || '')) || calcs.length > 0;
+    const PER_MENU_MIN = { test: (s) => PER_MENU_MIN_ONLY.test(s) || (!qtyByUser && ALLOC_EX.test(s)) };
     const cut = reply.split('\n').map((l) => {
       if (!PER_MENU_MIN.test(l) || /\*\*(합계|Total)|×/.test(l)) return l;
-      return l.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
+      // 괄호 속 예시("(예: 떡볶이 50인분, 츄러스 50인분)")만 걸리면 괄호만 뺌 — 번호 목록 질문 줄이 "4."만 남던 일(재시험 #285 S3b)
+      const noEx = l.replace(/\s*\((?:예|예를\s?들어|e\.g\.)[^)]*\)/gi, (m) => (PER_MENU_MIN.test(m) ? '' : m));
+      if (!PER_MENU_MIN.test(noEx)) return noEx;
+      return noEx.split(/(?<=[.?!])\s+/).filter((sn) => !PER_MENU_MIN.test(sn)).join(' ').trim() || null;
     }).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (cut && cut !== reply) { reply = cut; meta.perMenuMinGuard = true; }
   }
@@ -432,4 +466,4 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   return { reply, hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk };
 }
 
-module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk };
+module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk, snackOrderQuestion };

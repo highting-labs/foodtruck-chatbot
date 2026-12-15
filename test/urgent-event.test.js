@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { urgentEventDays } = require('../src/utils/urgent-event.js');
+const { urgentEventDays, withUrgentEventGuidance } = require('../src/utils/urgent-event.js');
 
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test', RL_OFF: '1',
@@ -86,4 +86,12 @@ test('급건 안내는 계산 합계와 한 건의 정상 접수를 보존하고
   assert.match(r.calls.lead[0].text, /800,000원/);
   assert.equal(r.calls.sheet.length, 1);
   assert.equal(r.calls.log.length, 1);
+});
+
+test('급건 안내: "대부분 진행 가능해요"·"문제없이 진행하실 수 있어요"도 확약으로 지우고 다른 문장은 보존(전수 검수 REQ-092)', () => {
+  const out = withUrgentEventGuidance('내일 행사는 대부분 진행 가능해요. 내일도 문제없이 진행하실 수 있어요. 행사 당일에도 카드 결제가 가능해요. 메뉴를 알려 주세요.', false);
+  assert.doesNotMatch(out, /대부분 진행 가능|문제없이 진행하실/);
+  assert.match(out, /카드 결제가 가능해요/);
+  assert.match(out, /메뉴를 알려 주세요/);
+  assert.match(out, /1877-6901/);
 });

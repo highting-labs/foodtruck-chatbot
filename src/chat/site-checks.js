@@ -55,4 +55,4 @@ function siteFacts(texts) {
   return out.slice(-8);
 }
 
-module.exports = { INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid, siteFacts };
+module.exports = { CORE_FACT, INDOOR_SAID, SLOPE_SAID, ENTRY_SAID, TRUCK_SPEC, INDOOR_CHECK, SITE_MARK, SITE_LINE, trucksAsked, siteSaid, siteFacts };

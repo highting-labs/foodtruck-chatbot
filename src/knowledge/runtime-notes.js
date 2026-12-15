@@ -9,12 +9,12 @@ function todayText(now) {
   return `오늘: ${d.toISOString().slice(0, 10)} (${w}) — 한국 시간`;
 }
 
-// 접수 뒤 연락 안내(사무실 답 11-20: 영업시간엔 몇 분 안에, 길어도 10~20분) — 영업시간 평일 09~18시(대표 확인 11-25), 공휴일은 모름
+// 접수 뒤 연락 안내(12-14 확정: 영업시간 기준 접수 후 15분 이내, 전 문의 공통) — 영업시간 평일 09~18시(대표 확인 11-25), 공휴일은 모름
 function contactWhen() {
   const d = new Date(Date.now() + 9 * 3600 * 1000);
   const day = d.getUTCDay(), h = d.getUTCHours();
   const weekday = day >= 1 && day <= 5;
-  if (weekday && h >= 9 && h < 18) return '영업시간이라 보통 몇 분 안에(늦어도 20분 안팎) 담당자가 연락드려요.';
+  if (weekday && h >= 9 && h < 18) return '영업시간 기준 접수 후 15분 이내에 담당자가 연락드려요.';
   if (weekday && h < 9) return '오늘 오전 9시 영업 시작 후 담당자가 바로 연락드려요.';
   const next = day === 5 || day === 6 ? '월요일' : '내일';   // 금 저녁·토 → 월, 일·평일 저녁 → 내일
   return `지금은 영업시간(평일 09~18시)이 아니라 ${next} 오전에 담당자가 연락드려요.`;
