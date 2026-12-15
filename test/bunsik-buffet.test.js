@@ -53,9 +53,9 @@ test.after(() => { global.fetch = realFetch; });
 const Q = (items) => ({ items, region: '강남구', eventDate: '2026-12-20', startTime: '12:00', powerAvailable: true });
 
 // ───────── 분식 세트 ─────────
-const COMBOS = { 떡튀: 6000, 떡순: 6000, 떡어: 6000, 떡튀순: 8000, 떡튀어: 8000, 떡순어: 8000, 떡튀순어: 10000, 어떡: 3000, '분식 4종': 10000, '분식 2종(떡튀)': 6000, '떡+튀+순': 8000 };
+const COMBOS = { 떡튀: 6000, 떡순: 6000, 떡튀순: 8000, 떡튀어: 8000, 떡순어: 8000, 떡튀순어: 10000, 어떡: 3000, '분식 4종': 10000, '분식 2종(떡튀)': 6000, '떡+튀+순': 8000 };
 for (const [label, rows] of Object.entries(SOURCES)) {
-  test(`분식 세트(${label}): 떡튀·떡순·떡어 6,000 / 떡튀순·떡튀어·떡순어 8,000 / 떡튀순어·분식 4종 10,000 / 어떡 3,000 견적`, async () => {
+  test(`분식 세트(${label}): 떡튀·떡순 6,000 / 떡튀순·떡튀어·떡순어 8,000 / 떡튀순어·분식 4종 10,000 / 어떡 3,000 견적`, async () => {
     const { qe } = load(rows);
     for (const [name, price] of Object.entries(COMBOS)) {
       const q = await qe.calculateQuote(Q([{ name, servings: 200 }]));
@@ -63,6 +63,21 @@ for (const [label, rows] of Object.entries(SOURCES)) {
       assert.equal(q.items[0].unitPrice, price, name);
       assert.equal(q.items[0].amount, price * 200, name);
     }
+  });
+
+  test(`분식 세트(${label}): 떡어(떡볶이+어묵)는 판매 제외(12-14) — 보드에 줄이 있어도 견적·후보에 안 나오고 없는 메뉴로 처리`, async () => {
+    const { qe, ms } = load(rows);
+    const d = await ms.getMenuData();
+    assert.ok(!d.menus.some((m) => /^떡어\s?세트/.test(m.name)) && !d.extras.some((m) => /^떡어\s?세트/.test(m.name)));
+    for (const name of ['떡어', '떡어 세트', '떡어세트', '떡+어']) {
+      const q = await qe.calculateQuote(Q([{ name, servings: 200 }]));
+      assert.notEqual(q.status, 'ok', name);
+      assert.equal(q.subtotal, undefined, name);
+      assert.ok(!JSON.stringify(q).includes('떡어 세트('), name);   // 보드 메뉴 이름이 후보로 나오지 않음
+    }
+    assert.ok(!ms.menuPromptText(d).includes('떡어 세트'));
+    const open = await qe.calculateQuote(Q([{ name: '분식 2종', servings: 200 }]));
+    assert.ok(open.unknown[0].candidates.length >= 1 && open.unknown[0].candidates.every((c) => /떡튀|떡순/.test(c) && !/떡어/.test(c)), String(open.unknown[0].candidates));
   });
 
   test(`분식 세트(${label}): 조합을 안 정한 "분식 2종·3종"은 하나를 고르지 않고 후보를 보여 주며 확인`, async () => {
@@ -180,9 +195,9 @@ test('답 다듬기: 뷔페 내부 이름(뷔페 하·우)은 "메인 1개·2개
 
 test('답 다듬기: 조합 없이 "분식 2종·3종"만 말했고 답이 조합을 묻지 않으면 정해진 조합 질문 한 줄', () => {
   const { bunsikComboAsk: f } = require('../src/chat/reply-guards.js');
-  assert.match(f('분식 중 어떤 메뉴 2가지로 하실까요?', '분식 2종 200인분이요'), /분식 2종은 떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\)·떡어\(떡볶이\+어묵\) 중에서 골라 주세요\.$/);
+  assert.match(f('분식 중 어떤 메뉴 2가지로 하실까요?', '분식 2종 200인분이요'), /분식 2종은 떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\) 중에서 골라 주세요\.$/);
   assert.match(f('어떤 걸로 하실까요?', '분식 3종으로요'), /떡튀순·떡튀어·떡순어 중에서/);
-  assert.equal(f('떡튀·떡순·떡어 중 어떤 걸로 하실까요?', '분식 2종 200인분'), '떡튀·떡순·떡어 중 어떤 걸로 하실까요?');   // 모델이 이미 물음
+  assert.equal(f('떡튀·떡순 중 어떤 걸로 하실까요?', '분식 2종 200인분'), '떡튀·떡순 중 어떤 걸로 하실까요?');   // 모델이 이미 물음
   assert.equal(f('계산했어요.', '분식 2종 떡순으로 200인분'), '계산했어요.');   // 조합을 정함
   assert.equal(f('Which ones?', '분식 2종', true), 'Which ones?');
   // 조합을 풀어 말했거나 이미 접수한 답이면 묻지 않음(리뷰 #240 3번)
@@ -195,5 +210,5 @@ test('대화 끝까지: "분식 2종 200인분"에 모델이 낱개 메뉴를 �
   queue = [{ content: [{ type: 'text', text: '분식 중 어떤 메뉴 2가지로 하실지 알려 주세요.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }];
   const res = { body: null, status() { return this; }, json(o) { this.body = o; return this; } };
   await chat({ method: 'POST', headers: {}, body: { messages: [{ role: 'user', content: '분식 2종 200인분이요' }], sessionId: 'bunsik-buffet-0002', page: 'test' } }, res);
-  assert.match(res.body.reply, /떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\)·떡어\(떡볶이\+어묵\) 중에서 골라 주세요/);
+  assert.match(res.body.reply, /떡튀\(떡볶이\+튀김\)·떡순\(떡볶이\+순대\) 중에서 골라 주세요/);
 });

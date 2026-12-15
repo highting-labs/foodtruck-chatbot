@@ -47,4 +47,7 @@ function fixWeekdays(text, now = Date.now()) {
   });
 }
 
-module.exports = { cleanLeadValue, cleanLead, sheetSafe, fixPastDate, fixWeekdays };
+// 모델 출력의 '金액'·'금額'만 '금액'으로(#306). 고객명·업체명 등 다른 한자는 건드리지 않음(GPT 검수 #308)
+const fixHanjaGlitch = (text) => String(text || '').replace(/金액|금額/g, '금액');
+
+module.exports = { cleanLeadValue, cleanLead, sheetSafe, fixPastDate, fixWeekdays, fixHanjaGlitch };

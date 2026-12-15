@@ -9,6 +9,8 @@ const { handleLead } = require('../notification/lead.js');
 const { bannerSelection, quoteKey, snapshotQuoteChanged } = require('../notification/quote-spec.js');
 const inquiry = require('../inquiry/inquiry.js');
 const { milkAskPending } = require('./request-parsers.js');
+const { badPhonesIn } = require('../inquiry/contact.js');
+const { CONTACT_CLOSING, PHONE_RECHECK } = require('./reply-guards.js');
 
 // 모델 답을 다듬은 뒤: 연락처 카드를 띄울지(card)·최소 미달 상태(minBlock)를 정하고 그에 맞게 답을 고치며,
 // 모델이 빠뜨린 접수·변경 전달을 서버가 대신 보낸다(handleLead). 답(reply)과 접수 종류(leadKind)는 고친 값을 돌려준다.
@@ -240,6 +242,24 @@ async function cardAndFollowups({ CONTACT, alertPending, allUserTexts, calcs, ca
     meta.tools.push({ name: 'submit_lead', input, status: out.status, auto: true, delivery: out.delivery, fields: out.fields });
     meta.lead = true;
     if (out.delivery && !out.sameAsSent) leadKind = leadKind || out.kind || (input.isUpdate ? 'update' : 'new');
+  }
+  // 12-15 실무 요청 — 카드·연락처 정리 처리가 끝난 뒤에 붙임(앞 단계가 연락처 문장을 지우므로)
+  // ① 접수 직전 마지막 멘트: 금액·구성을 담당자 확인으로 넘기는 답이면 견적 전이어도 그 자리에서 이 문장으로 연락처를 받음(한 대화에 한 번, 카드가 뜨는 답·최소 미달 안내 중 제외)
+  //   실무 캡처: "담당자가 확인해서 금액과 함께 안내드릴게요" 뒤에 연락처 요청이 지워져 "얼마예요"가 두 번 더 오감. 성함 없이 번호만 받아도 접수는 그대로
+  const noContact = !meta.lead && !own.phones.length && !own.emails.length;
+  const badNow = noContact && !english && badPhonesIn(lastUserText).length > 0;   // 이번 말에 검사에 걸린 번호 — 마지막 멘트 대신 다시 받기 한 문장만(PR #310 검수: 두 요청이 한 답에 겹침)
+  const handoff = reply.split('\n').some((l) => /담당자.{0,20}(확인|조율)/.test(l) && /금액|견적|가격|구성/.test(l) && !/^\s*([-·•*]|\d+\.)\s/.test(l));
+  const closingSaid = messages.some((m) => m.role === 'assistant' && String(m.content || '').includes(CONTACT_CLOSING));
+  if (!english && noContact && !badNow && !card && !minBlock && handoff && !closingSaid) {
+    reply = reply.split('\n').map((l) => (!CONTACT.test(l) ? l : /^\s*([-·•*]|\d+\.)\s/.test(l) ? null : l.split(/(?<=[.?!])\s+/).filter((sn) => !CONTACT.test(sn) && !/성함|회사명|상호/.test(sn)).join(' ').trim() || null))
+      .filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    reply += '\n\n' + CONTACT_CLOSING;
+    meta.contactClosing = true;
+  }
+  // ② 손님이 남긴 번호가 1차 검사(자릿수·같은 숫자 반복·연속 숫자)에 걸렸으면 접수하지 않고 다시 받음
+  if (badNow && !/(연락처|번호)[^.?!\n]{0,20}다시|다시[^.?!\n]{0,20}(연락처|번호)/.test(reply)) {   // 모델이 이미 번호를 다시 물었을 때만 생략('담당자가 다시 확인'은 해당 없음)
+    reply += '\n\n' + PHONE_RECHECK;
+    meta.phoneRecheck = true;
   }
   return { card, reply, leadKind };
 }

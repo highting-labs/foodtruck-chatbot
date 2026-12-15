@@ -587,7 +587,7 @@ function fillFeeTexts(){
   document.querySelectorAll('[data-fee]').forEach(el=>{ const v=F[el.dataset.fee]; if(v==null) return; el.textContent = el.dataset.fmt==='won' ? v.toLocaleString('ko-KR')+'원' : feeMan(v); });
 }
 let MENU_READY=false;
-let COMPANY_PHONE='1877-6901';   // 대표번호(이슈 #182) — 서버 공통 설정(/api/menu의 phone)으로 바꿈. 모바일 번호는 저장소에 적지 않음
+let COMPANY_PHONE='010-2482-6901 / 1877-6901';   // 대표번호(이슈 #182, 12-14 확정) — 서버 공통 설정(/api/menu의 phone)으로 바꿈
 async function loadSiteMenu(){
   try{
     const r=await fetch('/api/menu'); const d=await r.json(); if(d&&typeof d.phone==='string'&&/^[\d -/]{9,40}$/.test(d.phone)) COMPANY_PHONE=d.phone; if(!d||!Array.isArray(d.menus)) throw new Error('메뉴판 형식');
@@ -829,7 +829,7 @@ document.getElementById('calc').onclick=()=>{
   const cphoneEl=document.getElementById('cphone'); const cphone=cphoneEl.value.trim();
   const digits=cphone.replace(/\D/g,'');
   if(!cname){ alert('담당자명 또는 회사명을 입력해 주세요.'); document.getElementById('cname').focus(); return; }
-  if(!/^0\d{8,10}$/.test(digits)){ alert('연락처를 정확히 입력해 주세요. (예: 010-1234-5678)'); cphoneEl.focus(); return; }
+  if(QuoteCalc.phoneProblem(digits)){ alert('연락처를 다시 확인해 주세요. 휴대폰은 010으로 시작하는 11자리, 회사번호는 지역번호부터 적어 주세요.'); cphoneEl.focus(); return; }   // 자릿수·같은 숫자 반복·연속 숫자(12-15 실무 요청)
 
   // 서버 검증용 입력(#248): 메뉴 이름·인분·조건·옵션만. 가격은 서버가 메뉴판에서 다시 찾음
   const quickInput={ contact:{name:cname, phone:cphone}, items:menus.map(m=>({name:m.label, qty:m.qty})), region, loc, elecOk: elec!=='불가능', startH, endH,
@@ -1284,8 +1284,8 @@ document.getElementById('calc').onclick=()=>{
       if (busy) return;
       const v = inp.value.trim();
       const d = v.replace(/\D/g, '');
-      const ok = kind === 'mail' ? /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(v) : /^0\d{8,10}$/.test(d) && !(/^010/.test(d) && d.length !== 11);   // 010은 11자리
-      if (!ok) { err.textContent = kind === 'mail' ? '이메일 주소를 확인해 주세요. (예: name@company.co.kr)' : '번호를 확인해 주세요. (예: 010-1234-5678, 회사번호 02-123-4567)'; inp.focus(); return; }
+      const ok = kind === 'mail' ? /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(v) : !QuoteCalc.phoneProblem(d);   // 자릿수·같은 숫자 반복·연속 숫자 — 서버와 같은 규칙(src/quote/quote-calc.js)
+      if (!ok) { err.textContent = kind === 'mail' ? '이메일 주소를 확인해 주세요. (예: name@company.co.kr)' : '번호를 다시 확인해 주세요. 휴대폰은 010으로 시작하는 11자리, 회사번호는 지역번호부터 적어 주세요.'; inp.focus(); return; }
       send((inq ? CARD_SUBMIT_INQ : CARD_SUBMIT) + v);
     }
     box.querySelector('.go').onclick = submit;

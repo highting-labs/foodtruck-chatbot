@@ -424,7 +424,7 @@ test('#286 GPT 검수 R3: 렌탈 급건 현수막 문의는 대표번호·담당
     const say = `${n}일 전: ${r.reply}`;
     assert.equal((r.reply.match(/1877-6901/g) || []).length, 1, say);
     assert.equal((r.reply.match(/담당자/g) || []).length, 1, say);   // 담당자 확인·대표번호가 한 안내로
-    assert.match(r.reply, /대표번호 \*\*1877-6901\*\*로 연락 주시면 담당자가/, say);
+    assert.match(r.reply, /대표번호 \*\*010-2482-6901 \/ 1877-6901\*\*로 연락 주시면 담당자가/, say);
     assert.doesNotMatch(r.reply, /제작이 어려울 수 있어요|제작 가능합니다|제작해 드릴게요/, say);
     assert.doesNotMatch(r.reply, /2일 전까지/, say + ' — 평소 제작 기한이 급건 답 첫머리에 남지 않음(#289 관찰 1)');
     assert.match(r.reply, /판매하거나 홍보할 제품/, say);   // 남은 질문은 그대로

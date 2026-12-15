@@ -6,6 +6,9 @@ const { getMenuData, seasonNote } = require('../menu/menu-source.js');
 const { milkQuestion, milkWish } = require('./request-parsers.js');
 const { foodPhotosFor } = require('../menu/food-photos.js');
 const { COMPANY_PHONE_RE } = require('../config/company-contact.js');
+// 접수 직전 마지막 멘트·번호 다시 받기 문장(12-15 실무 요청, 문장은 실무 요청 그대로 — 성함 없이 번호만 받아도 접수는 함)
+const CONTACT_CLOSING = '상호명(성함) 및 연락처를 남겨 주시면 견적 담당자를 통해 견적서를 보내 드리겠습니다.';
+const PHONE_RECHECK = '남겨 주신 연락처를 다시 한 번 확인해 주시겠어요? 휴대폰은 010으로 시작하는 11자리, 회사번호는 지역번호부터 적어 주세요.';
 
 // 여러 지역·여러 곳 행사(12-02 챗봇 강화 확정 정책: 직영 차량 13대, 지역별 현장 일정·소통은 담당자가 조율, 특정 날짜 배정은 약속 안 함)
 const DIRECT_TRUCKS = 13;
@@ -29,7 +32,7 @@ function buffetDisplayNames(text) {
 }
 
 // 조합 없이 "분식 2종·3종"만 말한 손님: 모델이 조합을 묻지 않았으면 정해진 조합 질문 한 줄(테스터 #240 ①: 낱개 메뉴 2가지를 묻고 도구를 안 부름)
-const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)·떡어(떡볶이+어묵)', 3: '떡튀순·떡튀어·떡순어' };
+const BUNSIK_COMBOS = { 2: '떡튀(떡볶이+튀김)·떡순(떡볶이+순대)', 3: '떡튀순·떡튀어·떡순어' };
 // 간식 주문 방식 질문(이슈 #265): 간식·분식 이야기 + "현장에서 골라 먹나요"·"메뉴별로 몇 인분씩"·"나눠서/섞어서 N인분" 같은 방식·배분 질문
 const SNACK_WORD = /간식|분식|떡볶이|츄러스|핫바|소떡|어묵|튀김|순대|호떡|붕어빵|snack/i;
 const SNACK_HOW = /(?:현장|그\s?자리|당일)에서.{0,12}(?:골라|고르|선택|가져|드시|먹)|자유롭게|골라\s?(?:먹|드시|가)|(?:메뉴|간식|분식)\s?(?:별로|마다)|(?:몇\s?인분|인분)\s?씩|(?:간식|분식).{0,10}(?:어떻게|방식)\s?(?:준비|제공|나가|운영|진행|주문)?|pick\s+(?:freely|on\s+site)|per\s+menu/i;
@@ -466,4 +469,4 @@ async function polishReply({ calcs, convo, data, english, gate, inState, menuTex
   return { reply, hasPhone, CONTACT, lastUserText, prevBot, wantsGo, proceedAsk };
 }
 
-module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk, snackOrderQuestion };
+module.exports = { polishReply, buffetDisplayNames, bunsikComboAsk, snackOrderQuestion, CONTACT_CLOSING, PHONE_RECHECK };
