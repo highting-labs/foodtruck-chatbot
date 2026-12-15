@@ -1,23 +1,26 @@
 // src/chat/case-photos.js — 진행 사례 사진(이슈 #134 실내부스, #135 랩핑 차량)
 // 원본은 실무자가 준 사진 4장(12-08). 고객사 이름이 든 파일명은 쓰지 않고, 얼굴은 흐리게, 광고 모델 입간판은 잘라냄, 촬영 정보(EXIF)는 지움
 // 채팅에는 -chat.jpg(가로 800), 누르면 -zoom.jpg(가로 1600) — index.html의 크게 보기가 -chat → -zoom으로 바꿔 엶
-// 브랜딩 위치 사진 2장(#268): 브랜드 프로모션 행사 사진 — 1장(branding-02)은 AI로 만든 이미지(C2PA gpt-image 표기 확인, 사용자가 알고 선택). 얼굴·QR·촬영 정보 지움
+// 브랜딩 위치(#268): 위치 안내 그림(banner-guide, 기존 공개 이미지 재사용) + 실제 행사 사진 1장(branding-01, 브랜드 프로모션 행사). 얼굴·QR·촬영 정보 지움. AI 생성 이미지는 실제 사례로 오인될 수 있어 쓰지 않음
 // 스탠바이미 사진 2장(#268): 12-08 실무 자료 엑셀 첨부 예시 — 얼굴·차량 번호판·가게 전화번호·QR·촬영 정보 지움(standby-01은 원본이 가로 998이라 확대용도 998)
 // 서버가 붙이는 때를 정함(모델이 사진 주소를 직접 쓰면 뺌). 한국어 손님만(현수막 예시와 같게)
 const WRAP_CASE_MARK = '랩핑 차량 진행 사례예요';
 const INDOOR_CASE_MARK = '실내부스 진행 사례예요';
-const BRANDING_CASE_MARK = '브랜딩 위치 참고 예시예요';
+const BRANDING_CASE_MARK = '브랜딩 위치 안내예요';
+const BRANDING_EX_MARK = '실제 행사 예시예요';
 const STANBY_CASE_MARK = '스탠바이미 진행 예시예요';
 const pics = (list) => list.map(([alt, src]) => `![${alt}](${src})`).join(' ');
 const WRAP_CASE_BLOCK = `${WRAP_CASE_MARK} — 브랜드 디자인으로 랩핑한 차량으로 프로모션을 진행한 모습이에요. (누르면 크게 볼 수 있어요)\n`
   + pics([['랩핑 차량 사례 1', '/images/cases/wrap-01-chat.jpg'], ['랩핑 차량 사례 2', '/images/cases/wrap-02-chat.jpg']]);
 const INDOOR_CASE_BLOCK = `${INDOOR_CASE_MARK} — 건물 로비에 부스를 차려 배식한 모습이에요. 실내 진행 가능 여부는 행사장 조건을 보고 담당자가 확인해요. (누르면 크게 볼 수 있어요)\n`
   + pics([['실내부스 사례 1', '/images/cases/indoor-01-chat.jpg'], ['실내부스 사례 2', '/images/cases/indoor-02-chat.jpg']]);
-const BRANDING_CASE_BLOCK = `${BRANDING_CASE_MARK} — 차량 외관·패널에 브랜드 로고와 디자인이 들어간 모습이에요. 실제 위치·규격은 담당 매니저가 안내드려요. (누르면 크게 볼 수 있어요)\n`
-  + pics([['브랜딩 위치 예시 1', '/images/cases/branding-01-chat.jpg'], ['브랜딩 위치 예시 2', '/images/cases/branding-02-chat.jpg']]);
+const BRANDING_GUIDE_SRC = '/images/banners/banner-guide-chat.jpg';   // 이미 공개돼 케이터링 답에 쓰는 위치별 안내 그림 — 새 파일을 만들지 않고 재사용
+const BRANDING_CASE_BLOCK = `${BRANDING_CASE_MARK} — 차량 상단·좌측·우측·행사 메뉴판·X배너가 들어가는 위치를 표시한 그림이에요. 실제 위치·규격은 담당 매니저가 안내드려요. (누르면 크게 볼 수 있어요)\n`
+  + pics([['푸드트럭 현수막 위치 안내', BRANDING_GUIDE_SRC]]) + `\n\n${BRANDING_EX_MARK} — 브랜드 로고와 디자인을 차량에 적용해 진행한 모습이에요.\n`
+  + pics([['브랜딩 실제 행사 예시', '/images/cases/branding-01-chat.jpg']]);
 const STANBY_CASE_BLOCK = `${STANBY_CASE_MARK} — 스탠바이미(영상 출력 모니터)와 현수막 브랜딩을 함께 진행한 모습이에요. 비용 등 조건은 담당 매니저가 안내드려요. (누르면 크게 볼 수 있어요)\n`
   + pics([['스탠바이미 예시 1', '/images/cases/standby-01-chat.jpg'], ['스탠바이미 예시 2', '/images/cases/standby-02-chat.jpg']]);
-const CASE_MARKS = [WRAP_CASE_MARK, INDOOR_CASE_MARK, BRANDING_CASE_MARK, STANBY_CASE_MARK];
+const CASE_MARKS = [WRAP_CASE_MARK, INDOOR_CASE_MARK, BRANDING_CASE_MARK, BRANDING_EX_MARK, STANBY_CASE_MARK];
 
 // 손님이 사례·사진을 보여 달라는 말
 const SHOW_CASES = /사례|사진|예시|레퍼런스|포트폴리오|보여\s?(?:주|줄|줘|드)|볼\s?수/;
@@ -59,4 +62,4 @@ function indoorCaseFor({ lastText, prevBot, indoorSaid }) {
   return asked || (indoorSaid && !shown(prevBot, INDOOR_CASE_MARK)) ? INDOOR_CASE_BLOCK : '';
 }
 
-module.exports = { WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, BRANDING_CASE_MARK, STANBY_CASE_MARK, BRANDING_CASE_BLOCK, STANBY_CASE_BLOCK, stripCasePhotos, wrapCaseFor, indoorCaseFor, dropPhotoPointers };
+module.exports = { WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, BRANDING_CASE_MARK, BRANDING_EX_MARK, BRANDING_GUIDE_SRC, STANBY_CASE_MARK, BRANDING_CASE_BLOCK, STANBY_CASE_BLOCK, stripCasePhotos, wrapCaseFor, indoorCaseFor, dropPhotoPointers };

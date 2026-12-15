@@ -174,6 +174,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
         let body = reply, tail = '';
         if (body.endsWith(INQ_CARD[lang])) { tail = INQ_CARD[lang]; body = body.slice(0, -tail.length).trim(); }
         const pics = /\/images\/cases\//.test(wc);
+        if (wc.includes(BRANDING_CASE_MARK)) body = body.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '').trim();   // 위치 안내 그림이 블록에 들어가니 모델이 쓴 같은 그림은 뺌(한 답에 두 번 안 붙게)
         if (pics) body = dropPhotoPointers(body);   // 사진은 아래에 붙으니 '위에 있는 사진' 같은 문장은 뺌
         reply = [body, wc, tail].filter(Boolean).join('\n\n'); if (wc.includes(WRAP_CASE_MARK)) meta.wrapCase = true; if (wc.includes(BRANDING_CASE_MARK)) meta.brandingCase = true; if (wc.includes(STANBY_CASE_MARK)) meta.standbyCase = true;
       }
