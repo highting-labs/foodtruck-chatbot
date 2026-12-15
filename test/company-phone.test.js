@@ -126,6 +126,16 @@ test('#247 번호 모양 정규화: 하이픈·공백·점·괄호·+82 국제 �
   assert.deepEqual(cc.phoneDigits('합계 1,750,000원, 35곳'), []);
   assert.equal(cc.isCompanyPhone('+82 10 2482 6901'), true);
 });
+test('12-14 후속: 짧은 번호 요청("대표번호요")도 번호 요청 — 서버 문장으로 한 번, 손님 서술·오탐은 아님', async () => {
+  const { PHONE_ASKED } = require('../src/chat/contact-card.js');
+  for (const q of ['대표번호요', '대표번호?', '대표 번호 알려줘', '연락처요', '회사 번호', '네. 대표번호요', '전화번호요']) assert.equal(PHONE_ASKED(q), true, q);
+  for (const q of ['대표번호로 연락드릴게요', '대표 메뉴가 뭐예요?', '연락처는 안 알려 주셔도 돼요', '제 연락처 남길게요', '번호 필요 없어요']) assert.equal(PHONE_ASKED(q), false, q);
+  const r = await run({ messages: [{ role: 'user', content: '대표번호요' }], script: [text('푸드트럭하우스로 연락 주시면 됩니다.')] });
+  assert.match(r.reply, /대표번호 \*\*010-2482-6901 \/ 1877-6901\*\*로 전화 주시면 돼요\./);
+  assert.equal((r.reply.match(/1877-6901/g) || []).length, 1);
+  const no = await run({ messages: [{ role: 'user', content: '커피차 견적 받고 싶어요' }], script: [text('날짜를 알려 주세요. 대표번호 1877-6901로 문의하세요.')] });
+  assert.doesNotMatch(no.reply, /1877|010-2482/);   // 번호를 묻지 않은 일반 상담은 기존대로 지움
+});
 test('#247 번호 요청 판정: 실제 요청(한국어·영어)만 — 번호를 말하거나 주는 말·거절은 아님', () => {
   const { PHONE_ASKED } = require('../src/chat/contact-card.js');
   for (const s of ['회사 전화번호 알려 주세요', '대표번호가 어떻게 되나요?', '제가 직접 통화하고 싶어요', '전화 상담 가능할까요?', '고객센터 번호 있나요?', '급해서 빨리 연락 주세요',
