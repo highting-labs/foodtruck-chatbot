@@ -58,9 +58,11 @@ function wrapCaseFor({ lastText, prevBot }) {
 // 사진을 서버가 답 아래에 붙일 때, 모델이 쓴 "위에 있는 사진"·"앞서 보내 드린 사진" 같은 문장은 실제 위치와 어긋나서 뺌(실제 모델 시험 #257 P3)
 // promises: 기업 렌탈 답에서 서버가 사진을 붙이지 않았는데 모델이 "사진을 함께 보내 드릴게요"·"설치 예시예요"라고 쓴 문장도 뺌(글과 화면이 어긋남, #257 시험 B3)
 const PHOTO_PROMISE = /(?:사진|예시|그림)[^.?!\n]{0,12}(?:보내\s?드|보여\s?드|첨부)|(?:설치|진행|위치|브랜딩)\s?(?:참고\s?)?예시예요/;
+// 부정어가 든 문장("사진은 보내 드리기 어려워요" 같은 거절·안내)은 약속이 아니라서 남김
+const NEGATED = /어렵|어려워|없[어습으]|없$|못|안\s?[돼되]|불가|않|아직/;
 function dropPhotoPointers(text, promises) {
   return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/)
-    .filter((sen) => !(/사진/.test(sen) && /위에|위쪽|앞서|앞에서|이전에|아까/.test(sen)) && !(promises && PHOTO_PROMISE.test(sen))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    .filter((sen) => !(/사진/.test(sen) && /위에|위쪽|앞서|앞에서|이전에|아까/.test(sen)) && !(promises && PHOTO_PROMISE.test(sen) && !NEGATED.test(sen))).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 // 케이터링 상담: 실내부스 비용이 들어간 견적을 처음 보여 줄 때(indoorSaid), 손님이 실내 사례·사진을 보여 달라고 할 때
 function indoorCaseFor({ lastText, prevBot, indoorSaid }) {

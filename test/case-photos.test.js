@@ -164,6 +164,23 @@ test('#257 실제 모델 시험 B5: 랩핑을 따로 나열하면 브랜딩 위�
   }
 });
 
+test('#257 재시험: 사진 약속 문장만 지우고 거절·안내 문장(부정어)은 남김, P6 답 첫 문장도 남음', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요.'), A('판매하실 제품을 알려 주시겠어요?')];
+  const refusals = ['위치 사진은 따로 보내 드리기 어려워요.', '사진은 보여 드릴 수 없어요.', '지금은 행사 장소 위치 사진을 따로 보내 드릴 수 있는 자료가 없습니다.', '현장 사진은 담당 매니저가 확인한 뒤에도 미리 보내 드리지는 않아요.']
+  for (const q of ['위치 사진 있어요?', '행사장 위치 사진']) {
+    for (const refusal of refusals) {
+      const r = await run({ messages: [...open, U(q)], state: st, script: [text(refusal + ' 대신 행사 장소의 정확한 주소를 알려 주시겠어요?')] });
+      assert.ok(r.reply.includes(refusal), q + ' → ' + r.reply);
+      assert.match(r.reply, /정확한 주소를 알려 주시겠어요/);
+    }
+  }
+  // 약속 문장은 계속 지움
+  const p = await run({ messages: [...open, U('영상 모니터 설치 가능해요?')], state: st, script: [text('네, 가능해요. 설치 예시 사진을 함께 보내 드릴게요. 스탠바이미 설치 예시예요. 판매 제품을 알려 주시겠어요?')] });
+  assert.doesNotMatch(p.reply, /보내 드릴게요|설치 예시예요/);
+  assert.match(p.reply, /네, 가능해요/);
+});
+
 test('#268: 브랜딩 위치 답에 모델이 위치 안내 그림을 직접 써도 한 번만, 케이터링 답의 기존 위치 그림은 그대로', async () => {
   const guide = '![푸드트럭 현수막 위치 안내](/images/banners/banner-guide-chat.jpg)';
   const r = await run({ messages: [U('브랜드 팝업 렌탈 문의예요.'), A('필요한 설비를 알려 주세요.'), U('현수막 위치 사진 보여 주세요')], state: { type: 'rental_event' },
