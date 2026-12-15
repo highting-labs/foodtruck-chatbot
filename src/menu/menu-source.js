@@ -73,7 +73,7 @@ const NOT_SOLD = /^떡어세트/;
 // 사본(snapshot)의 예전 묶음 줄 이름에서 떡어를 뺀 표시 이름(가격·기본 메뉴 판정은 원래 이름 기준) — 모델·후보에 떡어가 보이지 않게
 const LEGACY_NAME = { '분식 2종(떡튀/떡순/떡어)': '분식 2종(떡튀/떡순)' };
 const norm = s => String(s || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
-const { isBasic, overridePrice } = require('./basic-menu.js');
+const { isBasic } = require('./basic-menu.js');
 
 // 커피 세트 4건의 구성 — 사무실 기본 구성(2026-11-27). 보드 DB 비고는 예전 구성이라, 이 4건만 여기 것으로 안내한다(가격·이름은 보드 DB 그대로).
 // 구성이 바뀌면 여기를 고친다. 모양은 "하절기: A / 동절기: B"(seasonNote가 지금 계절 것만 고름).
@@ -105,7 +105,7 @@ function build(rows, source) {
     if (!isBasic(r.name)) { extras.push({ name: r.name, cat: r.category }); continue; }
     const ci = catInfo(r.category);
     if (!cats.find(c => c.cat === r.category)) cats.push({ cat: r.category, label: ci.label, min: ci.min });
-    menus.push({ name: LEGACY_NAME[r.name] || r.name, price: overridePrice(r.name, r.unit_price), cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '' });
+    menus.push({ name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '' });
   }
   return { source, at: new Date().toISOString(), menus, cats, travel, fees, feeNotes, extras };
 }

@@ -284,7 +284,7 @@
 "category": "컵과일&아이스크림",
 "name": "소프트아이스크림",
 "spec": "인",
-"unit_price": 4000,
+"unit_price": 3500,
 "type": "menu",
 "note": null,
 "sort_order": 300
@@ -518,7 +518,7 @@
 "category": "식사-덮밥류",
 "name": "스팸마요 덮밥",
 "spec": "인",
-"unit_price": 9000,
+"unit_price": 8000,
 "type": "menu",
 "note": null,
 "sort_order": 520

@@ -1,6 +1,6 @@
 // test/menu-correction-1204.test.js — 12-04 실무 정정(이슈 #238 코멘트, 최신 메뉴판 2장·review_r2 기준)
 // 1) 클래식세트 25종 중 15종, 꿀고구마라떼 제외 · 고구마라떼 단품은 신규 공개·추천·자동 견적 제외
-// 2) 일반붕어빵(2ea) 3,000원(1ea 비례 1,500원), 미니붕어빵(5ea) 3,500원 그대로 — 보드 DB가 아직 2,500원이어도 챗봇·간편 견적은 3,000원
+// 2) 일반붕어빵(2ea) 3,000원(1ea 비례 1,500원), 미니붕어빵(5ea) 3,500원 그대로 — 보드 값(12-15 반영 후 3,000원) 그대로 챗봇·간편 견적에 사용
 // 바깥 서비스는 전부 가짜 — 운영 DB에는 아무것도 가지 않음.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,8 +11,8 @@ Object.assign(process.env, { ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://s
 
 const SNAP = require('../src/menu/menu-snapshot.json').rows;
 const row = (category, name, unit_price) => ({ category, name, spec: '인', unit_price, type: 'menu', note: '', sort_order: 999 });
-// 운영 보드 모양: 일반붕어빵(2ea)이 아직 2,500원, 고구마라떼 단품·일반붕어빵(1ea) 줄이 있음
-const LIVE = [...SNAP, row('겨울간식', '일반붕어빵 (2ea)', 2500), row('겨울간식', '일반붕어빵 (1ea)', 1500), row('커피음료', '고구마라떼', 4000)];
+// 운영 보드 모양(12-15 반영): 일반붕어빵(2ea) 3,000원, 고구마라떼 단품·일반붕어빵(1ea) 줄이 있음
+const LIVE = [...SNAP, row('겨울간식', '일반붕어빵 (2ea)', 3000), row('겨울간식', '일반붕어빵 (1ea)', 1500), row('커피음료', '고구마라떼', 4000)];
 
 const json = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
 function load(rows) {
@@ -43,7 +43,7 @@ test('고구마라떼 단품: 메뉴판 글(챗봇 소개)에 없음, 손님이 
   assert.ok(!FOOD_PHOTOS.some(([, name]) => /고구마/.test(name)));
 });
 
-test('일반붕어빵(2ea) 3,000원 — 보드 DB가 2,500원이어도 챗봇 견적·간편 견적 모두 3,000원, 1개씩이면 1,500원, 미니붕어빵 3,500원 그대로', async () => {
+test('일반붕어빵(2ea) 3,000원 — 보드 값 그대로(덮어쓰기 없음) 챗봇 견적·간편 견적 모두 3,000원, 1개씩이면 1,500원, 미니붕어빵 3,500원 그대로', async () => {
   const { ms, qe, menuApi } = load(LIVE);
   const q = await qe.calculateQuote(Q([{ name: '일반붕어빵', servings: 400 }]));
   assert.equal(q.status, 'ok');
