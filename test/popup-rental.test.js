@@ -176,15 +176,15 @@ test('#246 후속: hideManagers — 설정이 없으면 예전 묶음 머리줄�
   assert.equal(hideManagers('안내드려요.\n\n**팝업 푸드트럭 담당 매니저**', {}), '안내드려요.');
   assert.equal(hideManagers('대표번호는 1877-6901이에요.', FAKE_ENV), '대표번호는 1877-6901이에요.');
 });
-test('#247 GPT 검수: 모바일 대표번호가 매니저 설정과 겹치면 공용 확인 전까지 안내하지 않고 1877-6901만, 그 번호도 매니저 번호로 거름·빈 답 없음', () => {
+test('#247 GPT 검수 → 12-14 확정: 모바일 대표번호가 매니저 번호와 같아도 회사 공용 번호로 안내하고 거르지 않음, 다른 매니저 번호는 계속 거름·빈 답 없음', () => {
   const { hideManagers } = require('../src/inquiry/popup-contacts.js');
   const cc = require('../src/config/company-contact.js');
   const env = Object.assign({ COMPANY_MOBILE: '010-0000-0001' }, FAKE_ENV);
-  assert.equal(cc.companyMobile(env), '');
-  assert.equal(cc.phoneText(env), '1877-6901');
-  assert.equal(cc.isCompanyPhone('010-0000-0001', env), true);   // 손님 연락처로는 여전히 받지 않음
+  assert.equal(cc.companyMobile(env), '010-0000-0001');
+  assert.equal(cc.phoneText(env), '010-0000-0001 / 1877-6901');
+  assert.equal(cc.isCompanyPhone('010-0000-0001', env), true);   // 손님 연락처로는 받지 않음
   assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-0000-0009', POPUP_MANAGERS: FAKE_ENV.POPUP_MANAGERS }), '010-0000-0009 / 1877-6901');   // 안 겹치면 기존대로
-  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요. 일정 알려 주세요.', env), '일정 알려 주세요.');
+  assert.equal(hideManagers('대표번호는 010-0000-0001 / 1877-6901이에요. 일정 알려 주세요.', env), '대표번호는 010-0000-0001 / 1877-6901이에요. 일정 알려 주세요.');   // 대표번호는 거르지 않음
   assert.equal(hideManagers('담당 번호는 010-0000-0002예요. 일정 알려 주세요.', env), '일정 알려 주세요.');
   assert.equal(hideManagers('010-0000-0002', env), 'Please leave your phone number or email and our manager will contact you.');
   // 예전 묶음은 대표번호와 겹치는 줄까지 통째로 뺌(남기면 모델이 "앞서 잘못 안내드렸어요"라고 사과함)

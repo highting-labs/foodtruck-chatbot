@@ -1,5 +1,5 @@
 // test/company-phone.test.js — 대표번호 공통 설정(이슈 #182): "모바일 / 기존" 두 번호로 통일, 모바일 번호는 운영 설정에서만,
-// 기존 노출 조건 유지, 회사 번호를 손님 연락처로 받지 않음. 모바일 번호는 가짜 값(010-0000-6901) — 실제 번호는 저장소에 적지 않음
+// 기존 노출 조건 유지, 회사 번호를 손님 연락처로 받지 않음. 환경변수 COMPANY_MOBILE 시험값은 가짜(010-0000-6901). 확정 공개 번호(010-2482-6901 / 1877-6901, 12-14)는 기본값 시험
 const test = require('node:test');
 const assert = require('node:assert/strict');
 Object.assign(process.env, {
@@ -18,14 +18,18 @@ const { knowledgeText } = require('../src/knowledge/knowledge.js');
 const handler = require('../api/chat.js');
 const BOTH = '010-0000-6901 / 1877-6901';
 
-test('#182 공통 설정: 모바일 / 기존 순서, 설정이 없거나 틀리면 기존 번호만', () => {
+test('#182 공통 설정: 모바일 / 기존 순서, 설정이 없거나 틀리면 확정 기본 모바일 번호(12-14)', () => {
   assert.equal(cc.PHONE_TEXT, BOTH);
-  assert.equal(cc.phoneText({}), '1877-6901');
-  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-1234' }), '1877-6901');
-  assert.equal(cc.phoneText({ COMPANY_MOBILE: '02-123-4567' }), '1877-6901');
+  const DEFAULT = '010-2482-6901 / 1877-6901';
+  assert.equal(cc.phoneText({}), DEFAULT);
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-1234' }), DEFAULT);
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '02-123-4567' }), DEFAULT);
+  assert.equal(cc.phoneText({ COMPANY_MOBILE: '010-0000-6901' }), BOTH);   // 형식이 맞는 환경변수는 기본값을 덮어씀
+  assert.equal(cc.phoneText({ POPUP_MANAGERS: '테스트=010-2482-6901' }), DEFAULT);   // 매니저 번호와 같아도 숨기지 않음(12-14 확정)
   for (const v of ['010-0000-6901', '01000006901', '+82 10-0000-6901', '1877-6901', '18776901']) assert.equal(cc.isCompanyPhone(v), true, v);
   assert.equal(cc.isCompanyPhone('010-5555-0101'), false);
-  assert.equal(cc.isCompanyPhone('010-0000-6901', {}), false);   // 설정이 없으면 그 번호는 회사 번호로 보지 않음
+  assert.equal(cc.isCompanyPhone('010-0000-6901', {}), false);   // 환경변수가 없으면 시험용 번호는 회사 번호가 아님
+  for (const v of ['010-2482-6901', '01024826901', '+82 10-2482-6901']) assert.equal(cc.isCompanyPhone(v, {}), true, v);   // 기본 모바일 대표번호
 });
 
 test('#182 안내 문구: 급건·호출 제한·접수 실패·지식(전화 요청·개인정보·연락처 안내) 모두 두 번호', async () => {
@@ -87,7 +91,7 @@ test('#182 손님이 회사 번호만 말하면 연락처로 접수하지 않음
   assert.equal(r.calls.sms.length, 0);
 });
 
-test('#182 간편 견적 화면: /api/menu가 대표번호를 함께 주고, 화면 코드에는 모바일 번호를 적지 않음', async () => {
+test('#182 간편 견적 화면: /api/menu가 대표번호를 함께 주고, 화면 기본값은 확정 번호', async () => {
   const menu = require('../api/menu.js');
   const realFetch = global.fetch;
   global.fetch = async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' });
@@ -96,7 +100,7 @@ test('#182 간편 견적 화면: /api/menu가 대표번호를 함께 주고, 화
   assert.equal(res.body.phone, BOTH);
   const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
   assert.match(html, /COMPANY_PHONE=d\.phone/);
-  assert.doesNotMatch(html, /010-\d{4}-6901/);
+  assert.match(html, /COMPANY_PHONE='010-2482-6901 \/ 1877-6901'/);   // 기본값은 확정 공개 번호(서버 값으로 덮어씀)
 });
 
 test('대표번호 안내: 지시문을 옮긴 3인칭 설명("손님이 먼저 전화를 원하셨으니…")은 빼고 번호는 남김(12-03 미리보기 재현)', async () => {
