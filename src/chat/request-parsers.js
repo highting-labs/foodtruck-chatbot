@@ -209,23 +209,36 @@ function endTimeChange(text, previousStart) {
   return hours ? { start: previousStart, end, hours, range: previousStart + '~' + end } : null;
 }
 
-// 봇이 바로 앞 답에서 음료 세트 목록(실속 2종·간편 4종…)을 보여 줬는데 손님이 "4", "4로", "2번"처럼 숫자만 답하면 그 세트를 고른 말로 읽음
-// (12-15 실무 대화: "커피3종" 뒤 세트 목록에 "4"라고 답했는데 3종만 계속 담당자 확인으로 넘김). 손님 원문은 그대로 두고 뒤에 고른 세트를 덧붙임
+// 봇이 바로 앞 답에서 음료 세트 목록(실속 2종·간편 4종…)을 보여 줬는데 손님이 "4", "4로", "2번"처럼 숫자만 답한 경우의 후보 세트
+// (12-15 실무 대화: "커피3종" 뒤 세트 목록에 "4"라고 답하자 모델은 간편세트로 계산을 불렀지만 서버가 '세트 미선택'으로 막음).
+// 손님 말은 고치지 않음 — 숫자가 시각·인원인지 세트인지는 모델이 맥락으로 정하고, 서버는 모델이 고른 세트가 이 후보와 같을 때만 손님 선택으로 인정(quote-tool.js)
+// 후보: 숫자만이면 같은 가짓수의 세트(목록 "간편(4종)"에 "4"). 봇 목록에 "1. 2." 번호가 붙어 있으면 그 번호의 세트도 보고, 가짓수·번호가 서로 다른 세트를 가리키면 애매해 후보 없음(모델이 되묻게).
+// "N번"은 번호(번호가 없으면 목록 순서)로만. 번호 없는 목록의 순서로는 읽지 않음(12-15 시험장: 글머리표 목록 "2"·3종 손님의 "3" 오인정)
 const SET_LINE = /(실속|간편|베이직|클래식)\s?(?:세트)?\s?\(?\s?(?:커피\s?음료\s?)?(\d{1,2})\s?종/g;   // 간편세트(4종)·간편세트(커피음료 4종)·**간편(4종)**·간편 4종
-function expandSetPick(messages) {
-  return (messages || []).map((m, i) => {
-    if (!m || m.role !== 'user') return m;
-    const t = String(m.content || '').trim();
-    const pick = t.match(/^(\d{1,2})\s?(종|번|가지)?\s?(?:으로|로)?\s?(?:할게요|해\s?주세요|해주세요|요|이요|이요|주세요)?\s?[.!~]*$/);
-    if (!pick) return m;
-    const prev = messages.slice(0, i).filter((x) => x && x.role === 'assistant').pop();
-    const sets = prev ? [...String(prev.content).matchAll(SET_LINE)].map((x) => ({ name: x[1], count: Number(x[2]) })) : [];
-    const seen = sets.filter((s, k) => sets.findIndex((o) => o.name === s.name) === k);
-    if (!seen.length) return m;
+function setPickCandidates(messages) {
+  const ms = messages || [];
+  for (let i = ms.length - 1; i >= 0; i--) {
+    const m = ms[i];
+    if (!m || m.role !== 'user') continue;
+    const pick = String(m.content || '').trim().match(/^(\d{1,2})\s?(종|번|가지)?\s?(?:으로|로)?\s?(?:할게요|해\s?주세요|해주세요|요|이요|주세요)?\s?[.!~]*$/);
+    if (!pick) continue;
+    const prev = ms.slice(0, i).filter((x) => x && x.role === 'assistant').pop();
+    const lines = prev ? String(prev.content).split('\n') : [];
+    const setOf = (t) => { const x = [...String(t).matchAll(SET_LINE)][0]; return x ? { name: x[1], count: Number(x[2]) } : null; };
+    const listed = lines.map(setOf).filter(Boolean).filter((s, k, a) => a.findIndex((o) => o.name === s.name) === k);
+    const numbered = {};
+    lines.forEach((t) => { const nm = t.match(/^\s*(?:\*\*)?(\d{1,2})\s?[.)]\s/); const st = nm && setOf(t); if (st) numbered[Number(nm[1])] = st; });
     const n = Number(pick[1]);
-    const chosen = pick[2] === '번' ? seen[n - 1] : seen.find((s) => s.count === n);
-    if (!chosen) return m;
-    return Object.assign({}, m, { content: `${t} (${chosen.name}세트(${chosen.count}종)로 할게요)` });
-  });
+    const byCount = listed.find((s) => s.count === n);
+    const byNo = numbered[n] || (pick[2] === '번' && !Object.keys(numbered).length ? listed[n - 1] : null);
+    let out;
+    if (pick[2] === '번') out = [byNo];
+    else if (byCount && byNo && byCount.name !== byNo.name) out = [];   // "2"가 2종(실속)인지 2번(간편)인지 모름
+    else out = [byCount || byNo];
+    out = out.filter(Boolean);
+    if (!out.length) continue;
+    return { index: i, sets: out };
+  }
+  return null;
 }
-module.exports = { expandSetPick, stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange, TIME_MENTION, timeFromRequest };
+module.exports = { setPickCandidates, stripFoodFlavor, milkQuestion,nonMilkPart, milkAskPending, milkWish, STD_DRINK_COUNTS, DRINK_SUFFIX, NOT_DRINK, DRINK_SET, PARTICLE, drinkTokens, STD_SET_COUNT, DRINK_RESET, drinkRequest, extrasSaid, drinkPicker, endTimeChange, TIME_MENTION, timeFromRequest };

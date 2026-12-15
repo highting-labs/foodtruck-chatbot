@@ -1,4 +1,4 @@
-// test/set-pick-number.test.js — 세트 목록 뒤 숫자만 한 답("4", "2번")을 고른 세트로 읽음(12-15 실무 대화 재현)
+// test/set-pick-number.test.js — 세트 목록 뒤 숫자만 한 답("4", "2번"): 모델이 고른 세트가 숫자 후보와 같으면 손님 선택으로 인정(12-15 실무 대화 재현, #315·#316)
 // 바깥 서비스는 전부 가짜. 실제 문자·시트·보드 DB에는 아무것도 가지 않는다.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,7 +9,7 @@ Object.assign(process.env, {
 delete process.env.SLACK_WEBHOOK_LEAD;
 delete process.env.LEAD_SMS_ENABLED;
 const handler = require('../api/chat.js');
-const { expandSetPick } = require('../src/chat/request-parsers.js');
+const { setPickCandidates } = require('../src/chat/request-parsers.js');
 
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 let tid = 0;
@@ -38,40 +38,61 @@ const LIST = '커피 3종은 메뉴판에 없는 구성이라 아래 중 하나�
 const CALC = { items: [{ name: '간편세트(커피음료 4종)', servings: 200 }], region: '서울', eventDate: '2027-01-22', startTime: '15:20', endTime: '16:00', powerAvailable: false };
 const convo = (pick) => [U('2027년 1월 22일 15시 20분부터 16시까지 행사예요. 커피3종 200, 전기불가, 서울입니다.'), A(LIST), U(pick)];
 
-test('숫자만 한 답: 세트 가짓수와 같은 숫자, "N번"은 목록 순서로 읽음', () => {
-  const pick = (u) => expandSetPick(convo(u))[2].content;
-  assert.match(pick('4'), /간편세트\(4종\)로 할게요/);
-  assert.match(pick('4로'), /간편세트\(4종\)/);
-  assert.match(pick('2'), /실속세트\(2종\)/);
-  assert.match(pick('1번'), /간편세트\(4종\)/);   // 목록 첫째 줄
-  assert.match(pick('2번'), /실속세트\(2종\)/);
+const names = (msgs) => { const p = setPickCandidates(msgs); return p ? p.sets.map((s) => s.name) : []; };
+
+test('후보: 같은 가짓수 세트와 목록 순서, "N번"은 순서만, 여러 목록 모양', () => {
+  assert.deepEqual(names(convo('4')), ['간편']);
+  assert.deepEqual(names(convo('4로')), ['간편']);
+  assert.deepEqual(names(convo('2')), ['실속']);   // 번호 없는 목록: 가짓수로만
+  assert.deepEqual(names(convo('1번')), ['간편']);
+  assert.deepEqual(names(convo('2번')), ['실속']);
+  assert.deepEqual(names([U('x'), A('1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)'), U('2')]), []);   // 2종=실속 vs 2번=간편 → 애매, 후보 없음
+  assert.deepEqual(names([U('x'), A('1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)'), U('3')]), ['베이직']);   // 번호 3=베이직, 3종 세트 없음
+  assert.deepEqual(names([U('x'), A('1. 간편(4종)\n2. 베이직(7종)'), U('2번')]), ['베이직']);
+  assert.deepEqual(names([U('커피3종 200'), A('- 실속(2종)\n- 간편(4종)\n- 베이직(7종)\n- 클래식(15종)'), U('3')]), []);   // 번호 없는 목록의 순서로는 안 읽음(3종 손님의 "3")
+  assert.deepEqual(names([U('x'), A('- 실속(2종)\n- 간편(4종)\n- 베이직(7종)\n- 클래식(15종)'), U('4')]), ['간편']);   // 4번째(클래식)가 아니라 4종
+  for (const list of ['- 간편세트(커피음료 4종) 3,300원\n- 실속세트(커피음료 2종) 3,000원', '- **간편(4종)** 3,300원\n- **실속(2종)** 3,000원', '간편 4종 / 실속 2종 중에서 골라 주세요'])
+    assert.deepEqual(names([U('커피3종 200'), A(list), U('4')]), ['간편'], list);
 });
 
-test('숫자만 한 답: 모델이 쓰는 여러 목록 모양(커피음료 N종·세트 생략·굵은 글씨)도 읽음 — 시험장 #315 실패 회차', () => {
-  for (const list of ['- 간편세트(커피음료 4종) 3,300원\n- 실속세트(커피음료 2종) 3,000원', '- **간편(4종)** 3,300원\n- **실속(2종)** 3,000원', '간편 4종 / 실속 2종 중에서 골라 주세요']) {
-    const at = (u) => expandSetPick([U('커피3종 200'), A(list), U(u)])[2].content;
-    assert.match(at('4'), /간편세트\(4종\)로 할게요/, list);
-    assert.match(at('2번'), /실속세트\(2종\)/, list);
-    assert.equal(at('3'), '3');
-  }
+test('후보 없음: 목록에 없는 숫자·다른 뜻일 수 있는 말·세트 목록이 없던 답 뒤', () => {
+  for (const u of ['7', '4명', '400', '커피 4', '3번']) assert.deepEqual(names(convo(u)), [], u);
+  assert.equal(setPickCandidates([U('4')]), null);
+  assert.equal(setPickCandidates([U('커피 200잔'), A('행사 날짜를 알려 주세요.'), U('4')]), null);
 });
 
-test('숫자만 한 답: 목록에 없는 숫자·다른 뜻일 수 있는 말·세트 목록이 없던 답 뒤는 그대로', () => {
-  for (const u of ['3', '7', '4명', '400', '커피 4', '3번']) assert.equal(expandSetPick(convo(u))[2].content, u);
-  assert.equal(expandSetPick([U('4')])[0].content, '4');
-  assert.equal(expandSetPick([U('커피 200잔'), A('행사 날짜를 알려 주세요.'), U('4')])[2].content, '4');
-});
-
-test('12-15 재현: 3종 요청 뒤 세트 목록에 "4"로 답하면 간편세트 기준 계산(담당자 확인으로만 넘기지 않음)', async () => {
+const statusOf = (r) => r.meta.tools.find((t) => t.name === 'calculate_quote').status;
+test('12-15 재현: 3종 요청 뒤 세트 목록에 "4" — 모델이 간편세트로 계산하면 손님 선택으로 인정(담당자 확인으로만 넘기지 않음), 손님 말은 그대로', async () => {
   const r = await run({ messages: convo('4'), script: [tool('calculate_quote', CALC), text('간편세트(4종) 기준으로 계산했어요.\n**합계 0원**')] });
-  const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
-  assert.notEqual(calc.status, 'drink_basis_unconfirmed');
-  assert.equal(calc.status, 'ok');
-  const sent = r.calls.model[0].messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop().content;
-  assert.match(sent, /^4 \(간편세트\(4종\)로 할게요\)$/);   // 모델도 고른 세트를 봄
+  assert.equal(statusOf(r), 'ok');
+  assert.equal(r.meta.setPickGuard.set, '간편');
+  assert.equal(r.calls.model[0].messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop().content, '4');
 });
 
-test('대조: 같은 대화에서 세트를 고르지 않은 "3"은 기존대로 담당자 확인', async () => {
+test('같은 대화 "넹 얼마에요"(숫자 답 다음 턴)도 간편세트 선택 유지', async () => {
+  const msgs = [...convo('4'), A('간편세트(4종) 200인분으로 정리했어요.'), U('넹 얼마에요')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', CALC), text('**합계 0원**')] });
+  assert.equal(statusOf(r), 'ok');
+});
+
+test('모델이 숫자를 다른 뜻으로 보고 다른 세트로 부르면 인정 안 함(기존대로 담당자 확인) — 시각·인원 오인식 방지', async () => {
+  const r = await run({ messages: convo('4'), script: [tool('calculate_quote', { ...CALC, items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }] }), text('담당자가 확인해서 안내드릴게요.')] });
+  assert.equal(statusOf(r), 'drink_basis_unconfirmed');
+});
+
+test('번호 목록 "1. 실속 2. 간편" 뒤 "2"는 애매해 인정 안 함(모델이 간편으로 불러도 담당자 확인) — "2번"이면 인정', async () => {
+  const pre = [U('2027년 1월 22일 15시 20분부터 16시까지 행사예요. 커피3종 200, 전기불가, 서울입니다.'), A('번호로 골라 주세요.\n1. 실속(2종)\n2. 간편(4종)')];
+  assert.equal(statusOf(await run({ messages: [...pre, U('2')], script: [tool('calculate_quote', CALC), text('...')] })), 'drink_basis_unconfirmed');
+  assert.equal(statusOf(await run({ messages: [...pre, U('2번')], script: [tool('calculate_quote', CALC), text('**합계 0원**')] })), 'ok');
+});
+
+test('대조: "3"(목록에 없는 숫자)은 기존대로 담당자 확인', async () => {
   const r = await run({ messages: convo('3'), script: [tool('calculate_quote', CALC), text('3종 구성은 담당자가 확인해서 안내드릴게요.')] });
-  assert.equal(r.meta.tools.find((t) => t.name === 'calculate_quote').status, 'drink_basis_unconfirmed');
+  assert.equal(statusOf(r), 'drink_basis_unconfirmed');
+});
+
+test('숫자 답 뒤에 손님이 세트 이름을 다시 말하면 그 말이 우선(기존 규칙)', async () => {
+  const msgs = [...convo('4'), A('간편세트로 할까요?'), U('아니요 베이직으로 할게요')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', CALC), text('...')] });
+  assert.equal(r.meta.setPickGuard, undefined);
 });
