@@ -383,3 +383,50 @@ test('v8 TC-08: 케이터링 지식에 스티커 단가를 보드 값으로 채�
   assert.match(knowledgeText({ fees: { print: 20000, sticker: 40000 } }), /컵홀더 로고 스티커 제작은 1,000장 단위 40,000원이고 제작 기간은 약 1주일/);
   assert.doesNotMatch(knowledgeText({ fees: {} }), /\{\{스티커\}\}/);
 });
+
+test('#267 렌탈 브랜딩·영상(12-14 확정): 랩핑 2주·현수막 2일·영상 되묻기·비용은 담당자 확인, 렌탈 상담에만', () => {
+  const rental = inquiry.systemFor('rental_event');
+  assert.match(rental, /랩핑: 차량 외관 전체를 디자인으로 감싸는 방식, 행사일 최소 2주 전까지 요청/);
+  assert.match(rental, /현수막: 행사 2일 전까지도 제작 가능/);
+  assert.match(rental, /단기 행사는 예산에 맞춰 현수막으로/);
+  assert.match(rental, /실제 제작 가능 여부는 담당자가 확인/);
+  assert.match(rental, /비교 자료는 담당 매니저가 안내해 드린다고만/);
+  assert.match(rental, /브랜딩 위치 참고 사진은 아직 없으니/);
+  assert.match(rental, /스탠바이미 영상 출력 모니터를 별도로 보유/);
+  assert.match(rental, /영상을 송출해 브랜딩하는 방식을 원하는지 한 번 되묻습니다/);
+  assert.match(rental, /모니터 비용은 담당자가 조건을 확인해서 안내드려요/);
+  assert.match(rental, /렌탈 조건.{0,40}짧게 요약해 확인/);
+  assert.match(rental, /1일 1,000,000원/);   // 기존 렌탈 비용 그대로
+  assert.equal(inquiry.WRAP_RENTAL.bannerLeadDays, 2);
+  for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /스탠바이미|행사 2일 전까지/, t);
+  assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /스탠바이미|행사 2일 전까지/);
+  // 렌탈 답의 브랜딩·영상 문장은 케이터링 누출로 지워지지 않음
+  const ans = '브랜딩은 랩핑과 현수막 두 가지가 있어요.\n현수막은 행사 2일 전까지도 제작이 가능해요. 단기 행사는 예산에 맞춰 현수막으로 진행하시는 경우가 많아요.\n네, 영상도 가능해요! 스탠바이미 영상 출력 모니터를 별도로 보유하고 있어요.';
+  assert.deepEqual(inquiry.stripCatering(ans, 'rental_event'), { reply: ans, hit: false });
+});
+
+test('#267 스탠바이미는 케이터링 옵션 "모니터"와 같은 상품 — 지식에 연결, 금액은 보드 값', () => {
+  const { knowledgeText } = require('../src/knowledge/knowledge.js');
+  assert.match(knowledgeText({ fees: {} }), /'스탠바이미'·영상 출력 모니터를 원하면 '모니터' 옵션/);
+});
+
+test('#286 GPT 검수 R3: 렌탈 급건 현수막 문의는 대표번호·담당자 확인을 한 안내로(확약 없음) — 당일·1일 전·2일 전은 급건, 3일 전은 기존 안내', async () => {
+  const day = (n) => { const d = new Date(Date.now() + 9 * 3600e3 + n * 86400e3); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
+  const first = '네, 브랜드 팝업 렌탈 문의 확인했어요. 행사 일자와 판매하실 제품을 알려 주시겠어요?';
+  const model = '행사가 가까워 급하시겠네요. 현수막은 행사 2일 전까지 제작 가능하다고 안내드리고 있어서, 단기 행사는 현수막으로 진행하시는 경우가 많아요. 다만 이번 행사는 제작 기한이 가까워서 실제 제작 가능 여부는 담당자가 확인해서 안내드릴게요.\n\n팝업에서 판매하거나 홍보할 제품은 무엇인가요?';
+  for (const n of [0, 1, 2, 3]) {
+    const r = await run({ messages: [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요. 성수동이에요.'), A(first), U(`행사가 ${day(n)}인데 현수막 돼요?`)], state: { type: 'rental_event' }, script: [text(model)] });
+    if (n === 3) {
+      assert.doesNotMatch(r.reply, /1877|대표번호/, `${n}일 전`);
+      assert.match(r.reply, /담당자가 확인해서 안내드릴게요/);
+      continue;
+    }
+    const say = `${n}일 전: ${r.reply}`;
+    assert.equal((r.reply.match(/1877-6901/g) || []).length, 1, say);
+    assert.equal((r.reply.match(/담당자/g) || []).length, 1, say);   // 담당자 확인·대표번호가 한 안내로
+    assert.match(r.reply, /대표번호 \*\*1877-6901\*\*로 연락 주시면 담당자가/, say);
+    assert.doesNotMatch(r.reply, /제작이 어려울 수 있어요|제작 가능합니다|제작해 드릴게요/, say);
+    assert.doesNotMatch(r.reply, /2일 전까지/, say + ' — 평소 제작 기한이 급건 답 첫머리에 남지 않음(#289 관찰 1)');
+    assert.match(r.reply, /판매하거나 홍보할 제품/, say);   // 남은 질문은 그대로
+  }
+});

@@ -100,11 +100,17 @@ function buildNotice(o = {}) {
   };
   const link = boardLink(o.sessionId);
   // 문자(12-10 가독성 개선 승인): 출처 / 안내 문구 / 날짜·시간·지역·메뉴·수량 각 줄 / 보드 바로가기. 모르는 값은 "확인 필요"
-  const d = vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  const d = o.eventDate === 'multiple' ? '여러 날짜(보드 확인)' : vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
+  // 다회 행사(#262·#289 관찰 A): 계산기 항목이 없어 메뉴·수량이 늘 '확인 필요'였음 → 손님이 말해 서버가 정리한 값으로 장소 수와 장소당 수량을 나눠 씀(모르는 칸만 확인 필요)
+  const m = o.multi && typeof o.multi === 'object' ? o.multi : null;
+  const one = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const area = m ? one(m.area) || CHECK : vars['#{지역}'];
+  const itemLines = m ? [`메뉴: ${one(m.menu) || CHECK}`, `장소 수: ${Number.isSafeInteger(m.sites) && m.sites > 0 ? m.sites + '곳' : CHECK}`,
+    `수량: ${Number.isSafeInteger(m.perSite) && m.perSite > 0 ? '장소당 ' + m.perSite + (m.unit === '인분' ? '인분' : m.unit === '잔' ? '잔' : one(m.unit)) : CHECK}`] : menuLines(o.items);
   const time = safeTime(o.time);
   const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
-  const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${vars['#{지역}']}`,
-    ...menuLines(o.items), ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
+  const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${area}`,
+    ...itemLines, ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
   // 중복 방지 키 재료는 예전 짧은 본문 그대로(양식 변경으로 키가 바뀌지 않게 — eventKey를 안 넘긴 호출만 해당)
   const legacy = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d === CHECK ? '날짜 확인' : d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');
@@ -181,20 +187,4 @@ async function sendStaffNotice(notice) {
     ...(settled ? {} : { logged: false }) };
 }
 
-// Slack 없는 운영 장애 알림(손님에게 오류 답·접수 저장 실패 등) — 직원 번호로 짧은 문자. 손님 정보 없음.
-// 같은 종류는 인스턴스당 10분에 1건만(장애가 이어져도 문자 폭주·비용 방지)
-const lastOps = new Map();
-async function sendOpsAlert(kind, where, now = Date.now()) {
-  if (!staffNoticeMode()) return { ok: false, state: 'off' };
-  if (now - (lastOps.get(kind) || 0) < 10 * 60 * 1000) return { ok: false, state: 'throttled' };
-  const from = String(process.env.SOLAPI_SENDER || '').replace(/\D/g, '');
-  const to = recipients();
-  if (!ready(from, to, 'sms')) return { ok: false, state: 'failed', reason: 'env_missing' };
-  lastOps.set(kind, now);
-  const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
-  const text = [`[푸드트럭 챗봇 장애] ${String(where || '-').slice(0, 30)}`, /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
-  const r = await sendOne({ ...(to[0] ? { to: to[0] } : {}), ...(from ? { from } : {}), type: textType(text), ...(textType(text) === 'LMS' ? { subject: '챗봇 장애' } : {}), text });
-  return { ok: r.state === 'accepted', state: r.state };
-}
-
-module.exports = { buildNotice, sendStaffNotice, sendOpsAlert, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };
+module.exports = { buildNotice, sendStaffNotice, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };
