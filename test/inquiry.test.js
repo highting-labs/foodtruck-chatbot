@@ -391,7 +391,7 @@ test('#267 렌탈 브랜딩·영상(12-14 확정): 랩핑 2주·현수막 2일·
   assert.match(rental, /단기 행사는 예산에 맞춰 현수막으로/);
   assert.match(rental, /실제 제작 가능 여부는 담당자가 확인/);
   assert.match(rental, /비교 자료는 담당 매니저가 안내해 드린다고만/);
-  assert.match(rental, /브랜딩 위치 참고 사진은 아직 없으니/);
+  assert.match(rental, /브랜딩 위치 참고 예시 사진·스탠바이미\(영상 모니터\) 진행 예시 사진은 손님이 물으면 서버가 붙이니/);
   assert.match(rental, /스탠바이미 영상 출력 모니터를 별도로 보유/);
   assert.match(rental, /영상을 송출해 브랜딩하는 방식을 원하는지 한 번 되묻습니다/);
   assert.match(rental, /모니터 비용은 담당자가 조건을 확인해서 안내드려요/);

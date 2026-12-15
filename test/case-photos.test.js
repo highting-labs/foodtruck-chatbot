@@ -12,7 +12,7 @@ Object.assign(process.env, {
 delete process.env.SLACK_WEBHOOK_LEAD;
 delete process.env.POPUP_MANAGERS; delete process.env.POPUP_BROCHURE_URL;
 const handler = require('../api/chat.js');
-const { WRAP_CASE_MARK, INDOOR_CASE_MARK } = require('../src/chat/case-photos.js');
+const { WRAP_CASE_MARK, INDOOR_CASE_MARK, BRANDING_CASE_MARK, STANBY_CASE_MARK } = require('../src/chat/case-photos.js');
 
 const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
 let tid = 0;
@@ -87,29 +87,50 @@ test('#135: 기업 렌탈 상담에서 랩핑을 처음 말하면 랩핑 사례 
   assert.equal(imgs(en.reply, 'wrap'), 0, en.reply);
 });
 
-test('#257 GPT 검수 P6: 사진 유형 구분 — 브랜딩 위치·스탠바이미 사진 요청에 랩핑 사례를 붙이지 않고 담당 매니저 안내, "사진"만으로는 붙이지 않음, 명시 요청·재요청·동시 요청은 그대로', async () => {
+test('#257 GPT 검수 P6 + #268: 사진 유형 구분 — 브랜딩 위치·스탠바이미 사진 요청에 해당 사진 2장씩(랩핑 사례는 안 붙음), "사진"만으로는 안 붙임, 명시 요청·재요청·동시 요청은 그대로', async () => {
   const st = { type: 'rental_event' };
   const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요. 성수동에서 12월 27일 하루예요.'), A('판매하실 제품과 필요한 설비를 알려 주시겠어요?')];
   const ask = (t, reply = '판매하실 제품을 알려 주시겠어요?') => run({ messages: [...open, U(t)], state: st, script: [text(reply)] });
   const loc = await ask('브랜딩 위치 사진 있어요?');
   assert.equal(imgs(loc.reply, 'wrap'), 0, loc.reply);
-  assert.match(loc.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
-  assert.match(loc.reply, /담당 매니저가 안내/);
+  assert.equal(imgs(loc.reply, 'branding'), 2, loc.reply);
+  assert.ok(loc.reply.includes(BRANDING_CASE_MARK));
+  assert.equal(loc.meta.brandingCase, true);
+  assert.doesNotMatch(loc.reply, /아직 준비 중/);
   const sb = await ask('스탠바이미로 영상 튼 사진 볼 수 있어요?');
   assert.equal(imgs(sb.reply, 'wrap'), 0, sb.reply);
-  assert.match(sb.reply, /스탠바이미\(영상\) 진행 사진은 아직 준비 중/);
+  assert.equal(imgs(sb.reply, 'standby'), 2, sb.reply);
+  assert.ok(sb.reply.includes(STANBY_CASE_MARK));
+  assert.equal(sb.meta.standbyCase, true);
   const bare = await ask('사진 있어요?');
-  assert.equal(imgs(bare.reply, 'wrap'), 0, bare.reply);
+  assert.equal(imgs(bare.reply, 'wrap') + imgs(bare.reply, 'branding') + imgs(bare.reply, 'standby'), 0, bare.reply);
   const wrapLoc = await ask('랩핑 위치 사진 있어요?');
   assert.equal(imgs(wrapLoc.reply, 'wrap'), 0, wrapLoc.reply);   // 위치를 묻는 말이면 랩핑 첫 언급이어도 사례를 위치 사진처럼 쓰지 않음
-  assert.match(wrapLoc.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
+  assert.equal(imgs(wrapLoc.reply, 'branding'), 2, wrapLoc.reply);
   const wrap = await ask('랩핑 사례 사진 보여 주세요');
   assert.equal(imgs(wrap.reply, 'wrap'), 2, wrap.reply);
+  assert.equal(imgs(wrap.reply, 'branding') + imgs(wrap.reply, 'standby'), 0, wrap.reply);
   const both = await ask('랩핑 사례랑 브랜딩 위치 사진, 스탠바이미 사진 다 보여 주세요');
   assert.equal(imgs(both.reply, 'wrap'), 2, both.reply);
-  assert.match(both.reply, /브랜딩 위치 참고 사진은 아직 준비 중/);
-  assert.match(both.reply, /스탠바이미\(영상\) 진행 사진은 아직 준비 중/);
-  assert.equal((both.reply.match(/아직 준비 중/g) || []).length, 2);
+  assert.equal(imgs(both.reply, 'branding'), 2, both.reply);
+  assert.equal(imgs(both.reply, 'standby'), 2, both.reply);
+  // 다시 물으면 또 붙임, 모델이 사진 주소를 직접 써도 뺌
+  const again = await run({ messages: [...open, U('브랜딩 위치 사진 있어요?'), A(loc.reply), U('로고 위치 예시 한 번 더 보여 주세요')], state: st, script: [text('다시 보여 드릴게요.\n![예시](/images/cases/branding-01-chat.jpg)')] });
+  assert.equal(imgs(again.reply, 'branding'), 2, again.reply);
+});
+
+test('#257 P6 재확인: 장소 위치를 묻는 "위치 사진 있어요?"에는 랩핑·브랜딩·스탠바이미 사진을 아무것도 붙이지 않음', async () => {
+  const st = { type: 'rental_event' };
+  const open = [U('브랜드 팝업 행사로 푸드트럭 렌탈 문의드려요. 랩핑도 생각 중이에요.'), A('행사 날짜와 장소를 알려 주시겠어요?')];
+  const none = (r) => imgs(r.reply, 'wrap') + imgs(r.reply, 'branding') + imgs(r.reply, 'standby');
+  for (const q of ['위치 사진 있어요?', '행사장 위치 사진 있어요?', '주차 위치 사진 볼 수 있어요?', '자리 사진 있나요?']) {
+    const r = await run({ messages: [...open, U(q)], state: st, script: [text('행사 장소를 알려 주시면 확인해서 안내드려요.')] });
+    assert.equal(none(r), 0, q + ' → ' + r.reply);
+    assert.ok(!r.meta.brandingCase && !r.meta.standbyCase, q);
+  }
+  // 위치를 말해도 사진을 묻는 게 아니면 붙이지 않음
+  const say = await run({ messages: [...open, U('위치는 성수동이에요. 12월 27일이고요.')], state: st, script: [text('성수동 12월 27일로 적어 둘게요.')] });
+  assert.equal(none(say), 0, say.reply);
 });
 
 test('#257 GPT 검수 P3: 사례 사진을 다시 붙일 때 "위에 있는 사진"처럼 실제 위치와 어긋나는 문장은 뺌, 중복 노출 방지는 그대로', async () => {
@@ -128,7 +149,7 @@ test('#257 GPT 검수 P3: 사례 사진을 다시 붙일 때 "위에 있는 사�
 test('사례 사진 파일: 채팅·확대용이 모두 있고, 파일 이름에 고객사 이름이 없고, 촬영 정보(EXIF)가 없음', () => {
   const dir = path.join(__dirname, '..', 'images', 'cases');
   const files = fs.readdirSync(dir).sort();
-  assert.deepEqual(files, ['indoor-01-chat.jpg', 'indoor-01-zoom.jpg', 'indoor-02-chat.jpg', 'indoor-02-zoom.jpg', 'wrap-01-chat.jpg', 'wrap-01-zoom.jpg', 'wrap-02-chat.jpg', 'wrap-02-zoom.jpg']);
+  assert.deepEqual(files, ['branding-01-chat.jpg', 'branding-01-zoom.jpg', 'branding-02-chat.jpg', 'branding-02-zoom.jpg', 'indoor-01-chat.jpg', 'indoor-01-zoom.jpg', 'indoor-02-chat.jpg', 'indoor-02-zoom.jpg', 'standby-01-chat.jpg', 'standby-01-zoom.jpg', 'standby-02-chat.jpg', 'standby-02-zoom.jpg', 'wrap-01-chat.jpg', 'wrap-01-zoom.jpg', 'wrap-02-chat.jpg', 'wrap-02-zoom.jpg']);
   for (const f of files) {
     const b = fs.readFileSync(path.join(dir, f));
     assert.ok(!b.includes(Buffer.from('Exif')), f);

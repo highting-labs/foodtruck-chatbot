@@ -1,43 +1,52 @@
 // src/chat/case-photos.js — 진행 사례 사진(이슈 #134 실내부스, #135 랩핑 차량)
 // 원본은 실무자가 준 사진 4장(12-08). 고객사 이름이 든 파일명은 쓰지 않고, 얼굴은 흐리게, 광고 모델 입간판은 잘라냄, 촬영 정보(EXIF)는 지움
 // 채팅에는 -chat.jpg(가로 800), 누르면 -zoom.jpg(가로 1600) — index.html의 크게 보기가 -chat → -zoom으로 바꿔 엶
+// 브랜딩 위치 사진 2장(#268): 브랜드 프로모션 행사 사진 — 1장(branding-02)은 AI로 만든 이미지(C2PA gpt-image 표기 확인, 사용자가 알고 선택). 얼굴·QR·촬영 정보 지움
+// 스탠바이미 사진 2장(#268): 12-08 실무 자료 엑셀 첨부 예시 — 얼굴·차량 번호판·가게 전화번호·QR·촬영 정보 지움(standby-01은 원본이 가로 998이라 확대용도 998)
 // 서버가 붙이는 때를 정함(모델이 사진 주소를 직접 쓰면 뺌). 한국어 손님만(현수막 예시와 같게)
 const WRAP_CASE_MARK = '랩핑 차량 진행 사례예요';
 const INDOOR_CASE_MARK = '실내부스 진행 사례예요';
+const BRANDING_CASE_MARK = '브랜딩 위치 참고 예시예요';
+const STANBY_CASE_MARK = '스탠바이미 진행 예시예요';
 const pics = (list) => list.map(([alt, src]) => `![${alt}](${src})`).join(' ');
 const WRAP_CASE_BLOCK = `${WRAP_CASE_MARK} — 브랜드 디자인으로 랩핑한 차량으로 프로모션을 진행한 모습이에요. (누르면 크게 볼 수 있어요)\n`
   + pics([['랩핑 차량 사례 1', '/images/cases/wrap-01-chat.jpg'], ['랩핑 차량 사례 2', '/images/cases/wrap-02-chat.jpg']]);
 const INDOOR_CASE_BLOCK = `${INDOOR_CASE_MARK} — 건물 로비에 부스를 차려 배식한 모습이에요. 실내 진행 가능 여부는 행사장 조건을 보고 담당자가 확인해요. (누르면 크게 볼 수 있어요)\n`
   + pics([['실내부스 사례 1', '/images/cases/indoor-01-chat.jpg'], ['실내부스 사례 2', '/images/cases/indoor-02-chat.jpg']]);
+const BRANDING_CASE_BLOCK = `${BRANDING_CASE_MARK} — 차량 외관·패널에 브랜드 로고와 디자인이 들어간 모습이에요. 실제 위치·규격은 담당 매니저가 안내드려요. (누르면 크게 볼 수 있어요)\n`
+  + pics([['브랜딩 위치 예시 1', '/images/cases/branding-01-chat.jpg'], ['브랜딩 위치 예시 2', '/images/cases/branding-02-chat.jpg']]);
+const STANBY_CASE_BLOCK = `${STANBY_CASE_MARK} — 스탠바이미(영상 출력 모니터)와 현수막 브랜딩을 함께 진행한 모습이에요. 비용 등 조건은 담당 매니저가 안내드려요. (누르면 크게 볼 수 있어요)\n`
+  + pics([['스탠바이미 예시 1', '/images/cases/standby-01-chat.jpg'], ['스탠바이미 예시 2', '/images/cases/standby-02-chat.jpg']]);
+const CASE_MARKS = [WRAP_CASE_MARK, INDOOR_CASE_MARK, BRANDING_CASE_MARK, STANBY_CASE_MARK];
 
 // 손님이 사례·사진을 보여 달라는 말
 const SHOW_CASES = /사례|사진|예시|레퍼런스|포트폴리오|보여\s?(?:주|줄|줘|드)|볼\s?수/;
 
 // 모델이 사례 사진·안내 문구를 직접 쓴 경우 빼냄
 function stripCasePhotos(text) {
-  return String(text).split('\n').filter((l) => !/\/images\/cases\//.test(l) && !l.includes(WRAP_CASE_MARK) && !l.includes(INDOOR_CASE_MARK))
+  return String(text).split('\n').filter((l) => !/\/images\/cases\//.test(l) && !CASE_MARKS.some((m) => l.includes(m)))
     .join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 const shown = (prevBot, mark) => prevBot.some((t) => String(t || '').includes(mark));
 
-// 사진 유형 구분(실제 모델 시험 #257 P6, GPT 검수): 랩핑 사례 / 브랜딩 위치 / 스탠바이미(영상). 공개 승인된 건 랩핑·실내부스 사례뿐 —
-// 브랜딩 위치·스탠바이미 사진은 승인 전(#268)이라 붙이지 않고 담당 매니저 안내. "사진"이라는 말만으로는 랩핑 사례를 붙이지 않음
-const LOC_ASK = /위치|자리|어디에\s?(?:붙|들어)|어디\s?(?:붙|들어)/;
+// 사진 유형 구분(실제 모델 시험 #257 P6, GPT 검수): 랩핑 사례 / 브랜딩 위치 / 스탠바이미(영상). "사진"이라는 말만으로는 랩핑 사례를 붙이지 않음.
+// 브랜딩 위치 사진은 위치를 묻는 말에 브랜딩 말(로고·현수막·브랜딩·랩핑…)이 함께 있을 때만 — "행사장 위치 사진 있어요?"처럼 장소 위치를 묻는 말에는 아무 사진도 붙이지 않음(#257 P6 재확인)
+const BRAND_WORD = /브랜딩|브랜드|로고|현수막|배너|랩핑|래핑|문구|디자인/;
+const LOC_ASK = /위치|자리|부분|어디에?\s?(?:붙|들어|부착)/;
+const BRAND_LOC = (t) => /어디에?\s?(?:붙|들어|부착)/.test(t) || (/위치|자리|부분/.test(t) && BRAND_WORD.test(t));
 const STANBY_ASK = /스탠바이미|영상|모니터|stanbyme/i;
 const WRAP_WORD = /랩핑|래핑/;
 const CASE_WORD = /사례|레퍼런스|포트폴리오/;
-const LOC_NOTE = '브랜딩 위치 참고 사진은 아직 준비 중이에요. 차량에 로고·현수막이 들어가는 위치는 담당 매니저가 안내드려요.';
-const STANBY_NOTE = '스탠바이미(영상) 진행 사진은 아직 준비 중이에요. 필요하시면 담당 매니저가 안내드려요.';
 
 // 기업 렌탈 상담: 손님이 랩핑 사례를 보여 달라고 하거나(유형 없이 "사례 보여 주세요"도) 랩핑을 처음 말하면(한 대화에 한 번, 다시 보여 달라고 하면 또).
-// 브랜딩 위치·스탠바이미 사진을 물으면 준비 중 안내를 함께(여러 유형을 한 번에 물어도 각각)
+// 브랜딩 위치·스탠바이미 사진을 물으면 해당 사진(여러 유형을 한 번에 물어도 각각, 다시 물으면 또)
 function wrapCaseFor({ lastText, prevBot }) {
   const t = String(lastText || '');
   const show = SHOW_CASES.test(t);
-  const loc = show && LOC_ASK.test(t), stanby = show && STANBY_ASK.test(t);
-  const wrapAsked = show && (WRAP_WORD.test(t) ? (CASE_WORD.test(t) || !loc) : (CASE_WORD.test(t) && !loc && !stanby));
-  const wrapFirst = WRAP_WORD.test(t) && !loc && !shown(prevBot, WRAP_CASE_MARK);
-  return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? LOC_NOTE : '', stanby ? STANBY_NOTE : ''].filter(Boolean).join('\n\n');
+  const loc = show && BRAND_LOC(t), stanby = show && STANBY_ASK.test(t);
+  const wrapAsked = show && (WRAP_WORD.test(t) ? (CASE_WORD.test(t) || !loc) : (CASE_WORD.test(t) && !loc && !stanby && !LOC_ASK.test(t)));
+  const wrapFirst = WRAP_WORD.test(t) && !loc && !LOC_ASK.test(t) && !shown(prevBot, WRAP_CASE_MARK);
+  return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
 // 사진을 서버가 답 아래에 붙일 때, 모델이 쓴 "위에 있는 사진"·"앞서 보내 드린 사진" 같은 문장은 실제 위치와 어긋나서 뺌(실제 모델 시험 #257 P3)
 function dropPhotoPointers(text) {
@@ -50,4 +59,4 @@ function indoorCaseFor({ lastText, prevBot, indoorSaid }) {
   return asked || (indoorSaid && !shown(prevBot, INDOOR_CASE_MARK)) ? INDOOR_CASE_BLOCK : '';
 }
 
-module.exports = { WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, LOC_NOTE, STANBY_NOTE, stripCasePhotos, wrapCaseFor, indoorCaseFor, dropPhotoPointers };
+module.exports = { WRAP_CASE_MARK, INDOOR_CASE_MARK, WRAP_CASE_BLOCK, INDOOR_CASE_BLOCK, BRANDING_CASE_MARK, STANBY_CASE_MARK, BRANDING_CASE_BLOCK, STANBY_CASE_BLOCK, stripCasePhotos, wrapCaseFor, indoorCaseFor, dropPhotoPointers };
