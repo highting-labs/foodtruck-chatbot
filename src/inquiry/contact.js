@@ -97,7 +97,15 @@ function vetContact(input, messages) {
 }
 
 // 손님 말에 번호처럼 적었지만 1차 검사에 걸린 것(010-242-2421, 010-2222-2222, 1234-1234) — 다시 받도록 안내할 때 씀
-const PHONE_LIKE = /(?:\+?82[-\s.]?|(?<![\d,.]))0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}(?![\d,])|(?<![\d,.])\d{4}[-\s.]\d{4}(?![\d,])/g;
-const badPhonesIn = (text) => (String(text || '').match(PHONE_LIKE) || []).filter((v) => !isCompanyPhone(v) && phoneProblem(v));
+const PHONE_LIKE = /(?:\+?82[-\s.]?|(?<![\d,.:~\-]))0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}(?![\d,])/g;
+// 지역번호 없는 4-4(1234-1234)는 숫자 범위(2000-3000명)·주문번호와 헷갈려, 번호만 적었거나 '연락처·전화·번호는' 바로 뒤일 때만 봄(PR #310 검수)
+const BARE_44 = /^\s*(?:(?:제\s?)?(?:연락처|전화\s?번호|휴대폰|핸드폰|폰\s?번호|번호)\s?(?:는|은|:)?\s*)?(\d{4}[-\s.]\d{4})\s*(?:요|이요|입니다|이에요|예요)?[.!]?\s*$/;
+const badPhonesIn = (text) => {
+  const t = String(text || '');
+  const found = t.match(PHONE_LIKE) || [];
+  const bare = t.match(BARE_44);
+  if (bare) found.push(bare[1]);
+  return found.filter((v) => !isCompanyPhone(v) && phoneProblem(v));
+};
 
 module.exports = { EMAIL_RE, PHONE_SRC, EMAIL_SRC, CARD_SUBMIT, CARD_SUBMIT_INQ, ownContacts, vetContact, badPhonesIn };

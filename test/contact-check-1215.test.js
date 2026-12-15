@@ -107,3 +107,28 @@ test('정상 번호는 성함 없이도 접수', async () => {
   assert.equal(r.calls.slack.length, 1);
   assert.ok(!r.reply.includes(PHONE_RECHECK), r.reply);
 });
+
+// PR #310 독립 검수 지적 1~3
+test('검수: 숫자 범위·주문번호·시각 뒤 숫자는 번호로 보지 않음', () => {
+  for (const t of ['5000-6000 원', '인원 2000-3000명', '예산 3000-5000만원', '주문번호 2022-2222', '100-1000-1000', '12:00~14:00 1234-5678'])
+    assert.deepEqual(badPhonesIn(t), [], t);
+  assert.deepEqual(badPhonesIn('연락처는 1234-1234요'), ['1234-1234']);
+});
+
+test('검수: 걸린 번호 + 담당자 확인 답이면 연락처 요청은 다시 받기 한 문장만', async () => {
+  const r = await run([user('커피 3종 200잔 010-2222-2222')], [text('3종 구성은 담당자가 확인해서 금액과 함께 안내드릴게요.')]);
+  assert.ok(r.reply.includes(PHONE_RECHECK), r.reply);
+  assert.ok(!r.reply.includes(CONTACT_CLOSING), r.reply);
+  assert.equal(r.calls.slack.length, 0);
+});
+
+test('검수: "담당자가 다시 확인"이라는 답이어도 번호 다시 받기는 붙음', async () => {
+  const r = await run([user('커피 200잔 010-2222-2222')], [text('네, 담당자가 다시 확인해서 안내드릴게요.')]);
+  assert.ok(r.reply.includes(PHONE_RECHECK), r.reply);
+});
+
+test('검수: 범위 숫자만 말한 손님에게 번호 다시 받기를 붙이지 않음', async () => {
+  const r = await run([user('인원 2000-3000명 규모 커피 문의요')], [text('규모가 커서 담당자가 확인해서 견적과 함께 안내드릴게요.')]);
+  assert.ok(!r.reply.includes(PHONE_RECHECK), r.reply);
+  assert.ok(r.reply.includes(CONTACT_CLOSING), r.reply);
+});
