@@ -187,7 +187,9 @@ function menuPromptText(data) {
   // 기본 메뉴의 개수별 보드 줄(미니붕어빵 2ea 등)은 글에서 뺌 — "담당자 확인" 목록에 오르면 모델이 계산 도구를 안 부름(12-15 실제 모델 시험). 계산은 개수 비례 단가로
   const listed = (data.extras || []).filter((m) => !HIDDEN_EXTRAS.has(norm(m.name)) && !isEaVariantOfBasic(m.name));
   if (listed.length) {
-    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.`);
+    // 군고구마·생맥주: 최소 100인분부터 담당자 확인(12-16 사용자 확정). 금액이 없는 추가 요청 메뉴라 계산은 하지 않음
+    const hundred = [...new Set(listed.map((m) => String(m.name).replace(/\s*\(.*$/, '')).filter((n) => /^(군고구마|생맥주)$/.test(n)))];
+    lines.push(`\n# 추가 요청 메뉴 (기본 메뉴판 밖 — 담당자 확인)\n${listed.map((m) => m.name).join(', ')}\n먼저 소개하지 말고, 손님이 먼저 물을 때만: 금액은 말하지 말고 calculate_quote에도 넣지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: (메뉴 이름)"을 적으세요.${hundred.length ? `\n${hundred.join('·')}는 최소 100인분부터예요(12-16 확정). 100인분보다 적게 물으면 "${hundred.join('·')}는 최소 100인분부터 가능하고, 가능 여부와 금액은 담당자가 확인해서 안내드려요"라고 답하세요(100인분 이상이어도 금액·가능 여부는 담당자 확인).` : ''}`);
   }
   const tv = Object.entries(data.travel).map(([k, v]) => `${k} ${v == null ? '별도 안내' : won(v)}`).join(' / ');
   lines.push(`\n# 출장비 (차량 1대 기준)\n${tv}`);
