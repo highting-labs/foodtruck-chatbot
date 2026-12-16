@@ -11,11 +11,10 @@ test('12-03: 명시 ea 수량 기준으로만 비례 단가 적용',()=>{
   assert.equal(eaCount('군밤(10EA)'),10);
   for(const name of ['닭강정(520cc)','츄러스(30cm)','컵과일(9oz)','베이직세트(7종)','호빵','어떡(어묵1+물떡1)']) assert.equal(eaCount(name),null);
   assert.deepEqual(pricePortion(mini,3),{status:'ok',name:'미니붕어빵(3ea)',price:2100,base:5,pieces:3});
-  assert.equal(pricePortion(chestnut,5).price,1750);
+  assert.equal(pricePortion(chestnut,5).price,1800);   // 1,750 → 100원 단위 올림(12-16)
   assert.equal(pricePortion(mini,undefined).price,3500);
   for(const n of [0,-1,1.5,6,'ambiguous']) assert.equal(pricePortion(mini,n).status,'manager');
   assert.equal(pricePortion(cup,3).status,'manager');
-  assert.equal(pricePortion({name:'테스트(3ea)',price:1000},2).status,'manager');
 });
 test('12-03: 개수와 인분을 분리하고 명시된 변경을 기존 ea 표기보다 우선',()=>{
   assert.equal(portionRequest('군밤 10개를 5개로 400인분'),5);
@@ -40,8 +39,8 @@ test('#220: 복수 메뉴에서는 지목한 메뉴만 변경·복귀하고 단�
 
 test('#220: ea 단가 문의는 보드의 기본 단가에 비례하고 cc·cm·oz·종에는 적용하지 않음', () => {
   const withCapacity = [...menus, {name:'닭강정(520cc)',price:6000}];
-  assert.match(portionUnitInfo(['군밤 5ea면 단가가 얼마예요?'], menus), /군밤\(5ea\).*1,750원.*부가세 별도/);
-  assert.match(portionUnitInfo(['군밤 5ea 단가'], menus), /군밤\(5ea\).*1,750원/);
+  assert.match(portionUnitInfo(['군밤 5ea면 단가가 얼마예요?'], menus), /군밤\(5ea\).*1,800원.*부가세 별도/);
+  assert.match(portionUnitInfo(['군밤 5ea 단가'], menus), /군밤\(5ea\).*1,800원/);
   assert.match(portionUnitInfo(['미니붕어빵을 주문하려고요.', '3개씩이면 1인분 단가가 얼마예요?'], menus), /미니붕어빵\(3ea\).*2,100원/);
   assert.match(portionUnitInfo(['미니붕어빵 6ea는 단가 얼마예요?'], menus), /담당자가 확인/);
   for (const question of ['닭강정 400cc 단가 얼마예요?', '츄러스 20cm로 하면 가격이 얼마예요?', '컵과일 6oz는 단가 얼마예요?', '베이직세트 5종으로 하면 단가가 얼마예요?']) {
@@ -112,5 +111,42 @@ test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 �
   const extra = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['추가 요청 메뉴 군밤(5ea) 400인분']});
   assert.equal(extra.status,'extra_menu');
   const adjust = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['군밤 10개에서 5개로 줄여 400인분 주문할게요.']});
-  assert.equal(adjust.items[0].unitPrice,1750);
+  assert.equal(adjust.items[0].unitPrice,1800);   // 1,750 → 100원 단위 올림(12-16)
+});
+
+test('12-16 사용자 확정: 축소 단가는 100원 단위 올림(모든 축소 가능한 ea 메뉴 공통, 정수 계산)',()=>{
+  const fishcake = {name:'어묵(2ea+국물)',price:2500};
+  assert.equal(pricePortion(fishcake,1).price,1300);                       // 1,250 → 1,300(실무 예시)
+  assert.equal(pricePortion(fishcake,1).name,'어묵(1ea+국물)');
+  assert.deepEqual([1,2,3,4,5].map((n)=>pricePortion(mini,n).price),[700,1400,2100,2800,3500]);   // 이미 100원 단위면 그대로
+  assert.deepEqual([1,3,7,9].map((n)=>pricePortion(chestnut,n).price),[400,1100,2500,3200]);       // 350·1,050·2,450·3,150 → 올림
+  assert.equal(pricePortion({name:'일반붕어빵 (2ea)',price:3000},1).price,1500);
+  assert.equal(pricePortion({name:'꿀 가래떡 꼬치(2ea)',price:2500},1).price,1300);
+  assert.equal(pricePortion({name:'테스트(3ea)',price:1000},2).price,700);   // 666.67 → 700
+  assert.equal(pricePortion({name:'테스트(3ea)',price:300},1).price,100);    // 정확히 100(부동소수점 경계)
+  assert.equal(pricePortion({name:'테스트(3ea)',price:301},1).price,200);    // 100.33 → 200
+  assert.equal(pricePortion({name:'테스트(10ea)',price:7000},3).price,2100); // 0.1 배수 경계(2,100 정확)
+  for(const n of [0,6]) assert.equal(pricePortion(mini,n).status,'manager');   // 증량·0개는 여전히 담당자
+  for(const m of [cup,drink,{name:'츄러스(30cm)',price:3000},{name:'닭강정(520cc)',price:4000}]) assert.equal(pricePortion(m,1).status,'manager');   // oz·종·cm·cc 제외
+});
+
+test('12-16 사용자 확정: 군고구마·생맥주는 최소 100인분부터 담당자 확인(추가 요청 메뉴, 금액 없음)', async () => {
+  const { getMenuData, menuPromptText } = require('../src/menu/menu-source.js');
+  const D = await getMenuData();
+  const extras = [...D.extras, { name: '군고구마', cat: '기타 메뉴' }, { name: '군고구마(2ea)', cat: '기타 메뉴' }, { name: '생맥주', cat: '기타 메뉴' }];
+  assert.match(menuPromptText({ ...D, extras }), /군고구마·생맥주는 최소 100인분부터/);
+  assert.doesNotMatch(menuPromptText({ ...D, extras: D.extras.filter((m) => !/군고구마|생맥주/.test(m.name)) }), /100인분부터예요/);
+});
+
+test('12-16 사용자 확정: 대규모 행사 — 차량 대수·시간당 기준을 만들지 않고 운영 가능 여부는 담당자 확인, 계산은 1대 기준', async () => {
+  const k = require('../src/knowledge/knowledge.js');
+  const text = typeof k.knowledgeText === "function" ? k.knowledgeText({ menus: [], cats: [], travel: {}, fees: {}, extras: [] }) : k.knowledgeText;
+  assert.match(text, /필요한 차량 대수는 메뉴와 사용 집기에 따라 담당자가 확인/);
+  assert.match(text, /시간당 기준이나 "몇 대 필요"를 지어내지 않고/);
+  const QuoteCalc = require('../src/quote/quote-calc.js');
+  const r = QuoteCalc.calc({ items: [{ name: '베이직세트(커피음료 7종)', qty: 3000, price: 3500 }], region: '서울', travel: { '서울·경기남부': 100000 }, loc: '확정', elecOk: true, startH: 10, endH: 16 },
+    { gen: 50000, overHour: 30000, print: 20000, sticker: 40000, sector: 50000, monitor: 30000 });
+  assert.equal(r.trucks, 1);   // 3,000잔이어도 차량을 자동으로 늘리지 않음
+  assert.equal(r.discountable, true);   // 할인은 '담당자 확인' 표시만 — 금액 변화 없음
+  assert.equal(r.food, 3000 * 3500);
 });
