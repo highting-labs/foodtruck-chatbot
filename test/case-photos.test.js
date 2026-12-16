@@ -306,6 +306,27 @@ test('실내 사례 사진을 붙인 답에는 "사진 자료가 없어요" 문�
   assert.ok(/실내 로비 행사도 상담 가능해요/.test(r.reply), r.reply);
 });
 
+for (const { name, q, type, picture, count, body } of [
+  { name: '스탠바이미 설치', q: '스탠바이미 설치 사진도 보여 주실 수 있나요?', type: 'rental_event', picture: /\/images\/cases\/standby-/g, count: 2,
+    body: '스탠바이미 설치 사진은 보내 드릴 수 있는 자료에 없어요. 실제 행사 사진은 블로그에서 보실 수 있어요.' },
+  { name: '차량 랩핑', q: '기업 행사 브랜딩 랩핑 사례 사진 있어요?', type: 'catering', picture: /\/images\/cases\/wrap-/g, count: 2,
+    body: '랩핑 사진은 [푸드트럭하우스 블로그](https://blog.naver.com/qnehdtksjw)에서 확인하실 수 있어요.' },
+  { name: '실내부스', q: '실내 행사 사진 볼 수 있어요?', type: 'catering', picture: /\/images\/cases\/indoor-/g, count: 2,
+    body: '실내 행사 사진은 블로그에서 확인해 주세요.' },
+  { name: '브랜딩 위치', q: '로고는 차량 어디에 붙어요? 위치 사진도 궁금해요.', type: 'rental_event', picture: /\/images\/cases\/branding-/g, count: 1,
+    body: '로고 설치 위치 참고 사진은 지금 직접 보여 드리기 어려워요.' },
+  { name: '현수막 디자인', q: '현수막 디자인 예시 사진 보여 주세요.', type: 'catering', picture: /\/images\/banners\/banner-ex-/g, count: 4,
+    body: '현수막 디자인 예시 사진은 없어서 블로그에서 확인해 주세요.' },
+]) {
+  test(`v11 ${name} 사진 첨부 시 사진 미보유·블로그 대체 안내를 빼고 담당자 확인 안내는 남김`, async () => {
+    const note = '설치 가능 여부는 담당자가 확인해요.';
+    const r = await run({ messages: [U(q)], state: { type }, script: [text(`${body}\n\n${note}`)] });
+    assert.equal((r.reply.match(picture) || []).length, count, r.reply);
+    assert.doesNotMatch(r.reply, /자료에 없어요|블로그|보여 드리기 어려워요/, r.reply);
+    assert.ok(r.reply.includes(note), r.reply);
+  });
+}
+
 // ── GPT 최종 검수(57376f8) 후속: 분류 범위·미보유 문장 범위·위치 사진과 현수막 안내 분리 ──
 test('WRAP_RENTAL_ASK: 기업·기관·행사 목적이 보일 때만 기업 렌탈, 개인 장사·창업·목적 불명·제작·매매는 규칙으로 정하지 않음', () => {
   const { plan } = require('../src/inquiry/inquiry.js');
@@ -348,4 +369,10 @@ test('12-16 통합 시험: 케이터링 상담에서 "기업 행사 브랜딩 �
   for (const q of ['랩핑 위치 사진 있어요?', '랩핑은 필요 없어요', '커피 200잔 견적 주세요', '랩핑도 가능한가요?']) {
     assert.equal(imgs((await cat(q)).reply, 'wrap'), 0, q);   // 위치 질문·거절·무관·사진을 묻지 않는 말
   }
+});
+
+test('v11 독립 검수: 사진 없음 문장이라도 금액·옵션·설치·크기 정보가 같이 있으면 남김', () => {
+  const { dropNoMaterial } = require('../src/chat/case-photos.js');
+  assert.equal(dropNoMaterial('스탠바이미 사진은 없어요, 옵션은 3만원이에요.\n스탠바이미 사진은 아직 없어요.', '/images/cases/standby-1.jpg'), '스탠바이미 사진은 없어요, 옵션은 3만원이에요.');
+  assert.match(dropNoMaterial('사례 사진은 없어서 설치 크기는 담당자가 확인해요.', '/images/cases/wrap-1.jpg'), /설치 크기/);
 });

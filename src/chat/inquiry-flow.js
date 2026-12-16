@@ -144,6 +144,8 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
     }
     const st = inquiry.stripCatering(reply, T); reply = st.reply; if (st.hit) meta.cateringLeakGuard = true;
     { const lt = inquiry.withRentalLeadTime(reply, T, lang); if (lt !== reply) { reply = lt; meta.rentalLeadTimeGuard = true; } }   // 기업 렌탈 비용 안내에 문의 기한 빠짐 방지(이슈 #135)
+    // v11 D: 렌탈 상담은 이 경로로 답함 — 최근 답에 이미 물은 장소·제품·설비 질문 묶음을 매 답마다 다시 붙이던 일(실제 모델 재회귀). 질문만 남으면 원문 유지
+    if (inqType === 'rental_event' && lang === 'ko') { const d = require('./reply-finish.js').dropRepeatedAsk(reply, messages); if (d !== reply) { reply = d; meta.repeatAskGuard = true; } }
     { const SYS = /제가\s?임의로|임의로\s?(말씀|안내|정해|드리)|정해진\s?기준이\s?없어/; if (SYS.test(reply)) { reply = reply.split('\n').map((l) => (!SYS.test(l) ? l : l.split(/(?<=[.?!])\s+/).filter((sn) => !SYS.test(sn)).join(' ').trim() || null)).filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim() || reply; meta.sysWordingGuard = true; } }
     // 연락처 칸은 필요한 정보가 다 모였을 때만(서버가 정함). 그 전에는 모델이 쓴 연락처 요청 문장도 뺌
     const complete = noted && inquiry.missingSlots(T, slots).length === 0;

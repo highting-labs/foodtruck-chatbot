@@ -14,6 +14,30 @@ const { stripCasePhotos, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoP
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
+const DATE_GATED = new RegExp([
+  /(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:견적(?:을|은|\s?금액)|금액(?:을|은|도)?)[^.!?\n]{0,25}(?:정리|안내|계산|알려|드릴|수\s?있)/.source,
+  /(?:견적\s?금액|금액(?:\s?안내)?)(?:은|는|도)?[^.!?\n]{0,30}(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알려\s?주셔야|알아야|나오면)[^.!?\n]{0,20}(?:정리|안내|계산|확정|알려|드릴|수\s?있)/.source].join('|'));
+const ASK_TOPICS = /목적|장소|위치|제품|설비|집기|브랜드|일정|일자|날짜|기간|purpose|venue|product|equipment/gi;
+const ASKING = /[?？]|주시겠어요|주세요|주시면|알려|말씀/;
+function askTopics(sen) { return new Set((String(sen).match(ASK_TOPICS) || []).map((t) => t.toLowerCase())); }
+// 직전 봇 답들(최근 3개)에서 물은 주제를 2개 이상 다시 묻는 질문 덩어리는 뺌(한 번 물었으면 손님이 답할 때까지 다시 묻지 않음).
+// 번호 목록("1. 브랜드명 2. 홍보하실 제품")은 문단 단위로 봄 — 실제 모델 재회귀 D에서 문장 단위로는 목록 질문이 걸리지 않음. 금액 안내가 든 문단은 남김
+function dropRepeatedAsk(text, messages) {
+  const prevs = [...(messages || [])].filter((m) => m && m.role === 'assistant' && typeof m.content === 'string').slice(-3);
+  if (!prevs.length) return text;
+  const paras = (t) => String(t).split(/\n\s*\n/);
+  const prevAsk = new Set();
+  prevs.forEach((m) => paras(m.content).filter((p) => ASKING.test(p)).forEach((p) => askTopics(p).forEach((t) => prevAsk.add(t))));
+  if (prevAsk.size < 2) return text;
+  const repeat = (chunk) => { const tp = [...askTopics(chunk)]; return ASKING.test(chunk) && !/\d[\d,]*\s?(?:원|만\s?원)/.test(chunk) && tp.filter((t) => prevAsk.has(t)).length >= 2 && tp.every((t) => prevAsk.has(t)); };
+  // 문단 통째 판정은 번호·글머리 목록 질문 묶음에만(문장으로 이어진 문단은 문장 단위 — 같은 문단의 새 질문 "전기는 되나요?"가 지워지던 일, 독립 검수)
+  const listy = (p) => /^\s*(?:\d+[.)]|[-•·])\s*\S/m.test(p);
+  const out = paras(text).filter((p) => !(listy(p) && repeat(p))).map((p) => p.split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => !repeat(sen)).join(' ')).join('\n').trim()).filter(Boolean);
+  return out.join('\n\n').trim() || text;
+}
+function dropDateGatedQuote(text) {
+  return String(text).split('\n').map((line) => line.split(/(?<=[.!?])\s+/).filter((sen) => !DATE_GATED.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -56,6 +80,8 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
   if (!english) reply = fixHanjaGlitch(reply);   // 모델 출력의 '金액'·'금額'만 '금액'으로(#306)
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
+  // v11: 날짜·시간을 몰라도 예상 금액은 나옴 — "날짜와 시간이 정해지면 견적을 정리해 드릴게요"처럼 금액이 조건에 달린 것처럼 말한 문장은 뺌(지시만으로는 실제 모델 회귀 V5에서 남음)
+  if (!english) reply = dropDateGatedQuote(reply);   // 렌탈 등 비케이터링 상담은 이 함수를 거치지 않음(src/chat/inquiry-flow.js)
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);
   reply = withQuoteDetails(reply, redisplay ? [redisplay] : calcs, english, lastUserText);
   if (redisplay) reply = (english ? 'Based on the previous calculation.' : '아래는 직전 계산 기준이에요.') + '\n\n' + reply;
@@ -189,7 +215,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
         meta.bannerGuide = free === null ? 'no_quote' : free ? 'free' : 'paid';
       }
       // 위치 사진을 붙이는 답에는 디자인 예시 사진(4장)만 생략 — 위치 그림과 겹쳐 보이지 않게(GPT 검수 57376f8). 처음 견적이면 다음 견적 때 예시가 나감
-      if (!brandLoc) { reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote'; }
+      if (!brandLoc) { reply = dropNoMaterial(dropPhotoPointers(reply), BANNER_EX_BLOCK) + '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote'; }
     }
   }
   if (brandBlock) reply = reply + '\n\n' + brandBlock;
@@ -211,4 +237,4 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   return { lstate, reply };
 }
 
-module.exports = { finishReply };
+module.exports = { finishReply, dropDateGatedQuote, dropRepeatedAsk };
