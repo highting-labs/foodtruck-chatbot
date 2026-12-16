@@ -52,10 +52,14 @@ function labelPortion(text, base, others = []) {
   const at = s.indexOf(base);
   const next = others.map((n) => s.indexOf(n, at + 1)).filter((x) => at >= 0 && x > at);
   const seg = at < 0 ? (others.length ? '' : s) : s.slice(at, next.length ? Math.min(...next) : undefined);
-  if (LABEL_NOT.test(seg)) {
-    // 정정("4개짜리 말고 3개짜리로"·"3ea 아니고 2ea")은 뒤의 개수, 그 밖의 부정("4개짜리 아니고 기본으로")은 읽지 않음(앞서 정한 개수 유지)
+  // 부정은 개수 표현과 같은 절(쉼표·마침표 사이)에 있을 때만 봄("미니붕어빵 3ea 300인분, 시간은 바꾸지 않을게요"는 3)
+  const negClause = seg.split(/[,.!?;，。]/).find((c) => /\d+(?:개짜리|ea)/.test(c) && LABEL_NOT.test(c));
+  if (negClause !== undefined) {
+    // 정정("4개짜리 말고 3개짜리로"·"3ea 아니고 2ea")은 뒤의 개수
     const fix = [...seg.matchAll(/\d+(?:개짜리|ea|개)(?:말고|아니라|아니고|대신)(\d+)(?:개짜리|ea|개)/g)].map((m) => Number(m[1]));
-    return fix.length && new Set(fix).size === 1 ? fix[0] : undefined;
+    if (fix.length) return new Set(fix).size === 1 ? fix[0] : 'ambiguous';
+    // 기본으로 되돌리는 말이거나 이번 말에 메뉴 이름이 없으면(앞서 정한 개수에 대한 부정) 읽지 않음, 메뉴 이름과 함께면 개수를 알 수 없어 담당자 확인
+    return /기본|원래/.test(negClause) || at < 0 ? undefined : 'ambiguous';
   }
   const near = [...s.matchAll(nearRe(base))].map((m) => Number(m[1] || m[2] || m[3] || m[4]));
   if (near.length) return new Set(near).size === 1 ? near[0] : 'ambiguous';
