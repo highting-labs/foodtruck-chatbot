@@ -305,7 +305,8 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   assert.match(rental, /합계는 계산하지 않습니다/);
   assert.match(rental, /부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로/);   // 12-02 공통 부가세 정책 확정
   assert.doesNotMatch(rental, /부가세·출장비/);   // 부가세는 더 이상 담당자 확인 항목이 아님
-  assert.match(rental, /사례 사진은 아직 없으니/);
+  assert.match(rental, /렌탈 소개서는 아직 없으니/);
+  assert.match(rental, /랩핑 차량 사례 사진은 서버가 붙이니/);   // 12-08 사례 사진 받음(#135)
   for (const t of ['sales', 'meal']) assert.doesNotMatch(inquiry.systemFor(t), /1,000,000원|3,500,000원/, t);
   assert.doesNotMatch(inquiry.CLOSED_SYSTEM('rental_personal'), /1,000,000원|3,500,000원/);
   // 렌탈 금액 안내 줄은 케이터링 누출로 지워지지 않음
@@ -390,7 +391,7 @@ test('#267 렌탈 브랜딩·영상(12-14 확정): 랩핑 2주·현수막 2일·
   assert.match(rental, /단기 행사는 예산에 맞춰 현수막으로/);
   assert.match(rental, /실제 제작 가능 여부는 담당자가 확인/);
   assert.match(rental, /비교 자료는 담당 매니저가 안내해 드린다고만/);
-  assert.match(rental, /브랜딩 위치 참고 사진은 아직 없으니/);
+  assert.match(rental, /브랜딩 위치 참고 예시 사진·스탠바이미\(영상 모니터\) 진행 예시 사진은 손님이 물으면 서버가 붙이니/);
   assert.match(rental, /스탠바이미 영상 출력 모니터를 별도로 보유/);
   assert.match(rental, /영상을 송출해 브랜딩하는 방식을 원하는지 한 번 되묻습니다/);
   assert.match(rental, /모니터 비용은 담당자가 조건을 확인해서 안내드려요/);
