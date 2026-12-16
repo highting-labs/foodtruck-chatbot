@@ -19,6 +19,13 @@ const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
 
 const POWER_LABEL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
 
+// 메뉴판 최신 확인 못 한 접수의 메뉴·수량: 이번 요청의 calculate_quote(menu_unverified) 입력 → 없으면 접수 글("이름 200잔" 꼴)
+function blockedMenuItems(calcs, menuText) {
+  const c = [...(calcs || [])].reverse().find((x) => x && x.status === 'menu_unverified' && x._input && Array.isArray(x._input.items) && x._input.items.length);
+  const ok = (i) => i && String(i.name || '').trim() && Number.isSafeInteger(Number(i.servings)) && Number(i.servings) > 0;
+  if (c) return c._input.items.filter(ok).map((i) => ({ name: String(i.name).trim(), servings: Number(i.servings) }));
+  return String(menuText || '').split(/\s*,\s*/).map((s) => s.match(/^(.+?)\s*(\d{1,6})\s*(잔|인분)$/)).filter(Boolean).map((m) => ({ name: m[1].trim(), servings: Number(m[2]), unit: m[3] }));
+}
 async function handleLead(input, ctx = {}) {
   const p = input || {};
   const multi = ctx.multiSite || null;
@@ -64,7 +71,7 @@ async function handleLead(input, ctx = {}) {
     return handleLead({ contactName: p.contactName, phone: p.phone, email: p.email, isUpdate: p.isUpdate },
       { ...ctx, calcs: [], lastUserText: '' });
   }
-  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time) {
+  if (ending && !calcs.length && pcq && !/^below_min/.test(ctx.previousQuoteStatus || '') && ending.range !== pc.range && ending.range !== prevSnap.time && !(await getMenuData()).commitBlocked) {
     // 시간에 따라 바뀌는 비용만 재계산하고 직전 견적의 메뉴·출장비·옵션 단가를 유지한다.
     const fixed = pcq.subtotal - (pcq.costs.추가시간 || 0) - (pcq.costs.좌우현수막 || 0);
     const sides = Object.fromEntries((pc.sides || []).map((side) => [side, true]));
@@ -285,6 +292,9 @@ async function handleLead(input, ctx = {}) {
   } else if (/변경 문의/.test(p.drinkChoice || '')) drinkWarn = '⚠ 음료 구성 확인 필요 — 손님이 음료 변경을 문의함(아래 음료 구성 칸)' + (lc0 && lc0.milkUpgrade ? ' · 견적은 우유 음료 변경으로 위 세트 가격 적용(아래 ⚠ 우유 음료 변경)' : lc0 && lc0.milkCheck ? ' · 견적은 기존 세트 가격, 우유 음료 변경 가격은 운영 매니저 확인' : ' · 견적은 기존 세트 기준');   // 우유 음료 재계산과 어긋나 보이던 문구(테스터 G25)   // 모델이 '기본 구성(확정): … / 변경 문의: …'처럼 뒤에 붙여 쓰기도 함
   // 손님이 기본 메뉴판 밖의 추가 요청 메뉴(보드에만 있는 메뉴·출장뷔페)를 말했으면 담당자가 바로 알게 표시(사용자 결정 12-01)
   const xSaid = inqT ? [] : extrasSaid((await getMenuData()).extras, ctx.userTexts);
+  // 계약 경로에서 메뉴판 최신 값을 못 읽은 상태(기본 경로에는 없음): 이번 금액은 확정하지 않고 담당자 확인 표시(이미 접수된 금액은 그대로)
+  const menuBlocked = !!(await getMenuData()).commitBlocked;
+  if (menuBlocked) { tags.push('메뉴판 최신 확인 필요'); warnTop.push('⚠ 메뉴판 최신 확인 필요 — 메뉴판 읽기 실패(이전 값·사본 기준)라 이번 금액은 확정하지 않음, 담당자 확인'); }
   if (xSaid.length) { tags.push('추가 요청 메뉴 — 담당자 확인'); warnTop.push(`⚠ 추가 요청 메뉴 문의: ${xSaid.join(', ')} — 기본 메뉴판 밖이라 챗봇은 금액을 안내하지 않음, 가능 여부·금액 담당자 확인`); }
   if (/최소 금액 미달(?!\s?(아님|아니))/.test(quote)) tags.push('최소 금액 미달');   // 모델이 "최소 금액 미달 아님"이라고 쓴 것은 빼기(테스터 G24-1 #2)
   const allText = Object.values(p).filter((v) => typeof v === 'string').join(' ');
@@ -313,7 +323,9 @@ async function handleLead(input, ctx = {}) {
   const lc = lc0;
   const detailQuote = !inqT && (lc || (!calcs.length ? pcq : null));
   const detailLines = detailQuote ? quoteSpec(detailQuote) : [];
-  const menuSummary = detailQuote ? detailQuote.items.map((i) => `${i.name} ${i.servings}${itemUnit(i.name, i.unit)}`).join(', ') : p.menu;
+  // 메뉴판 최신 값을 못 읽은 접수(계약 경로에서만): 금액은 미확정이지만 손님이 말한 메뉴·수량은 알림·기록에 남김 — calculate_quote 입력(없으면 접수 글의 "이름 N잔/인분")에서 가져옴
+  const blockedItems = menuBlocked && !detailQuote ? blockedMenuItems(calcs, p.menu) : [];
+  const menuSummary = detailQuote ? detailQuote.items.map((i) => `${i.name} ${i.servings}${itemUnit(i.name, i.unit)}`).join(', ') : blockedItems.length ? blockedItems.map((i) => `${i.name} ${i.servings}${itemUnit(i.name, i.unit)}`).join(', ') : p.menu;
   // 미확정 출장비는 0원으로 보이지 않게 합계 미포함 사유를 표시한다.
   if (lc && lc.travelPending && quote) {
     quote += lc.regionGroup ? ' · 출장비 별도 확인(합계 미포함)' : ' · 출장비 미포함(행사 지역 확인 전)';
@@ -478,8 +490,8 @@ async function handleLead(input, ctx = {}) {
   // 직원 알림톡용 짧은 내용(개인정보 없음, #263). 보낼지 말지는 위의 기존 전달 판단 그대로
   const mn = multi && multi.notice;   // 다회 행사 직원 문자 칸(손님 말에서 서버가 정리한 날짜·시간·지역·메뉴·장소 수·장소당 수량, #262)
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: mn ? mn.date || '' : p.eventDate || prevSnap?.date || '', time: mn ? mn.time || '' : ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region, multi: mn || null,
-    items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
-    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
+    items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : blockedItems.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })),
+    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), menuBlocked, sessionId: ctx.sessionId,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
   // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
   // 직원 문자는 내용 대신 보드 바로가기만 담음 — 상담 번호가 없으면 보드에 기록도 바로가기도 없고, 응답 봉인도 못 해 턴마다 신규로 다시 보내게 됨(#290 관찰 B).

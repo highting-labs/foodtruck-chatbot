@@ -110,7 +110,7 @@ function buildNotice(o = {}) {
   const time = safeTime(o.time);
   const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
   const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${area}`,
-    ...itemLines, ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
+    ...itemLines, ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []), ...(o.menuBlocked ? ['※ 메뉴판 최신 확인 필요(금액 미확정)'] : []), '', '보드 상담 바로가기', link || '보드에서 확인해 주세요'].join('\n');
   // 중복 방지 키 재료는 예전 짧은 본문 그대로(양식 변경으로 키가 바뀌지 않게 — eventKey를 안 넘긴 호출만 해당)
   const legacy = [`[푸드트럭 ${from}] ${KIND[kind]}`, `${d === CHECK ? '날짜 확인' : d}${time ? ' ' + time : ''} ${vars['#{지역}'] === CHECK ? '지역 확인' : vars['#{지역}']}`, vars['#{메뉴}'] === CHECK ? '메뉴 확인' : vars['#{메뉴}'] + (o.menuCheck ? ' · 금액 확인 필요' : ''), link || '보드에서 확인'].join('\n');
   const sid = String(o.sessionId || '');

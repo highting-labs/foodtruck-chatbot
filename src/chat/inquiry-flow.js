@@ -49,7 +49,7 @@ async function runInquiry({ LEAD_QUEUED, alertPending, allUserTexts, callModel, 
     const q = inquiry.ASK_PURPOSE[lang];
     // 목적이 모호해도 출력물(스티커·현수막·X배너) 확정 정책은 안내(v8 TC-08) — 금액은 보드 기타비용 값
     const printAsk = inquiry.PRINT_ASK.test(String((lastUser && lastUser.content) || ''));
-    const fees = printAsk || prevBot.some((t) => t.includes(q.split('\n')[0])) ? ((await menuSource.getMenuData().catch(() => null)) || {}).fees : null;
+    const fees = printAsk || prevBot.some((t) => t.includes(q.split('\n')[0])) ? ((md) => (md.commitBlocked ? {} : md.fees))((await menuSource.getMenuData().catch(() => null)) || {}) : null;
     if (!prevBot.some((t) => t.includes(q.split('\n')[0]))) { reply = printAsk ? inquiry.printPolicy(fees, lang) + '\n\n' + q : q; if (printAsk) meta.printPolicy = true; }
     else {
       const d = await callModel({ model: MODEL, max_tokens: 2048, ...sysOpts, system: [{ type: 'text', text: inquiry.UNCLEAR_SYSTEM }, { type: 'text', text: '# 출력물 확정 정책(목적과 상관없이 안내 가능)\n' + inquiry.printPolicy(fees, 'ko') }], messages: convo });

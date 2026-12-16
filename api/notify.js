@@ -164,7 +164,7 @@ function quickNotice(v, rec, sid, key) {
       const m = v.calc && v.calc.items && v.calc.items[i];
       const drink = m && m.label === item.name && (m.cat === '커피음료' || (m.cat === '겨울간식' && m.label === '뱅쇼') || (m.cat === '컵과일&아이스크림' && m.label === '수박주스'));
       return { ...item, unit: drink ? '잔' : '인분' };
-    }) : [], subtotal: calc ? q.subtotal : null, menuCheck: calc && v.status === 'mismatch',
+    }) : [], subtotal: calc ? q.subtotal : null, menuCheck: calc && v.status === 'mismatch', menuBlocked: !!(v && v.menu && v.menu.blocked),
     needsCheck: !(calc && v.status === 'verified'), sessionId: sid, source: 'quick', ...(key ? { eventKey: 'quick:' + key } : {}) });
 }
 
