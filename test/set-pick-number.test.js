@@ -138,3 +138,13 @@ test('#318 Codex P2 대조: 커피 세트를 바꾸는 말은 여전히 최신 �
     assert.equal(r.meta.setPickGuard, undefined, u);
   }
 });
+
+test('#318 복합 요청: "4"(간편) 뒤 "커피는 7종으로 바꾸고 간식도 추가해 주세요" — 모델이 옛 간편으로 불러도 베이직 7종으로 계산', async () => {
+  const msgs = [...convo('4'), A('간편세트(4종)로 정리했어요.'), U('커피는 7종으로 바꾸고 간식도 추가해 주세요')];
+  for (const name of ['간편세트(커피음료 4종)', '베이직세트(커피음료 7종)']) {
+    const r = await run({ messages: msgs, script: [tool('calculate_quote', { ...CALC, items: [{ name, servings: 200 }] }), text('...')] });
+    const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+    assert.equal(r.meta.setPickGuard, undefined, name);
+    assert.match(calc.input.items[0].name, /^베이직/, name);
+  }
+});
