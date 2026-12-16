@@ -235,7 +235,8 @@ module.exports = async function handler(req, res) {
         // 비교한 후보 가운데 손님 진행 말에 이름이 나온 구성 하나만(둘 다·하나도 없으면 전달하지 않고 확인 질문)
         const said = String((lastUser && lastUser.content) || '').replace(/\s+/g, '');
         const keys = (inp) => (inp.items || []).map((it) => String(it.name).split('(')[0].replace(/\s+/g, '').replace(/세트$/, '')).filter((k) => k.length >= 2);
-        const hits = chosen.multi.filter((inp) => keys(inp).some((k) => said.includes(k)));
+        const common = (k) => chosen.multi.every((o) => keys(o).includes(k));   // 모든 후보에 있는 메뉴(츄러스 등)는 고르는 근거가 아님
+        const hits = chosen.multi.filter((inp) => keys(inp).some((k) => !common(k) && said.includes(k)));
         chosen = hits.length === 1 ? hits[0] : null;
       }
       const out = chosen ? await calculateQuote({ ...chosen, userTexts: allUserTexts }) : null;
