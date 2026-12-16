@@ -30,7 +30,12 @@ async function run({ messages, script, state, env = {}, smsFail = false, now = W
   let logged = null;
   global.fetch = async (url, opt = {}) => {
     const u = String(url), body = opt.body ? JSON.parse(opt.body) : null;
-    if (u.startsWith('https://api.anthropic.com/')) { calls.model.push(body); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.anthropic.com/')) {
+      calls.model.push(body);
+      if (!queue.length) throw new Error('모델 답이 모자람');
+      const next = queue.shift();
+      return json(200, typeof next === 'function' ? next(body) : next);
+    }
     if (u.startsWith('https://api.solapi.com/')) { calls.sms.push(body.message.text); return smsFail ? json(500, {}) : json(200, { statusCode: '2000' }); }
     if (u === 'https://sheet.test/hook') return json(200, {});
     if (u.includes('/rpc/chat_log_add')) { logged = (body.p_rows || []).find((r) => r.role === 'assistant'); return json(200, {}); }
@@ -46,6 +51,38 @@ async function run({ messages, script, state, env = {}, smsFail = false, now = W
 const U = (c) => ({ role: 'user', content: c }), A = (c) => ({ role: 'assistant', content: c });
 const PHONE = '010-5555-0177';
 const REAL = '팝업트럭 관련 견적 문의드립니다. 정확한 행사나 장소는 정해지지 않았고 자사 제품을 판매하는 데 하루당 견적과 대략적인 프로세스가 궁금합니다.';
+
+for (const [name, question] of [
+  ['기업 행사 차량만 렌탈', '기업 행사에 푸드트럭 차량만 렌탈하고 싶어요.'],
+  ['브랜드 행사 트럭 대여', '브랜드 행사에 트럭을 빌리고 싶어요.'],
+  ['행사 트럭만 대여와 스티커 문의', '행사에 트럭만 빌려 쓰려고 하는데 컵홀더 스티커도 가능할까요?'],
+  ['영어 기업 행사 차량 렌탈', 'We want to rent only the food truck vehicle for a corporate event.'],
+  ['영어 행사 트럭만 대여와 스티커 문의', 'We want to rent just the truck for an event, can we get cup-holder stickers too?'],
+]) {
+  test(`v11 ${name}: 목적 확인 없이 첫 답부터 행사·기업 렌탈 상담`, async () => {
+    // 분류를 호출하면 기존 오분류를 흉내 내고, 상담부터 호출하면 렌탈 답을 돌려준다.
+    const r = await run({ messages: [U(question)], script: [({ tools }) => text(tools ? '행사 장소가 정해졌나요?' : 'TYPE: unclear')] });
+    assert.equal(r.body.state?.type, 'rental_event', r.reply);
+    assert.equal(r.calls.model.length, 1);
+    assert.match(JSON.stringify(r.calls.model[0].system), /행사·기업 목적 차량 렌탈 상담/);
+    assert.doesNotMatch(r.reply, /①|Which of these/);
+  });
+}
+
+test('v11 행사 차량 렌탈 단서가 있어도 창업·장사·판매 목적은 기존 분류 사용', () => {
+  for (const purpose of ['창업을 준비해요', '장사를 하려고요', '음식 판매도 할 예정이에요']) {
+    const p = inquiry.plan([`기업 행사에 트럭만 대여하고 싶어요. ${purpose}.`], null);
+    assert.deepEqual(p, { need: true, keep: null }, purpose);
+  }
+});
+
+test('v11 후속 렌탈 답변 지침: 앞 답변의 행사 조건 질문 묶음을 반복하지 않도록 모델에 전달', async () => {
+  const r = await run({ messages: [U('회사 행사에 차량 렌탈을 문의해요.'), A('행사 장소, 홍보하실 제품, 필요한 설비를 알려 주시겠어요?'), U('컵홀더 스티커도 가능한가요?')],
+    state: { type: 'rental_event' }, script: [tool('note_inquiry', { purpose: '회사 행사' }), text('스티커 제작 가능 여부는 담당자가 확인해 드려요.')] });
+  const followup = r.calls.model.at(-1);
+  assert.match(followup.system[0].text, /앞 답변에서 이미 물은[^\n]+반복하지 않/);
+  assert.match(r.reply, /스티커 제작 가능 여부/);
+});
 
 // ── 분류: 실제 문의가 케이터링 견적으로 가지 않고 기업 팝업·렌탈로 ──
 test('강화 C: 실제 팝업 문의 — 분류 호출 없이 기업 팝업·렌탈 상담, 케이터링 도구·최소 음식값 없음', async () => {

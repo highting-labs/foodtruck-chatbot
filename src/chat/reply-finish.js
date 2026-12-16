@@ -189,7 +189,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
         meta.bannerGuide = free === null ? 'no_quote' : free ? 'free' : 'paid';
       }
       // 위치 사진을 붙이는 답에는 디자인 예시 사진(4장)만 생략 — 위치 그림과 겹쳐 보이지 않게(GPT 검수 57376f8). 처음 견적이면 다음 견적 때 예시가 나감
-      if (!brandLoc) { reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote'; }
+      if (!brandLoc) { reply = dropNoMaterial(dropPhotoPointers(reply), BANNER_EX_BLOCK) + '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote'; }
     }
   }
   if (brandBlock) reply = reply + '\n\n' + brandBlock;

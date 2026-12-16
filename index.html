@@ -225,12 +225,16 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
 .me  .bubble a{color:#fff;text-decoration:underline}
 .bubble img{max-width:100%;border-radius:10px;margin-top:8px;display:block;border:1px solid var(--line);cursor:zoom-in}
 /* 봇 답 줄 모양(shapeReply) — 합계 크게, 구성 줄은 표처럼, 안내 줄은 작게, 사진은 썸네일, 진행 질문은 끝에 분명히 */
-.bot .bubble.rich{white-space:normal;max-width:92%;padding:14px 16px;word-break:keep-all;overflow-wrap:break-word}  /* 350잔·1대 기준 같은 덩어리가 갈라지지 않게 */
+.bot .bubble.rich{min-width:0;white-space:normal;max-width:92%;padding:14px 16px;word-break:keep-all;overflow-wrap:break-word}  /* 350잔·1대 기준 같은 덩어리가 갈라지지 않게 */
 .q-p + .q-p{margin-top:12px}
 .q-quote{margin-top:2px}
 .q-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-bottom:1px solid #dde3ef;font-size:14.5px}
 .q-row:first-child{border-top:1px solid #dde3ef}
 .q-row .v{flex:none;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.q-table{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;margin:8px 0}
+.q-table table{min-width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.q-table th,.q-table td{padding:6px 8px;border:1px solid #dde3ef;text-align:left}
+.q-table th{background:var(--white)}
 .q-line + .q-row{margin-top:8px}
 .q-sub{font-size:12.5px;line-height:1.5;color:var(--ink-3);padding:0 0 6px 10px;margin-top:-2px;border-bottom:1px solid #dde3ef}
 .q-row:has(+ .q-sub){border-bottom:0}
@@ -1011,7 +1015,7 @@ document.getElementById('calc').onclick=()=>{
 
   function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   // 봇 메시지: 마크다운(굵게·링크·이미지)과 맨 URL을 안전하게 HTML로 변환 (클릭 가능 + 사진 표시)
-  function renderRich(raw){
+  function renderInline(raw){
     const IMG=/!\[([^\]]*)\]\(((?:https?:|\/)[^)\s]+)\)/;
     const LINK=/\[([^\]]+)\]\(((?:https?:|tel:|mailto:|\/)[^)\s]+)\)/;
     const BOLD=/\*\*([^*\n]+)\*\*/;
@@ -1035,6 +1039,50 @@ document.getElementById('calc').onclick=()=>{
     out+=escHtml(raw.slice(last));
     return out;
   }
+  function tableCells(line){
+    const cells = [];
+    line = line.trim();
+    let start = 0;
+    // 역슬래시가 홀수 개 앞선 파이프는 셀 구분자가 아니에요.
+    for (const pipe of line.matchAll(/(\\*)\|/g)) {
+      if (pipe[1].length % 2) continue;
+      const end = pipe.index + pipe[1].length;
+      cells.push(line.slice(start, end));
+      start = end + 1;
+    }
+    if (!start) return null;
+    if (line.startsWith('|')) cells.shift();
+    if (start < line.length) cells.push(line.slice(start));
+    return cells.map(function(cell){ return cell.trim().replace(/\\\|/g, '|'); });
+  }
+  function renderRich(raw){
+    const lines = raw.split(/\r?\n/), out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const head = tableCells(lines[i]);
+      const sep = head && i + 1 < lines.length && tableCells(lines[i + 1]);
+      if (!sep || !head.length || head.length !== sep.length || !sep.every(function(cell){ return /^:?-+:?$/.test(cell); })) {
+        out.push(renderInline(lines[i]));
+        continue;
+      }
+      const align = sep.map(function(cell){ return cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : 'left'; });
+      const row = function(cells, tag){
+        return '<tr>' + align.map(function(side, col){
+          return '<' + tag + ' style="text-align:' + side + '">' + renderInline(cells[col] || '') + '</' + tag + '>';
+        }).join('') + '</tr>';
+      };
+      const rows = [];
+      i++;
+      while (i + 1 < lines.length) {
+        const cells = tableCells(lines[i + 1]);
+        if (!cells) break;
+        rows.push(row(cells, 'td'));
+        i++;
+      }
+      out.push('<div class="q-table" tabindex="0" role="region" aria-label="비교 표"><table><thead>' + row(head, 'th')
+        + '</thead>' + (rows.length ? '<tbody>' + rows.join('') + '</tbody>' : '') + '</table></div>');
+    }
+    return out.join('\n');
+  }
   // 봇 답 줄 모양 나누기 — 보이는 모양만(글자·순서는 그대로). 합계 줄은 크게, "이름 — 금액" 줄은 표처럼,
   // └ 줄·📍·※ 줄과 합계 뒤 줄은 작게, 사진은 썸네일, 접수 표시(✅) 줄은 초록 띠, 접수 띠 바로 앞 질문 문단은 강조
   const OK_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/><path d="M6 10.3l2.6 2.6L14 7.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1050,6 +1098,7 @@ document.getElementById('calc').onclick=()=>{
       let out = '', pics = false, quote = false, total = false, done = false;
       p.split('\n').forEach(function(l){
         const t = l.trim(); if (!t) return;
+        if (t.startsWith('<div class="q-table"')) { out += t; return; }
         if (/^(<img [^>]*>\s*)+$/.test(t)) { if (!allPics.length) out += '<!--q-pics-->'; allPics.push.apply(allPics, t.match(/<img [^>]*>/g)); pics = true; return; }
         if (t.indexOf('✅') === 0 && --okLeft > 0) { out += '<div class="q-line">' + t.replace(/^✅\s*/, '') + '</div>'; return; }
         if (t.indexOf('✅') === 0) { done = true; out += '<div class="q-done">' + OK_ICON + '<span>' + t.replace(/^✅\s*/, '') + '</span></div>'; return; }

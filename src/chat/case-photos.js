@@ -74,16 +74,24 @@ function brandCaseFor({ lastText }) {
   const wrap = SHOW_CASES.test(t) && WRAP_WORD.test(t) && (CASE_WORD.test(t) || /사진|보여|볼\s?수/.test(t)) && (!loc || WRAP_LISTED.test(t) || CASE_WORD.test(t));
   return [wrap ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
-// 서버가 사진을 붙인 답에서, 붙인 사진과 바로 어긋나는 '사진(자료)이 없어요'류 단순 미보유 문장만 뺌(#257 실제 모델 S4, GPT 검수 57376f8로 좁힘)
-// 남기는 것: 설치·진행 가능 여부, 디자인 제한, 비용, 소개서 미보유, 다른 종류 사진(예: 스탠바이미 사진을 붙였는데 '랩핑 사진은 없어요') 안내
-const NO_PHOTO_SAID = /(?:사진|이미지|자료|예시|사례)[^.?!\n]{0,16}(?:없어요|없습니다|없네요|없는\s?상태|드리기\s?어려|드릴\s?수\s?없|보여\s?드리기\s?어려|보여\s?드릴\s?수\s?없|못\s?보여)/;
-const KEEP_INFO = /소개서|설치|진행\s?가능|가능\s?여부|디자인|비용|금액|요금|\d\s?원|제한|규격|크기|일정|날짜|블로그/;
-const PHOTO_KINDS = { indoor: /실내|부스|로비/, wrap: /랩핑|래핑/, branding: /브랜딩|현수막|위치|로고/, standby: /스탠바이|모니터|영상/ };
+// 붙인 사진을 보내기 어렵다는 말과 블로그로 대신 안내하는 문장을 뺌. 추가 사례·다른 종류의 사진·비용·설치 조건 안내는 남김.
+const PHOTO_SUBJECT = /사진|이미지|자료|예시|사례/;
+const NO_PHOTO_SAID = /(?:사진|이미지|자료|예시|사례)(?:[은는이가에을를]|도|만)?\s*(?:(?:별도로|따로|아직|현재|지금은?|직접|저희가|보내\s*드릴\s*수\s*있는|보여\s*드릴\s*수\s*있는|자료[가는에]?|보유한)\s+)*(?:없(?:어요|습니다|네요|어서|는\s?상태)|(?:(?:보내|보여)\s*)?(?:드리기\s*어려|드릴\s*수\s*없)|못\s*보여)/;
+const BLOG_INSTEAD = /블로그.*(?:확인|참고|보실|볼\s*수|봐\s*주)|^\s*(?:[-*]\s+)?\[[^\]]*블로그[^\]]*\]\(https?:\/\/[^)]+\)\s*$/;
+const EXTRA_CASES = /더\s*(?:많|다양)|추가\s*(?:사진|이미지|사례|예시)|다른\s*(?:사진|이미지|사례|예시)/;
+const PHOTO_KINDS = {
+  '/images/cases/indoor-': /실내|부스|로비/,
+  '/images/cases/wrap-': /랩핑|래핑/,
+  '/images/cases/branding-': /브랜딩|위치|로고/,
+  '/images/cases/standby-': /스탠바이|모니터|영상/,
+  '/images/banners/banner-ex-': /현수막|배너|디자인\s*(?:예시|사진|이미지)/,
+};
 function dropNoMaterial(text, attached) {
-  const has = Object.keys(PHOTO_KINDS).filter((k) => new RegExp(`/images/cases/${k}-`).test(String(attached || '')));
+  const has = Object.keys(PHOTO_KINDS).filter((k) => String(attached || '').includes(k));
   if (!has.length) return String(text);
   const other = Object.keys(PHOTO_KINDS).filter((k) => !has.includes(k));
-  const contradicts = (sen) => NO_PHOTO_SAID.test(sen) && !KEEP_INFO.test(sen)
+  const contradicts = (sen) => !/소개서|비용|금액|요금|가능\s*여부/.test(sen)
+    && (NO_PHOTO_SAID.test(sen) || (BLOG_INSTEAD.test(sen) && !EXTRA_CASES.test(sen) && (PHOTO_SUBJECT.test(sen) || /푸드트럭하우스\s*블로그|^\s*블로그에서/.test(sen))))
     && (has.some((k) => PHOTO_KINDS[k].test(sen)) || !other.some((k) => PHOTO_KINDS[k].test(sen)));   // 붙인 종류를 말하거나 종류를 말하지 않은 문장만
   return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sen) => !contradicts(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
