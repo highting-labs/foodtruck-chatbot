@@ -67,7 +67,11 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
       const userMsgs = messages.filter((m) => m.role === 'user' && typeof m.content === 'string');
       const pickOrder = pick ? userMsgs.indexOf(messages[pick.index]) : -1;
       // 숫자 답 뒤에 손님이 세트 이름이나 가짓수("7종으로 바꿔 주세요")를 다시 말했으면 최신 말이 우선(#317 검수)
-      const laterChoice = userMsgs.slice(pickOrder + 1).some((m) => /(실속|간편|베이직|클래식)|(?<!\d)\d{1,2}\s?(종(?!류)|가지)/.test(m.content));
+      // 다른 메뉴의 가짓수("간식도 2가지 추가")나 상품을 묻는 말("몇 가지 있어요?", "3가지 가능해요?")은 커피 세트 변경이 아님(#318 Codex P2)
+      const OTHER_MENU = /간식|식사|분식|디저트|떡|어묵|붕어빵|핫도그|츄러스|아이스크림|과자|고구마|군밤|덮밥|밥|라면|토스트|와플|꼬치|음식|요리/;
+      const ASKING = /[?？]|있(?:어|나|나요|을까|는지)|가능|되나|될까|뭐|무엇|어떤|어떻게/;
+      const laterChoice = userMsgs.slice(pickOrder + 1).some((m) => /(실속|간편|베이직|클래식)/.test(m.content)
+        || (/(?<!\d)\d{1,2}\s?(종(?!류)|가지)/.test(m.content) && !OTHER_MENU.test(m.content) && !ASKING.test(m.content)));
       if (hit && pickOrder >= 0 && !laterChoice) { userSet = [hit.name, String({ 실속: 2, 간편: 4, 베이직: 7, 클래식: 15 }[hit.name])]; meta.setPickGuard = { said: messages[pick.index].content, set: hit.name }; }
     }
     if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {

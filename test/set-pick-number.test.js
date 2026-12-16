@@ -123,3 +123,18 @@ test('#318 검수: 숫자 답 뒤 "100종류 가능?"·"20종류"는 가짓수 �
     assert.equal(r.meta.setPickGuard && r.meta.setPickGuard.set, '간편', u);
   }
 });
+
+test('#318 Codex P2: 숫자 "4"(간편) 뒤 다른 메뉴 가짓수·상품 문의는 커피 세트 변경이 아님 — 간편 선택 유지', async () => {
+  for (const u of ['간식도 2가지 추가하고 싶어요', '간식 3종도 같이 할 수 있어요?', '식사 메뉴는 2가지로 할게요', '음료 7종 세트는 뭐가 들어가요?', '3가지 구성도 가능해요?']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard && r.meta.setPickGuard.set, '간편', u);
+    assert.equal(statusOf(r), 'ok', u);
+  }
+});
+
+test('#318 Codex P2 대조: 커피 세트를 바꾸는 말은 여전히 최신 선택 우선', async () => {
+  for (const u of ['7종으로 바꿔 주세요', '커피는 7종으로 할게요', '베이직으로 바꿀게요']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard, undefined, u);
+  }
+});
