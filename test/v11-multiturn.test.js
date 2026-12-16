@@ -64,3 +64,16 @@ test('v11 P1-8: 조건을 묻는 단계 지시에 "날짜가 정해지면 금액
   const src = require('fs').readFileSync(require.resolve('../src/chat/quote-tool.js'), 'utf8');
   assert.match(src, /금액이 조건에 달린 것처럼 말하지 마세요\(v11\)/);
 });
+
+test('v11 독립 검수: 띄어 쓴 다른 메뉴 이름·질문형 되돌리기·다른 조건의 "기본/처음"', () => {
+  const { portionRequests } = require('../src/quote/portion-price.js');
+  const menus = require('../src/menu/menu-snapshot.json').rows.filter((r) => r.unit_price).map((r) => ({ name: r.name, price: r.unit_price }));
+  const r = (t) => Object.fromEntries(portionRequests(['미니붕어빵 300인분 3개씩', t], menus));
+  assert.deepEqual(r('일반 붕어빵 1개짜리로 할게요'), { 미니붕어빵: 3, 일반붕어빵: 1 });   // 미니붕어빵 단가를 내리지 않음
+  assert.deepEqual(r('붕어빵은 2개짜리로요'), { 미니붕어빵: 2 });
+  for (const t of ['처음 문의드려요', '기본 전기 사용 가능해요', '주소는 기본으로 용인이에요', '기본 옵션으로 해주세요', '기본으로 하면 얼마예요?']) assert.deepEqual(r(t), { 미니붕어빵: 3 }, t);
+  for (const t of ['기본 5개로 해주세요', '기본으로 가면 되나요?']) assert.deepEqual(r(t), { 미니붕어빵: 'ambiguous' }, t);
+  assert.deepEqual(r('그냥 기본으로 해주세요'), { 미니붕어빵: null });
+  const { fixNoLeadReply } = require('../src/chat/lead-marks.js');
+  assert.match(fixNoLeadReply('담당자에게 전달해 드릴게요. 궁금한 점은 알려 주세요', { urgent: false, hasContact: false }).reply, /연락처를 남겨 주시면/);
+});

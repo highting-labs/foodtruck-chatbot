@@ -31,11 +31,12 @@ const PORTION_RESET = /(?:기본|원래)\s*제공\s*(?:개수|수량)\s*(?:[으]
 // v11(12-16 실무): 메뉴 이름 없이 짧게 되돌리는 말("그냥 기본으로 해주세요"·"처음 걸로 할게요")도 기본 개수로 복귀.
 // 시간·지역·현수막·음료 세트 같은 다른 조건의 "기본"은 제외
 const SHORT_RESET = /(?:^|\s)(?:그냥\s*|그럼\s*|다시\s*)?(?:기본|처음\s*(?:거|것|걸))\s*(?:으로|로)?\s*(?:해|할|갈|가|진행|바꿔|돌려|부탁|요|$)/;
-const RESET_WORD = /기본|원래|처음|되돌|돌려/;
+const RESET_COUNT = /(?:기본|원래|처음)\s*(?:으로|대로)?\s*\d+\s*(?:개|ea)/i;
 const RESET_OTHER = /시간|지역|장소|현수막|배너|음료|세트|커피|날짜/;
 function portionRequest(text) {
   const s = String(text || '');
   if (/말고|아니라|제외|취소/.test(s) && !/\d+\s*(?:개|ea)\s*(?:말고|대신)\s*\d+\s*(?:개|ea)/i.test(s)) return undefined;
+  if (SHORT_RESET.test(s) && !RESET_OTHER.test(s) && /[?？]|나요|까요|ㄹ까/.test(s) && !/얼마|단가|가격/.test(s)) return 'ambiguous';
   if (PORTION_RESET.test(s) || (/(?:기본\s*(?:구성|개수)|원래\s*(?:구성|개수)|원래대로|기존대로)/.test(s) && !/시간|지역|현수막|음료\s*구성/.test(s)) || (SHORT_RESET.test(s) && !RESET_OTHER.test(s))) return null;
   if (/(?:약|대략)\s*\d+\s*(?:개|ea)|\d+\s*[~～–-]\s*\d+\s*(?:개|ea)|-?\d+\.\d+\s*(?:개|ea)/i.test(s)) return 'ambiguous';
   const patterns = [/\d+\s*(?:개|ea)\s*(?:를|에서|말고|대신|→|->)\s*(\d+)\s*(?:개|ea)/gi, /(?:(?<!\d)1\s*인분|한\s*인분|한\s*사람당|1\s*인당|인분당)\s*(?:에|은|는|:)?\s*(\d+)\s*(?:개|ea)/gi, /(?<![\d.-])(\d+)\s*(?:개\s*씩|ea\s*(?:씩|로|면|일\s*때))/gi];
@@ -120,7 +121,11 @@ function portionRequests(texts, menus) {
   // 주문 중인 메뉴 가운데 하나에만 맞고 메뉴판에 그 이름 그대로인 메뉴가 없을 때만(메뉴판의 "일반붕어빵"과 헷갈리지 않게 주문 중인 메뉴 기준)
   const expand = (s) => current.map(([n]) => [n, n.replace(/^(?:미니|컵|왕|수제)/, '')])
     .filter(([n, a]) => a !== n && a.length >= 2 && !allNames.includes(a) && current.filter(([x]) => x.endsWith(a)).length === 1)
-    .reduce((x, [n, a]) => x.replace(new RegExp('(^|[^가-힣])' + esc(a), 'g'), '$1' + n), String(s || ''));
+    .reduce((x, [n, a]) => x.replace(new RegExp('(^|[^가-힣])(\\s*)' + esc(a), 'g'), (m, p1, sp, at, str) => {
+      // 앞말과 붙여 메뉴판의 다른 이름이 되면("일반 붕어빵" → 일반붕어빵) 펼치지 않음(독립 검수 #1)
+      const prev = key(str.slice(Math.max(0, at - 6), at + p1.length)) + a;
+      return allNames.some((o) => o !== n && prev.endsWith(o)) ? m : p1 + sp + n;
+    }), String(s || ''));
   for (const t0 of texts || []) {
     const t = stripItems(expand(t0), allNames);
     const price = asksPrice(t);
@@ -138,7 +143,7 @@ function portionRequests(texts, menus) {
         if (l !== undefined && l !== eaCount(menu.name)) result.set(name, l);
         else if (l === eaCount(menu.name) && result.has(name)) result.set(name, null);
         // 되돌리려는 말인데 읽지 못했으면 앞서 정한 개수로 계산하지 않음(이전 금액을 현재 견적으로 쓰지 않게)
-        else if (RESET_WORD.test(t) && !RESET_OTHER.test(t) && typeof result.get(name) === 'number') result.set(name, 'ambiguous');
+        else if (RESET_COUNT.test(t) && typeof result.get(name) === 'number') result.set(name, 'ambiguous');
       }
       continue;
     }
