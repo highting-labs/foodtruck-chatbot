@@ -169,3 +169,15 @@ test('실제 상담 흐름: 사진 요청에 담당자 확인과 견적이라는
   assert.ok(!r.reply.includes(CONTACT_CLOSING), r.reply);
   assert.equal(r.calls.slack.length, 0);
 });
+
+
+test('마지막 멘트 판정: 숫자 목록의 번호 뒤에서 문장이 갈려도 인계로 오인하지 않음', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '금액 얼마예요?', reply });
+  for (const marker of ['1.', '12.', '2)', '-', '·', '•', '*']) {
+    assert.equal(check('안내 사항입니다.\n' + marker + ' ' + handoff), false, marker);
+  }
+  assert.equal(check('안내 사항입니다.\n1. 메뉴 안내\n\n' + handoff), true);
+  assert.equal(check(handoff + '\n2. 행사 날짜를 알려 주세요.'), false);
+});

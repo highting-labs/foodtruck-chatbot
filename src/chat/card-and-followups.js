@@ -30,7 +30,9 @@ function shouldCloseForQuote({ lastUserText, reply, calcs = [], tools = [], wait
   const ask = /알려\s*주|말씀해\s*주|정해\s*주|선택해\s*주|여쭤|원하시|어디|언제|몇\s*(?:명|인분|잔|시|일|개)|어떤|가능하신가|가능한가/;
   if (sentences.some((s) => field.test(s) && ask.test(s))) return false;
   if (sentences.some((s) => /(?:합계|총액|총\s*금액|총\s*견적)[^.!?\n]{0,25}\d[\d,]*(?:\s*만)?\s*원/.test(s))) return false;
-  const handoff = sentences.some((s) => !/^\s*([-·•*]|\d+\.)\s/.test(s) &&
+  // 목록의 번호 뒤에서 문장이 분리되기 전에 목록 줄을 제외한다(#313 독립 검수).
+  const prose = String(reply || '').split(/\n+/).filter((line) => !/^\s*(?:[-·•*]|\d+[.)])\s/.test(line)).flatMap((line) => line.split(/(?<=[.!?？])\s+/));
+  const handoff = prose.some((s) =>
     /담당(?:자|(?:\s*매니저))[^.!?\n]{0,24}(?:확인|조율)/.test(s) &&
     /금액|견적|가격|비용|단가|요금|추가금/.test(s));
   if (!handoff) return false;
