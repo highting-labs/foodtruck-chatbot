@@ -96,3 +96,55 @@ test('숫자 답 뒤에 손님이 세트 이름을 다시 말하면 그 말이 �
   const r = await run({ messages: msgs, script: [tool('calculate_quote', CALC), text('...')] });
   assert.equal(r.meta.setPickGuard, undefined);
 });
+
+test('#317 검수: "3종"·"3가지"는 가짓수만 — 번호 목록의 3번(베이직)으로 읽지 않음, 모델이 베이직으로 불러도 담당자 확인', async () => {
+  const NL = 'x\n1. 실속(2종)\n2. 간편(4종)\n3. 베이직(7종)';
+  for (const u of ['3종', '3가지', '3종으로 할게요']) assert.deepEqual(names([U('커피 200잔'), A(NL), U(u)]), [], u);
+  assert.deepEqual(names([U('커피 200잔'), A(NL), U('4종')]), ['간편']);
+  assert.deepEqual(names([U('커피 200잔'), A(NL), U('3')]), ['베이직']);   // 숫자만은 번호 목록의 번호도 봄(기존)
+  const msgs = [U('2027년 1월 22일 15시 20분부터 16시까지 행사예요. 커피3종 200, 전기불가, 서울입니다.'), A(NL), U('3종')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', { ...CALC, items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }] }), text('...')] });
+  assert.equal(r.meta.setPickGuard, undefined);
+  assert.equal(statusOf(r), 'drink_basis_unconfirmed');
+});
+
+test('#317 검수: 숫자 "4" 뒤 "7종으로 바꿔 주세요" — 최신 가짓수가 우선, 모델이 옛 간편으로 불러도 숫자 선택을 덮어쓰지 않음', async () => {
+  const msgs = [...convo('4'), A('간편세트(4종)로 정리했어요.'), U('7종으로 바꿔 주세요')];
+  const r = await run({ messages: msgs, script: [tool('calculate_quote', CALC), text('...')] });
+  assert.equal(r.meta.setPickGuard, undefined);
+  assert.match(r.meta.tools.find((t) => t.name === 'calculate_quote').input.items[0].name, /^베이직/);   // 모델이 옛 간편으로 불러도 최신 7종(베이직)으로 계산
+  const r2 = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U('2가지로 할게요')], script: [tool('calculate_quote', CALC), text('...')] });
+  assert.equal(r2.meta.setPickGuard, undefined);
+});
+
+test('#318 검수: 숫자 답 뒤 "100종류 가능?"·"20종류"는 가짓수 변경으로 보지 않음(간편 선택 유지)', async () => {
+  for (const u of ['100종류 가능?', '20종류 있어요?']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard && r.meta.setPickGuard.set, '간편', u);
+  }
+});
+
+test('#318 Codex P2: 숫자 "4"(간편) 뒤 다른 메뉴 가짓수·상품 문의는 커피 세트 변경이 아님 — 간편 선택 유지', async () => {
+  for (const u of ['간식도 2가지 추가하고 싶어요', '간식 3종도 같이 할 수 있어요?', '식사 메뉴는 2가지로 할게요', '음료 7종 세트는 뭐가 들어가요?', '3가지 구성도 가능해요?']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard && r.meta.setPickGuard.set, '간편', u);
+    assert.equal(statusOf(r), 'ok', u);
+  }
+});
+
+test('#318 Codex P2 대조: 커피 세트를 바꾸는 말은 여전히 최신 선택 우선', async () => {
+  for (const u of ['7종으로 바꿔 주세요', '커피는 7종으로 할게요', '베이직으로 바꿀게요']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard, undefined, u);
+  }
+});
+
+test('#318 복합 요청: "4"(간편) 뒤 "커피는 7종으로 바꾸고 간식도 추가해 주세요" — 모델이 옛 간편으로 불러도 베이직 7종으로 계산', async () => {
+  const msgs = [...convo('4'), A('간편세트(4종)로 정리했어요.'), U('커피는 7종으로 바꾸고 간식도 추가해 주세요')];
+  for (const name of ['간편세트(커피음료 4종)', '베이직세트(커피음료 7종)']) {
+    const r = await run({ messages: msgs, script: [tool('calculate_quote', { ...CALC, items: [{ name, servings: 200 }] }), text('...')] });
+    const calc = r.meta.tools.find((t) => t.name === 'calculate_quote');
+    assert.equal(r.meta.setPickGuard, undefined, name);
+    assert.match(calc.input.items[0].name, /^베이직/, name);
+  }
+});

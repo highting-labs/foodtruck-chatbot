@@ -233,6 +233,7 @@ function setPickCandidates(messages) {
     const byNo = numbered[n] || (pick[2] === '번' && !Object.keys(numbered).length ? listed[n - 1] : null);
     let out;
     if (pick[2] === '번') out = [byNo];
+    else if (pick[2]) out = [byCount];   // "3종"·"3가지"는 가짓수만 — 번호로 읽지 않음(#317 검수)
     else if (byCount && byNo && byCount.name !== byNo.name) out = [];   // "2"가 2종(실속)인지 2번(간편)인지 모름
     else out = [byCount || byNo];
     out = out.filter(Boolean);

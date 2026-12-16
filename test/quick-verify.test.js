@@ -374,3 +374,17 @@ test('#252 GPT 3차: 문자 사용 설정에서 앞서 문자로 알림이 간 �
     assert.equal(b.body.complete, true);
   } finally { delete process.env.LEAD_SMS_ENABLED; }
 });
+
+test('12-16 전수 검수: 첫 화면 "정확한 행사 장소"가 담당자 글·보드 원본·보드 접수 정보에 들어감(입력하지 않으면 줄 없음), 화면도 그 칸을 보냄', async () => {
+  const sub = serverSubtotal(base);
+  const r = await send({ quick: { ...base, address: '서울시 시험구 시험로 1 시험센터 앞', claimedSubtotal: sub } });
+  assert.equal(r.code, 200);
+  assert.match(r.calls.slack[0], /행사 장소: 서울시 시험구 시험로 1 시험센터 앞/);
+  assert.match(r.calls.board[0].p_rows.find((x) => x.role === 'user').content, /행사 장소: 서울시 시험구/);
+  assert.match(JSON.stringify(r.calls.board[0]), /서울시 시험구 시험로 1/);
+  handler._reset();
+  const none = await send({ quick: { ...base, sid: 'quick-test-0002', claimedSubtotal: sub } });
+  assert.doesNotMatch(none.calls.slack[0], /행사 장소:/);
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /const quickInput=\{.*address:\(document\.getElementById\('addr'\)\.value/);
+});

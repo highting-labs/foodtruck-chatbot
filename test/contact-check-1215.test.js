@@ -132,3 +132,90 @@ test('검수: 범위 숫자만 말한 손님에게 번호 다시 받기를 붙�
   assert.ok(!r.reply.includes(PHONE_RECHECK), r.reply);
   assert.ok(r.reply.includes(CONTACT_CLOSING), r.reply);
 });
+
+
+// #310 후속: 실제 금액 인계만 표시. 사진·조건 문의·이미 계산된 금액은 제외.
+test('마지막 멘트 판정: 실제 금액 인계와 단순 정보 질문을 분리', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const reply = '담당자가 확인해서 견적과 함께 안내드릴게요.';
+  const yes = (lastUserText, more = {}) => shouldCloseForQuote({ lastUserText, reply, ...more });
+  for (const t of ['랩핑 비용 얼마예요?', '추가 비용 알려주세요', '견적 부탁드려요', '행사 커피 200잔 준비하려고요', '사진도 보여주시고 비용은 얼마예요?'])
+    assert.equal(yes(t), true, t);
+  for (const t of ['실내 부스 사진 있어요?', '영상 촬영 사례 보여 주세요', '스탠바이미 사진 있나요?', '커피 메뉴 구성 어떻게 되나요?', '가격표 사진 보여 주세요', '행사 커피 200잔 진행 사례 사진 있어요?'])
+    assert.equal(yes(t), false, t);
+  assert.equal(yes('네, 그렇게 부탁드려요', { tools: [{ name: 'calculate_quote', status: 'drink_basis_unconfirmed' }] }), true);
+  assert.equal(yes('네', { calcs: [{ status: 'portion_unconfirmed' }] }), true);
+  assert.equal(yes('얼마예요?', { reply: '담당자가 확인해서 구성 안내드릴게요.' }), false);
+  assert.equal(yes('얼마예요?', { reply: '견적은 아래와 같아요. 담당자가 확인해 드릴게요.' }), false);
+});
+
+test('마지막 멘트 판정: 필수 조건 대기·금액 계산 완료·최소 미달은 인계하지 않음', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const reply = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (more) => shouldCloseForQuote({ lastUserText: '커피 견적 부탁해요', reply, ...more });
+  assert.equal(check({ waiting: true }), false);
+  assert.equal(check({ calcs: [{ status: 'ok', _wait: true }] }), false);
+  assert.equal(check({ calcs: [{ status: 'ok' }] }), false);
+  for (const status of ['unknown_menu', 'below_minimum', 'below_min_servings', 'need_conditions'])
+    assert.equal(check({ tools: [{ name: 'calculate_quote', status }] }), false, status);
+  assert.equal(check({ tools: [{ name: 'calculate_quote', status: 'extra_menu', waitConditions: ['행사 날짜'] }] }), false);
+  for (const ask of ['행사 날짜와 장소를 알려 주세요.', '메뉴와 수량을 먼저 정해 주세요.', '전기 연결이 가능한가요?'])
+    assert.equal(check({ reply: reply + '\n' + ask }), false, ask);
+  assert.equal(check({ reply: reply + '\n**합계**: 1,200,000원' }), false);
+});
+
+test('실제 상담 흐름: 사진 요청에 담당자 확인과 견적이라는 말이 있어도 마지막 멘트는 붙이지 않음', async () => {
+  const r = await run([user('실내 부스 진행 사진 있어요?')], [text('실내 부스 사진은 블로그에서 보실 수 있어요. 담당자가 확인해서 견적과 함께 안내드릴게요.')], { type: 'catering' });
+  assert.ok(!r.reply.includes(CONTACT_CLOSING), r.reply);
+  assert.equal(r.calls.slack.length, 0);
+});
+
+
+test('마지막 멘트 판정: 숫자 목록의 번호 뒤에서 문장이 갈려도 인계로 오인하지 않음', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '금액 얼마예요?', reply });
+  for (const marker of ['1.', '12.', '2)', '-', '·', '•', '*']) {
+    assert.equal(check('안내 사항입니다.\n' + marker + ' ' + handoff), false, marker);
+  }
+  assert.equal(check('안내 사항입니다.\n1. 메뉴 안내\n\n' + handoff), true);
+  assert.equal(check(handoff + '\n2. 행사 날짜를 알려 주세요.'), false);
+});
+
+
+test('마지막 멘트 판정: 질문 머리말과 바로 뒤 조건 목록을 함께 판단(#320)', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '커피 견적 부탁해요', reply });
+  for (const block of [
+    '아래 내용을 알려 주세요.\n1. 세트 종류\n2. 배식 시간',
+    '다음 정보를 말씀해 주세요.\n\n- 행사 날짜\n- 전기',
+    '아래 항목을 선택해 주세요.\n1) 세트 종류',
+  ]) {
+    assert.equal(check(handoff + '\n\n' + block), false, block);
+    assert.equal(check(block + '\n\n' + handoff), false, block);
+  }
+  assert.equal(check('행사 조건을 정리했어요.\n1. 배식 시간: 14시\n2. 전기 가능\n\n' + handoff), true);
+  assert.equal(check('아래 내용을 알려 주세요.\n참고 자료입니다.\n1. 배식 시간: 14시\n\n' + handoff), true);
+  assert.equal(check('아래 내용을 알려 주세요.\n1. 성함\n2. 연락처\n\n' + handoff), true);
+});
+
+
+test('#321 후속: 선택·확인 머리말과 굵은 조건 목록에서도 마지막 멘트 제외', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '커피 견적 부탁해요', reply });
+  for (const block of [
+    '아래 중 골라 주세요.\n1. 세트 종류',
+    '확인 부탁드립니다.\n1. 배식 시간',
+    '아래 내용을 알려 주세요.\n**1. 세트 종류**\n**2. 배식 시간**',
+    '확인 부탁드립니다.\n__1. 행사 날짜__',
+  ]) {
+    assert.equal(check(handoff + '\n\n' + block), false, block);
+    assert.equal(check(block + '\n\n' + handoff), false, block);
+  }
+  assert.equal(check('행사 조건을 정리했어요.\n**1. 배식 시간: 14시**\n\n' + handoff), true);
+  assert.equal(check('확인 부탁드립니다.\n참고 자료입니다.\n1. 배식 시간: 14시\n\n' + handoff), true);
+  assert.equal(check('확인 부탁드립니다.\n1. 성함\n2. 연락처\n\n' + handoff), true);
+  assert.equal(check('아래 중 골라 주세요.\n1. 로고 디자인\n\n' + handoff), true);
+});

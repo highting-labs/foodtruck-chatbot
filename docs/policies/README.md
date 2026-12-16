@@ -12,7 +12,7 @@
 | 계산 기준(기본 시간·최소 주문·큰 행사·부가세·할인 검토) | `src/quote/quote-calc.js` `RULES` | 빠른 견적(브라우저)·챗봇 공용 | 대표 결정이 있을 때만, 결정일을 주석에 |
 | 지역 → 출장비 권역, 행사장 → 도시 | `src/quote/quote-engine.js` `REGION_KEYWORDS`·`VENUE_CITY` | 챗봇 | 근거 자료(실제 행사장 주소)가 있을 때만 추가 |
 | 문의 유형(케이터링·일반판매·렌탈·밥차 등)과 유형별 질문 | `src/inquiry/inquiry.js` | 챗봇 | 일반판매·밥차 비용은 정해진 것이 없어 담당자 확인으로만 |
-| 기업 렌탈 비용·랩핑 비용·문의 기한(12-02 실무 확정) | `src/inquiry/inquiry.js` `WRAP_RENTAL` — 계산하지 않고 안내만 해서 보드 메뉴판 밖, 여기 한 곳 | 챗봇(행사·기업 렌탈 상담) | 실무 결정이 바뀌면 이 값만 고침 |
+| 기업 렌탈 비용(성수기·비수기)·랩핑 비용·출장비 범위·문의 기한(12-02 실무 확정, 12-16 갱신) | `src/inquiry/inquiry.js` `WRAP_RENTAL` — 계산하지 않고 안내만 해서 보드 메뉴판 밖, 여기 한 곳 | 챗봇(행사·기업 렌탈 상담) | 실무 결정이 바뀌면 이 값만 고침 |
 | 트럭 규격·실내 확인 항목 | `src/chat/site-checks.js` `TRUCK_SPEC`·`INDOOR_CHECK` | 챗봇 답·모델 안내·접수 알림 | `src/knowledge/knowledge.js`의 같은 주제 규칙도 함께 |
 | 급건(오늘·내일·모레) 안내 | `src/utils/urgent-event.js` | 챗봇 | 문구 바꾸면 `test/urgent-event.test.js` 같이 |
 | 상담 말투·안내 규칙·FAQ(우천·현수막·장소 허가 등) | `src/knowledge/knowledge.js`(시스템 프롬프트) | 챗봇 | 규칙은 주제별 한 곳에. 금액은 적지 않고 메뉴판을 따르게 |

@@ -10,6 +10,7 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
+const { stripCasePhotos, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoPointers, BRANDING_CASE_MARK, STANBY_CASE_MARK, WRAP_CASE_MARK } = require('./case-photos.js');
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
@@ -145,6 +146,28 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
       reply += '\n\n' + SITE_LINE; meta.siteLine = true;
     }
   }
+  let brandBlock = '';   // 렌탈 말 없이 단독으로 물은 브랜딩 위치·스탠바이미 사진 — 현수막 안내 글 뒤에 붙임(#257 GPT 검수 57376f8: 위치 사진과 현수막 안내 분리)
+  // 실내부스 진행 사례 사진(이슈 #134): 실내부스 비용이 들어간 견적을 처음 보여 줄 때 한 번, 손님이 실내 사례·사진을 보여 달라고 할 때. 모델이 쓴 사진 줄은 뺌
+  {
+    const stripped = stripCasePhotos(reply);
+    if (stripped !== reply) { reply = stripped; meta.casePhotoStrip = true; }
+    const ok = (calcs || []).filter((c) => c && c.status === 'ok').pop();
+    const booth = !!(ok && Number((ok.costs || {}).실내부스) > 0);
+    const prevBot = messages.filter((m) => m.role === 'assistant').map((m) => String(m.content || ''));
+    const block = inqType === 'catering' && !english ? indoorCaseFor({ lastText: lastUserText, prevBot, indoorSaid: booth }) : '';
+    // 사진을 붙이면 '위에 있는 사진'(#257 P3)과, 붙인 사진과 어긋나는 '사진이 없어요'만 뺌(그 밖의 안내는 그대로)
+    if (block) { reply = dropNoMaterial(dropPhotoPointers(reply), block) + '\n\n' + block; meta.indoorCase = true; }
+    // 렌탈 말 없이 단독으로 브랜딩 위치·스탠바이미 사진을 물어도 같은 사진(#257 GPT HOLD S3·S4)
+    brandBlock = inqType === 'catering' && !english ? brandCaseFor({ lastText: lastUserText }) : '';
+    if (brandBlock) {
+      reply = reply.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '').trim();   // 위치 안내 그림은 블록에 들어가니 한 번만
+      reply = dropNoMaterial(dropPhotoPointers(reply, true), brandBlock);
+      if (brandBlock.includes(BRANDING_CASE_MARK)) meta.brandingCase = true;
+      if (brandBlock.includes(STANBY_CASE_MARK)) meta.standbyCase = true;
+      if (brandBlock.includes(WRAP_CASE_MARK)) meta.wrapCase = true;
+    }
+  }
+  const brandLoc = brandBlock.includes(BRANDING_CASE_MARK);
   // 현수막 적용 예시 사진(이슈 #88): 서버가 붙이는 시점을 정함 — 처음 항목별 견적을 보여 줄 때 한 번, 손님이 현수막 디자인·종류를 물을 때.
   // 이미 보여 준 대화에서 수량·시간만 바꾸면 다시 붙이지 않음(모델이 붙였어도 뺌). 케이터링 상담만, 한국어 손님만
   {
@@ -158,16 +181,18 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
     if (stripped !== reply) { reply = stripped; meta.bannerExStrip = true; }
     if (inqType === 'catering' && !english && (asked || (firstQuote && !hadEx))) {
       reply = reply.replace(/\n*!\[[^\]]*\]\((?:\/images\/banners)?\/banner-guide-chat\.jpg\)/g, '');   // 처음 견적에는 위치 그림 대신 적용 예시(겹쳐 보이지 않게)
-      // 손님이 현수막을 물으면 무료 제공 / 추가 제작 / 견적서 발행 정보로 나눈 안내를 사진 위에(12-02 챗봇 강화). 무료 여부는 실제 견적 결과대로
+      // 손님이 현수막을 물으면 무료 제공 / 추가 제작 / 견적서 발행 정보로 나눈 안내를 사진 위에(12-02 챗봇 강화). 무료 여부는 실제 견적 결과대로 — 브랜딩 위치 사진을 붙일 때도 그대로
       if (asked) {
         const free = sideFreeFrom(calcs, messages);
         reply = reply.split('\n').filter((l) => !/^상단·중앙 현수막은 기본으로 들어가요\(서비스\)\.?$/.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         reply += '\n\n' + bannerGuide({ print: ((await getMenuData()).fees || {}).print, free, askInfo: !leadKind && !/연락처|성함/.test(reply) });   // 이미 연락처를 묻는 답(연락처 카드 단계)이면 발행 정보 칸은 빼서 두 번 묻지 않게
         meta.bannerGuide = free === null ? 'no_quote' : free ? 'free' : 'paid';
       }
-      reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote';
+      // 위치 사진을 붙이는 답에는 디자인 예시 사진(4장)만 생략 — 위치 그림과 겹쳐 보이지 않게(GPT 검수 57376f8). 처음 견적이면 다음 견적 때 예시가 나감
+      if (!brandLoc) { reply += '\n\n' + BANNER_EX_BLOCK; meta.bannerEx = asked ? 'asked' : 'first_quote'; }
     }
   }
+  if (brandBlock) reply = reply + '\n\n' + brandBlock;
   if (leadKind && lstate !== 'delivered' && !english) { const fx = fixDeliveredClaim(reply); if (fx !== reply) { reply = fx; meta.deliveredClaimGuard = true; } }   // 알림이 안 갔는데 모델이 '담당자에게 전달했어요'라고 쓴 문장(5차 검수: 실제 전달 여부와 손님 답 일치)
   // 이번 답에서 접수(알림)를 하지 않았는데 모델이 "담당자에게 전달했어요"라고 씀 — 실제로 간 알림이 없으므로 그 문장을 뺌(6차 검수: 급건 현수막 문의에 '전달했어요'만 있고 알림 없음)
   if (!leadKind && !english && new RegExp(DELIVERED_CLAIM.source).test(reply)) {
