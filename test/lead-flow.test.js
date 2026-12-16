@@ -424,7 +424,7 @@ test('배식 시간: 답에 끝 시각이 없으면 범위 줄을 붙이고, 접
     script: [tool('calculate_quote', Object.assign({}, BASIC200, { startTime: '14:00' })), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', menu: '베이직세트 200잔', serveTime: '14:00' }),
       text('14시 시작으로 견적 드려요.\n- 베이직세트 3,500원 × 200잔 — 700,000원\n**합계 800,000원** (확정 전 예상 금액)')],
   });
-  assert.match(r.reply, /\*\*합계 800,000원\*\*[^\n]*\n배식 14:00~17:00 \(기본 제공 3시간\)/);
+  assert.match(r.reply, /\*\*합계 800,000원\*\*[^\n]*\n(?:※ 부가세 별도\(10%\)예요\.\n)?배식 14:00~17:00 \(기본 제공 3시간\)/);
   assert.match(r.calls.sms[0], /날짜·시간: 14:00~17:00/);
   assert.equal(r.leads[0].input.serveTime, '14:00~17:00');
   const ok = await run({
