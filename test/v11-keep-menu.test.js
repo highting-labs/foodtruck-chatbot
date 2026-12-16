@@ -136,3 +136,10 @@ test('v11 독립 검수: 문장으로 이어진 문단의 새 질문은 남김',
   const h = [A('행사 목적, 장소, 홍보하실 제품을 알려 주세요.')];
   assert.equal(dropRepeatedAsk('행사 장소와 제품, 목적 알려 주세요. 전기는 되나요?', h), '전기는 되나요?');
 });
+
+test('v11 최종 회귀 C: 표 없는 비교에서 모델이 쓴 음료 목록을 다른 구성 카드에 붙이지 않음', async () => {
+  const r = await run({ messages: CMP_MSGS, script: [calc([{ name: SET4, servings: 300 }]), calc([{ name: BASIC7, servings: 300 }]), text('두 구성 비교예요.\n└ 아메리카노·애플캐모마일·유자차·핫초코\n간편세트가 60,000원 낮아요.')] });
+  assert.doesNotMatch(r.reply, /^└ 아메리카노·애플캐모마일·유자차·핫초코$/m, r.reply);
+  assert.match(r.reply, /간편세트[^\n]*990,000원/, r.reply);
+  assert.match(r.reply, /베이직세트[^\n]*1,050,000원/, r.reply);
+});

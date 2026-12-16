@@ -33,10 +33,15 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
       && (names(c) !== names(quote) || amounts(reply).includes(c.subtotal)));
     if (others.length) {
     const own = (line) => others.some((c) => c.items.some((it) => line.includes(it.name.split('(')[0].trim()))) && /\d[\d,]*\s*(?:원|KRW)/i.test(line) && !quote.items.some((it) => line.includes(it.name.split('(')[0].trim()));
-    const main = withQuoteDetails(reply.split('\n').filter((l) => !own(l)).join('\n'), [quote], english, lastUserText);
+    // 모델이 쓴 음료 목록(└ 줄)은 어느 구성 것인지 알 수 없어 빼고, 구성마다 서버 계산의 구성 내용을 붙임(간편 음료 목록이 베이직 카드 아래 붙던 일 — 실제 모델 재회귀 C)
+    const spec = (c) => { const d = quoteSpec(c, { customer: true, english }); const add = c.items.filter((it) => it.contents).map((it) => `└ ${english ? 'Standard selection' : '기본 구성'}: ${it.contents}`); d.splice(c.items.length, 0, ...add); return d; };
+    const body = reply.split('\n').filter((l) => !own(l) && !/^\s*└/.test(l)).join('\n');
+    const main0 = withQuoteDetails(body, [quote], english, lastUserText);
+    const mainSpec = quoteSpec(quote, { customer: true, english });
+    const main = main0.includes(mainSpec.join('\n')) ? main0.replace(mainSpec.join('\n'), spec(quote).join('\n')) : main0;
     const first = quoteSpec(quote, { customer: true, english })[0];
     const at = main.indexOf(first);
-    const blocks = others.map((c) => quoteSpec(c, { customer: true, english }).join('\n')).join('\n\n') + '\n\n';
+    const blocks = others.map((c) => spec(c).join('\n')).join('\n\n') + '\n\n';
     return at < 0 ? main + '\n\n' + blocks.trim() : main.slice(0, at) + blocks + main.slice(at);
     }
   }
