@@ -33,11 +33,15 @@ function shouldCloseForQuote({ lastUserText, reply, calcs = [], tools = [], wait
   // 질문과 바로 이어진 목록만 묶으며 일반 견적 요약 목록까지 질문으로 보지 않는다.
   const lines = String(reply || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
   const listItem = /^(?:[-·•*]|\d+[.)])\s+/;
+  const normalizeListLine = (line) => line.replace(/^(?:\*\*|__)(?=\d+[.)]\s|[-·•*]\s)/, '');
+  const isListItem = (line) => listItem.test(normalizeListLine(line));
   const listAsk = /(?:아래|다음|항목|내용|사항|정보)/;
-  const explicitAsk = /(?:알려|말씀해|정해|선택해)\s*주/;
+  const explicitAsk = /(?:알려|말씀해|정해|선택해|골라)\s*주|확인\s*부탁/;
+  const standaloneAsk = /^확인\s*부탁(?:드립니다|드려요|해\s*요|해\s*주세요)?[.!?:：\s]*$/;
   for (let i = 0; i < lines.length; i++) {
-    if (listItem.test(lines[i]) || !listAsk.test(lines[i]) || !explicitAsk.test(lines[i])) continue;
-    for (let j = i + 1; j < lines.length && listItem.test(lines[j]); j++) {
+    const heading = lines[i].replace(/^\*\*|\*\*$/g, '').trim();
+    if (isListItem(lines[i]) || !((listAsk.test(heading) && explicitAsk.test(heading)) || standaloneAsk.test(heading))) continue;
+    for (let j = i + 1; j < lines.length && isListItem(lines[j]); j++) {
       if (field.test(lines[j]) || /세트\s*종류/.test(lines[j])) return false;
     }
   }
