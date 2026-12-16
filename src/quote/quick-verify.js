@@ -62,9 +62,10 @@ function readQuick(q, data) {
     offMenu: str(raw.offMenu, 500),
   };
   const inquiry = str(raw.inquiry, 1000);
+  const address = str(raw.address, 200);   // 첫 화면 '정확한 행사 장소'(12-16 전수 검수: 입력해도 전달되지 않던 칸)
   const claimed = raw.claimedSubtotal == null ? null : Number(raw.claimedSubtotal);
   const rawItems = list.slice(0, 10).map((it) => `${str(it && it.name, 80)} ${str(it && it.qty, 10)}인분`);   // 검증 실패 때 담당자가 볼 손님 선택(원문)
-  return { kind, sid, contact, input, inquiry, rawItems, claimed: Number.isFinite(claimed) ? claimed : null, problems, contactProblems };
+  return { kind, sid, contact, input, inquiry, address, rawItems, claimed: Number.isFinite(claimed) ? claimed : null, problems, contactProblems };
 }
 
 // 메뉴판이 최신인지: 저장본(snapshot)이거나, 조회 실패로 5분 캐시보다 오래된 이전 값을 쓰면 최신 아님
@@ -151,7 +152,7 @@ function buildRecord(v, { retry = false } = {}) {
   const i = v.input || {};
   if (i.offMenu) raw.push(`메뉴판외 요청: ${i.offMenu}`);
   if (v.inquiry) raw.push(`문의사항: ${v.inquiry}`);
-  const cond = [`지역: ${i.region || '미정'}${i.loc ? ' / 장소 ' + i.loc : ''}`, `배식시간: ${v.input ? timeText(v) : '미정'}`, `전기: ${i.elecOk === false ? '지원 불가 (자가발전기 사용)' : i.elecKnown === false ? '미확인' : '지원 가능'}`];
+  const cond = [`지역: ${i.region || '미정'}${i.loc ? ' / 장소 ' + i.loc : ''}`, ...(v.address ? [`행사 장소: ${v.address}`] : []), `배식시간: ${v.input ? timeText(v) : '미정'}`, `전기: ${i.elecOk === false ? '지원 불가 (자가발전기 사용)' : i.elecKnown === false ? '미확인' : '지원 가능'}`];
   const menuText = (v.calc ? v.calc.items.map((m) => `${m.label} ${m.qty}인분`) : []).join(', ');
   if (!v.calc && v.rawItems && v.rawItems.length) raw.unshift(`고른 메뉴: ${v.rawItems.join(', ')}`);
   let lines, amount = '', quote = null;
@@ -190,7 +191,7 @@ function buildRecord(v, { retry = false } = {}) {
   return {
     text: lines.join('\n'),
     sheet: { source: '선택형폼', contactName: v.contact.name, phone: v.contact.phone, region: i.region || '', menu: menuText, quote: amount, datetime: v.input ? timeText(v) : '', note },
-    board: { lead: { contactName: v.contact.name, phone: v.contact.phone, region: i.region || '', venueStatus: i.loc || '', serveTime: v.input && hours(v) > 0 ? `${String(i.startH).padStart(2, '0')}:00~${String(i.endH).padStart(2, '0')}:00` : '', menu: menuText, quote: amount, note },
+    board: { lead: { contactName: v.contact.name, phone: v.contact.phone, region: i.region || '', venueStatus: i.loc || '', address: v.address || '', serveTime: v.input && hours(v) > 0 ? `${String(i.startH).padStart(2, '0')}:00~${String(i.endH).padStart(2, '0')}:00` : '', menu: menuText, quote: amount, note },
       quote, reply: quote ? `간편 견적 서버 계산 금액: ${amount}` : `간편 견적: ${amount}` },
   };
 }
