@@ -36,3 +36,27 @@ test('금액이 있는 답은 캐러셀도 작은 모양, 사진 없는 답은 �
   const plain = render('안녕하세요.\n\n날짜를 알려 주세요.');
   assert.doesNotMatch(plain, /q-car|q-pics/);
 });
+
+test('v11 견적 비교 표: 빈 헤더와 여러 행을 스크롤 가능한 HTML 표로 렌더링', () => {
+  const out = render('두 세트를 비교해 드릴게요.\n| | 간편세트(4종) | 베이직세트(7종) |\n|---|---|---|\n| 1잔 가격 | A | B |\n| 구성 | 4종 | 7종 |\n인원을 알려 주세요.');
+  assert.match(out, /<div class="q-table"[^>]*><table><thead><tr><th[^>]*><\/th><th[^>]*>간편세트\(4종\)<\/th><th[^>]*>베이직세트\(7종\)<\/th><\/tr><\/thead>/);
+  assert.match(out, /<tbody><tr><td[^>]*>1잔 가격<\/td><td[^>]*>A<\/td><td[^>]*>B<\/td><\/tr><tr><td[^>]*>구성<\/td><td[^>]*>4종<\/td><td[^>]*>7종<\/td><\/tr><\/tbody><\/table><\/div>/);
+  assert.ok(out.indexOf('두 세트를 비교해 드릴게요.') < out.indexOf('<table>'));
+  assert.ok(out.indexOf('</table>') < out.indexOf('인원을 알려 주세요.'));
+  assert.match(html, /\.q-table\s*\{[^}]*overflow-x\s*:\s*auto/);
+});
+
+test('v11 표 셀: 바깥 파이프 생략, 정렬, 이스케이프된 파이프와 HTML 이스케이프 처리', () => {
+  const out = render('항목 | **내용**\n:--- | ---:\nA \\| B | <b title="a&b">글자</b>');
+  assert.match(out, /<th[^>]*text-align:right[^>]*><strong>내용<\/strong><\/th>/);
+  assert.match(out, /<td[^>]*>A \| B<\/td>/);
+  assert.match(out, /&lt;b title=&quot;a&amp;b&quot;&gt;글자&lt;\/b&gt;/);
+  assert.doesNotMatch(out, /<b title=/);
+});
+
+test('v11 표가 아닌 파이프 문장과 헤더에 맞지 않는 구분 행은 일반 텍스트로 표시', () => {
+  const out = render('메뉴 A | 메뉴 B\n\n| 항목 | 내용 |\n| --- |\n| 수량 | 4잔 |');
+  assert.doesNotMatch(out, /<table>/);
+  assert.match(out, /메뉴 A \| 메뉴 B/);
+  assert.match(out, /\| 항목 \| 내용 \|/);
+});
