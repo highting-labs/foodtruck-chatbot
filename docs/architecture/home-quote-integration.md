@@ -73,43 +73,62 @@
   - 맞지 않는 이름은 "담당자 확인" 표시
 - 수량은 손님이 입력. 금액은 서버 계산만 씀
 
-## 4. 데이터 계약 초안 (보드 세션 검토 필요)
+## 4. 데이터 계약 초안 v0.2 (12-16 보드 검토 반영)
 원칙
 - `chat_logs`는 원문 그대로 **추가만** 함(지우거나 고치지 않음). 대화 내역의 원본
-- 쓰기는 챗봇 서버가 키를 확인하는 SECURITY DEFINER RPC로만 함. 브라우저가 직접 쓰지 않음
-- 기존 `chat_status` 3행과 "[시험]" 표시 규칙(dropped + memo "[시험]")은 보존
+- **상태의 원본은 `chat_cases` 하나**
+  - 옛 `chat_status`는 한 번에 옮긴 뒤 읽기 전용으로 남겨 둠(지우지 않음)
+  - 호환 뷰는 쓰지 않음: 뷰는 `on conflict` 삽입과 `for update` 잠금이 그대로 동작하지 않음
+- 쓰기는 RPC로만 함
+  - 챗봇 서버용: 키를 확인하는 SECURITY DEFINER
+  - 직원용: `auth.uid()` 기록
+  - 새 표의 RLS는 SELECT만 `can_view_chat()`. 지금 `chat_status`의 "직원 누구나 쓰기(ALL)" 정책은 새 표에 두지 않음
+- 기존 `chat_status` 3행과 "[시험]" 표시 규칙(dropped + memo "[시험]")은 그대로 옮김
+- 옮길 때 `session_id`가 `quick-`로 시작하면 `kind='quick'`, 아니면 `'chat'`
 
 새 표(이름은 초안)
 1. `chat_cases`: 상담 한 건의 **현재 상태**(게시글 1개)
-   - `case_id uuid pk`
-   - `kind` 'quick'|'chat'
-   - `status` new/done/dropped
-   - `rev int`, `change_pending bool`, `reopened_at`, `reopen_count`
-   - `handled_by`, `handled_at`, `event_id`
-   - `latest`(jsonb: 최신 견적 요약·고객·행사 정보), `created_at`, `updated_at`
-   - 기존 `chat_status`는 호환 뷰로 두거나 한 번에 옮김(보드 결정)
-2. `chat_case_sessions(case_id, session_id)`: 한 상담에 대화 세션 여러 개 연결
+   - `case_id uuid pk`, `kind` 'quick'|'chat', `status` new/done/dropped(CHECK)
+   - `rev int`, `latest_rev_seen int`(직원이 "변경 확인"한 rev), `change_pending`
+     - `change_pending`은 `rev > latest_rev_seen`에서 나오는 값
+   - `reopened_at`, `reopen_count`
+   - `handled_by`, `handled_at`, `event_id`, `memo`
+   - `candidate_of uuid[]`: 같은 손님 후보 표시(§5-3)
+   - `latest` jsonb: **정해진 키만**(메뉴·수량·행사일·지역·합계·검증 상태). 대화 원문·메모 같은 비정형 개인정보는 넣지 않음
+   - `created_at`, `updated_at`
+2. `chat_case_sessions(case_id, session_id unique)`: 한 상담에 대화 세션 여러 개 연결
    - 다른 날·다른 기기로 다시 들어와도 같은 상담으로 묶기 위함
 3. `chat_case_revisions`: **변경마다 한 줄, 지우지 않음**
    - `case_id`, `rev`, `kind` new|change|proceed
    - 요청 요약, 견적 스냅샷, 검증 결과, 출처 `session_id`, `payload_hash`, `created_at`
-   - 같은 `payload_hash` 재전송은 새 줄·새 알림 없음
+   - `unique(case_id, rev)`, `unique(case_id, payload_hash)` → 같은 내용 재전송은 새 줄·새 알림 없음
 
-RPC
-- `chat_case_submit(p_key, p_session_id, p_case_ref, p_kind, p_payload, p_hash)` → `{case_id, rev, reopened, duplicate}`
-  - 같은 상담 판정은 챗봇 서버가 하고 결과 `case_ref`로 넘김(§5)
-  - 상담이 완료(`done`)면 조건부 갱신으로 `status='new'`, `change_pending=true`, `reopened_at`, `reopen_count+1`
+RPC (모두 `chat_cases` 행을 `for update`로 잠근 안에서 처리)
+- `chat_case_submit(p_key, p_session_id, p_case_ref, p_kind, p_payload, p_hash)` → `{case_id, rev, reopened, duplicate}` (챗봇 서버)
+  - 같은 상담 판정은 챗봇 서버가 하고 결과를 `case_ref`로 넘김(§5)
+  - 잠금 안에서 rev를 하나 올리고 이력 한 줄을 추가함
+  - 상담이 완료(`done`)면 `status='new'`, `reopened_at`, `reopen_count+1`
     - 처리자·행사 연결은 지우지 않음
-    - 직원이 행사 만들기를 하는 순간과 겹치지 않게 현재 상태·`updated_at`을 확인한 뒤 바꿈
-  - memo가 "[시험]"으로 시작하는 상담은 되돌리지 않음
-- 직원 확인: 보드가 `change_pending=false`로 바꿈(상세에서 "변경 확인" 버튼)
+    - "[시험]" memo 상담은 되돌리지 않음
+- `chat_case_make_event(case_id, …)`: 옛 `chat_make_event`를 대신함(직원)
+  - 재오픈과 같은 행을 잠가서 경합을 막음
+  - 이미 행사가 있으면(`had_event`) "새 행사 만들기" 대신 "연결된 행사와 비교·수정"으로 안내함
+  - 옛 함수는 전환 기간에만 남김
+- `chat_case_set_status(case_id, status)`(직원): 처리 완료·진행 안 함
+- `chat_case_ack(case_id, p_rev)`(직원): `latest_rev_seen = p_rev`
+  - **`rev = p_rev`일 때만** 바꿈 → 확인 버튼과 새 변경이 겹쳐도 새 변경을 놓치지 않음
 
 알림
 - 문자는 지금처럼 챗봇 서버만 보냄
-- `staff_notices.event_key = case_id:rev`, `lead_kind='change'`로 재시도해도 한 번만 감
-- 짧은 시간에 연속으로 바뀌면 한 번만 알림(묶음 간격은 결정 필요, 제안 5분)
+- `staff_notices`
+  - `notice_key = case_id:rev`, `lead_kind='change'`(제약에 이미 있음)
+  - 재시도해도 같은 키라 한 번만 감
+- 연속 변경 묶음(제안 5분)
+  - 키는 **묶음의 첫 rev**로 함. 재시도 때 같은 키가 나오도록
+  - 문자 내용은 보낼 때의 최신 rev 기준
+- `source` 제약은 지금 'chat'·'quick'뿐임. 홈페이지 경로를 새 값으로 구분하려면 제약을 바꿔야 함(보드)
 - 재오픈된 상담은 문자에 "처리 완료였던 상담의 변경 요청"을 표시
-- 보드 `ops_lead_fail_claim`이 `staff_notices`를 읽으므로 영향 확인 필요(보드)
+- `ops_lead_fail_claim`은 계약 변경 없이 변경 알림 실패도 함께 잡음(보드 확인). 경보 문구는 "접수·변경 알림"으로
 
 매니저 화면 자동 갱신
 - 상세가 열려 있고 탭이 보일 때만 5~10초마다, 마지막 `created_at` 이후만 조회
@@ -132,7 +151,7 @@ RPC
 - 새 기능은 새 파일에 둠: `src/case/*`, `api/case-*.js`, (선택) 대화창 스크립트
   - `index.html`, `api/chat.js`, `api/notify.js`에는 연결 줄만 추가
 - 기존 화면(`/`)은 그대로 둬서, 통합 중에도 지금 운영 챗봇이 계속 동작
-- 보드: `feat/wanted-redesign`(#33)이 `js/chatlog.js`를 크게 바꿈 → 순서 조율 필요(보드 세션)
+- 보드: `feat/wanted-redesign`(#33)은 11-17 이후 멈춘 draft이고 `chatlog.js` 변경은 약 ±32줄 → 4단계를 먼저 하고 #33은 나중에 맞춤(보드 권고, §7-10)
 - 홈페이지: `layouts/fth/layout.html`은 수정이 잦음 → 새 화면은 새 파일로, 레이아웃에는 링크·include만
 
 ## 7. 사용자 결정 필요
@@ -147,15 +166,16 @@ RPC
 7. 홈페이지에 넣는 방식: 홈페이지 화면 + 챗봇 API(제안, 홈페이지 세션 권고) / iframe
 8. 지금 홈페이지가 보내는 **접수 메일**을 계속 받을지. 챗봇 접수는 지금 담당자 문자만 보냄. 메일이 필요하면 챗봇 서버에 추가해야 함
 9. 전환 기간에 옛 3분견적·간단 문의 폼을 대체 경로로 얼마나 살려 둘지. 제안: 새 화면 공개 뒤 1~2주
+10. 보드 전면 디자인 개편 draft(#33, 11-17 이후 멈춤)를 계속 살릴지
 
 ## 8. 개발 계획 (상용화 12-18과 출시 직후 안정화 뒤 시작)
 | 단계 | 내용 | 담당 | 끝 기준 |
 |---|---|---|---|
 | 0 설계 (12-16~) | 이 문서·프로토타입, 홈페이지·보드 협의, §7 결정 | 챗봇_메인 | 결정 7개 확정, 계약 v1 보드·홈페이지 동의 |
-| 1 데이터 | 상담·이력 표, RPC, 시험 DB 적용, 기존 `chat_status` 옮기기 계획 | 보드 세션 | 시험 DB 적용, 되돌리기 SQL 준비 |
+| 1 데이터 | 상담·이력 표, RPC 4개, 기존 `chat_status` 3행 이관(옛 표 읽기 전용) | 보드 세션 | 시험 DB 적용, 되돌리기 SQL 준비 |
 | 2 챗봇 서버 | `chat_case_submit` 호출, 같은 상담 판정, 변경 알림 키·묶음, "변경하기" 링크 | 챗봇(Claude) | 오프라인 시험 통과, 시험 DB 왕복 확인 |
 | 3 챗봇 API | 홈페이지 출처 CORS, 메뉴 이름→ID 맞춤 API, 금액 미리보기 API, (선택) 대화창 스크립트 | 챗봇(Codex 병렬 + Claude 검수) | 오프라인 시험, 금액은 서버 계산만 |
-| 4 매니저 화면 | 두 탭, 변경 요청 표시·재오픈·변경 확인, 상세 자동 갱신 | 보드 세션 | 시험 DB로 시나리오 6개 확인 |
+| 4 매니저 화면 | 두 탭, 변경 요청 표시·재오픈·변경 확인, 행사 연결 상담의 \"비교·수정\" 안내, 상세 자동 갱신 (1단계 RPC와 함께 반영) | 보드 세션 | 시험 DB로 시나리오 6개 확인 |
 | 5 홈페이지 | 3분견적 위저드를 간편견적 항목·챗봇 API 제출로 바꿈, 대화상담 화면, 메뉴 담기 연결(이름→메뉴 ID), CTA 교체, #159·#161 정리 뒤 시작 | 홈페이지 세션 | 시험 서버 확인 |
 | 6 검증 | persona-test(손님·영업 담당·신입), team-review 전체, 시험장 실제 모델 대화, 실무자 확인 | 챗봇_메인·테스터 | 금액·접수·이력 오류 0 |
 | 7 전환 | 새 화면 공개 → 같이 운영(옛 폼 유지) → 링크 교체 → 옛 게시판 접수 끔(데이터 보존) | 각 세션, 사용자 승인 | 접수 끊김 없음, 되돌리기 가능 |
