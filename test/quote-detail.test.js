@@ -908,3 +908,19 @@ test('12-16 무결성: 변경 요청(재계산 있음)·비교 견적은 이번 
   const now = Date.now; Date.now = () => Date.UTC(2026, 11, 3, 3);   // run()과 같은 시각에서 열기(봉인 유효 기간 7일)
   try { assert.deepEqual(openChatState(change.state, 'test-184-details').cond.items.map((i) => i.servings), [300]); } finally { Date.now = now; }
 });
+
+test('v11 C: 한 턴에 두 구성을 비교한 뒤 "간편세트로 진행"이면 간편으로 전달(마지막 계산인 베이직이 아님), 이름이 없으면 확인 질문', async () => {
+  const start = user('용인에서 간편세트 커피 300잔, 12월 24일 12시~15시, 전기 가능해요. ' + PHONE);
+  const cs = (name) => calculate({ items: [MENU(name, 300)], region: '용인', startTime: '12:00' });
+  const first = await run([start], [cs(V9_MENU), lead(), text('예상 견적이에요.')]);
+  const h = [start, bot(first.reply), user('두 세트 비교해주세요.')];
+  const cmp = await run(h, [cs(V9_MENU), cs('베이직세트(커피음료 7종)'), text('두 구성 비교예요.')], first.state);
+  assert.match(cmp.reply, /1,090,000/); assert.match(cmp.reply, /1,150,000/);
+  const go = await run([...h, bot(cmp.reply), user('간편세트로 진행할게요.')], [lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
+  assert.equal(go.calls.slack.length, 1);
+  assert.match(go.calls.slack[0], /간편세트/);
+  assert.doesNotMatch(go.calls.slack[0], /베이직세트/);
+  assert.equal(go.tools.find((t) => t.name === 'submit_lead').fields.computed.subtotal, 1090000);
+  const vague = await run([...h, bot(cmp.reply), user('그걸로 진행해 주세요.')], [lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
+  assert.equal(vague.calls.slack.length + vague.calls.sheet.length, 0, '어느 구성인지 모르면 전달하지 않음');
+});

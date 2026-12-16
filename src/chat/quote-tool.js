@@ -179,6 +179,27 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
       meta.milkSetRevert = { from: it.name, to: from.name };
       return Object.assign({}, it, { name: from.name });
     }); }
+  // v11 실제 모델 회귀: 손님이 빼 달라고 하지 않은 메뉴를 모델이 다시 계산할 때 빠뜨림(어묵 1ea를 "메뉴판 밖"으로 오해 → 접수 합계 730,000원).
+  // 직전 유효 견적의 메뉴가 그냥 빠지고(바꿔 넣은 메뉴 없음) 손님 말에 그 메뉴를 빼는 말이 없으면 계산하지 않고 다시 부르게 함(한 턴에 한 번)
+  {
+    const base = (n) => String(n || '').replace(/\(.*$/, '').replace(/\s+/g, '');
+    const prevItems = ((inState.cond && inState.cond.items) || []).filter((it) => !isSet(it.name));
+    const nowBases = new Set((cin.items || []).map((it) => base(it.name)));
+    const dropped = prevItems.filter((it) => !nowBases.has(base(it.name)));
+    const swapped = (cin.items || []).some((it) => !isSet(it.name) && !prevItems.some((p) => base(p.name) === base(it.name)));
+    // 손님이 뺐을 수 있는 말이면 막지 않음(모호하면 막지 않는 쪽 — 독립 검수): 그 메뉴를 빼는 말이 대화에 있거나,
+    // 마지막 말에 빼기·줄이기 표현 또는 새로 주문을 다시 말한 수량("간편세트 300잔 견적 다시")이 있으면 그대로 계산
+    const REMOVE = /빼|뺄|제외|취소|없이|말고|대신|안\s?(?:해|할|하|넣|먹|시키)|않|빠지|빠져|넣지|필요\s?없|됐어|됐습|안\s?돼|remove|without|drop|skip|cancel|no\s+\w+/i;
+    const keysOf = (b) => { const k = b.replace(/^(미니|컵|왕|수제|일반|옛날|감자|후라이드)/, ''); return [...new Set([k.slice(0, 3), k.slice(-3), k.slice(0, 2)].filter((x) => x.length >= 2))]; };
+    const said = (b) => allUserTexts.some((t) => keysOf(b).some((k) => { const i = String(t).indexOf(k); return i >= 0 && REMOVE.test(String(t).slice(Math.max(0, i - 15), i + k.length + 20)); }));
+    const lastText = String((lastUser && lastUser.content) || '');
+    const only = /만\s*(으로|로|해|할|하|진행|주문|$)/.test(lastText) || REMOVE.test(lastText) || /\d[\d,]*\s*(?:잔|인분|명|servings|cups)/i.test(lastText);
+    const lost = dropped.filter((it) => !said(base(it.name)));
+    if (!english && lost.length && !swapped && !only && (cin.items || []).length && !meta.keepMenuGuard) {
+      meta.keepMenuGuard = lost.map((it) => it.name);
+      return { type: 'tool_result', tool_use_id: tu.id, content: `[봇에게] 직전 견적에 있던 ${lost.map((it) => `${it.name} ${it.servings}인분`).join(', ')}이(가) 이번 계산에서 빠졌어요. 손님 말에서 이 메뉴를 빼는 말은 찾지 못했습니다. 손님이 빼려는 뜻이 아니었다면 메뉴판의 원래 이름과 같은 인분으로 넣어서 calculate_quote를 다시 부르세요(제공 개수는 서버가 손님 말로 다시 계산합니다). 빼려는 뜻이 분명하면 지금 입력 그대로 다시 부르면 됩니다. 메뉴판에 있는 메뉴의 개수 조절은 추가 요청 메뉴가 아닙니다.` };
+    }
+  }
   // 모델이 아닌 실제 사용자 발화로 제공 개수를 판정(모델 입력 userTexts 무시).
   out = await calculateQuote({ ...cin, userTexts: allUserTexts });
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)

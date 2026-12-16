@@ -264,3 +264,11 @@ test('v11 독립 검수: 기업 행사 차량 렌탈 규칙은 좁게 — 음식
   for (const t of ['기업 행사로 푸드트럭 차량만 렌탈하고 싶어요.', '브랜드 행사에 트럭 렌탈 문의드려요']) assert.equal(POPUP_RENTAL(t), true, t);
   for (const t of ['행사에 트럭만 빌려 쓰려고 하는데 컵홀더 스티커도 가능할까요?', 'We want to rent just the truck for an event, can we get cup-holder stickers too?', '회사 행사에 푸드트럭 대여해서 커피 200잔 제공하고 싶어요.', '친구 결혼식 행사에 트럭만 빌리고 싶어요', '기업 행사용 트럭 제작하고 싶은데 차량 대여 비용은요?', '회사 행사인데 차량 대여가 아니라 케이터링이에요']) assert.equal(POPUP_RENTAL(t), false, t);
 });
+
+test('v11 최종 회귀 D: 렌탈 상담 전체 흐름에서 앞 답에 물은 장소·제품·설비 질문을 다시 붙이지 않음', async () => {
+  const q1 = '7월은 성수기라 1,000,000원부터예요. 행사 장소는 어디인지, 홍보하실 제품은 무엇인지, 차량에 필요한 집기나 설비가 있는지 알려 주시면 맞춰서 안내해 드릴게요.';
+  const messages = [U('기업 행사로 푸드트럭 차량만 렌탈하고 싶어요.'), { role: 'assistant', content: q1 }, U('10월에는요?')];
+  const r = await run({ messages, state: { type: 'rental_event' }, script: [text('10월은 비수기라 600,000원부터예요. 행사 장소와 홍보하실 제품, 차량에 필요한 집기나 설비를 알려 주시면 더 정확히 안내드릴게요.')] });
+  assert.match(r.reply, /600,000원/, r.reply);
+  assert.doesNotMatch(r.reply, /홍보하실 제품/, r.reply);
+});

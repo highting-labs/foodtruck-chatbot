@@ -21,6 +21,36 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
   const quote = calcs[calcs.length - 1];
   // 조건 확인·연락처 카드·대략 금액은 기존 도구 결과와 노출 범위를 그대로 둔다.
   if (!quote || quote.status !== 'ok' || quote._gate || !quote.items?.length) return reply;
+  // v11 비교 견적: 이번 답에서 두 구성 이상을 계산하고 모델이 비교 표를 썼으면 표를 그대로 둠 — 마지막 견적 명세로 바꾸면
+  // 표의 가격 줄이 지워지고 마지막 구성 카드 하나만 남던 일(실제 모델 재회귀 C). 표의 금액은 앞 단계의 금액 막음이 이번 계산 결과로만 남김
+  const okCalcs = calcs.filter((c) => c && c.status === 'ok' && !c._gate && c.items?.length);
+  if (new Set(okCalcs.map((c) => c.subtotal)).size >= 2) {
+    if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m.test(reply)) return picsAfterTotal(reply);
+    // 표 없이 쓴 비교: 앞 구성의 명세를 서버 값으로 마지막 구성 명세 위에 함께 보임(앞 구성 줄이 빠지고 카드 하나만 남지 않게)
+    // 비교는 메뉴 구성이 다른 계산만(같은 메뉴를 인분만 바꿔 다시 부른 재계산은 마지막 것만 — 독립 검수), 구성이 같아도 답이 그 합계를 말했으면 비교로 봄
+    const names = (c) => c.items.map((it) => it.name).sort().join('|');
+    const others = okCalcs.filter((c, i) => c.subtotal !== quote.subtotal && okCalcs.findLastIndex((d) => d.subtotal === c.subtotal) === i
+      && (names(c) !== names(quote) || amounts(reply).includes(c.subtotal)));
+    if (others.length) {
+    const own = (line) => others.some((c) => c.items.some((it) => line.includes(it.name.split('(')[0].trim()))) && /\d[\d,]*\s*(?:원|KRW)/i.test(line) && !quote.items.some((it) => line.includes(it.name.split('(')[0].trim()));
+    // 모델이 쓴 음료 목록(└ 줄)은 어느 구성 것인지 알 수 없어 빼고, 구성마다 서버 계산의 구성 내용을 붙임(간편 음료 목록이 베이직 카드 아래 붙던 일 — 실제 모델 재회귀 C)
+    // 손님이 음료를 바꾼 구성(희망 구성·우유 음료 업그레이드)은 기본 구성 대신 희망 구성만(독립 검수: 바꾼 손님에게 '기본 구성'이 나가던 일)
+    const extra = (c) => c.drinkWish ? [`${english ? 'Requested selection' : '희망 구성'}: ${c.drinkWish}`]
+      : (c._input && Array.isArray(c._input.milkDrinks) && c._input.milkDrinks.length) ? []
+      : c.items.filter((it) => it.contents).map((it) => `└ ${english ? 'Standard selection' : '기본 구성'}: ${it.contents}`);
+    const spec = (c) => { const d = quoteSpec(c, { customer: true, english }); d.splice(c.items.length, 0, ...extra(c)); return d; };
+    const body = reply.split('\n').filter((l) => !own(l) && !/^\s*(?:└|희망 구성:)/.test(l)).join('\n');
+    const mainLines = withQuoteDetails(body, [quote], english, lastUserText).split('\n');
+    const lastItem = quoteSpec(quote, { customer: true, english })[quote.items.length - 1];
+    const li = mainLines.findIndex((l) => l === lastItem);
+    if (li >= 0) mainLines.splice(li + 1, 0, ...extra(quote));
+    const main = mainLines.join('\n');
+    const first = quoteSpec(quote, { customer: true, english })[0];
+    const at = main.indexOf(first);
+    const blocks = others.map((c) => spec(c).join('\n')).join('\n\n') + '\n\n';
+    return at < 0 ? main + '\n\n' + blocks.trim() : main.slice(0, at) + blocks + main.slice(at);
+    }
+  }
 
   const detail = quoteSpec(quote, { customer: true, english });
   const total = detail.pop();
