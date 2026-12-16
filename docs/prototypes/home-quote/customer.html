@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>행사 견적 상담 | 푸드트럭하우스</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --navy: #003892;
+      --wash: #EAF0FF;
+      --ink: #17253e;
+      --muted: #52617a;
+      --line: #dce3ef;
+      --option: #f4f6f9;
+      --shadow: 0 12px 30px rgb(0 35 88 / 8%);
+      font-family: Pretendard, system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--wash);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; line-height: 1.5; }
+    h1, h2, h3, p, dl, dd, ul, fieldset { margin: 0; }
+    h1, h2, h3 { line-height: 1.25; letter-spacing: -.04em; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button, select, summary { cursor: pointer; }
+    a { color: var(--navy); font-weight: 700; text-underline-offset: .2em; }
+    :focus-visible { outline: 3px solid #416bc1; outline-offset: 3px; }
+    .shell { width: min(1088px, calc(100% - 48px)); margin-inline: auto; }
+    .site-header { background: white; border-bottom: 1px solid var(--line); }
+    .brand { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand strong { color: var(--navy); font-size: 18px; letter-spacing: -.05em; }
+    .brand span { color: var(--muted); font-size: 13px; }
+    main { padding-block: 42px 68px; }
+    .intro { margin-bottom: 24px; }
+    h1 { color: var(--navy); font-size: clamp(31px, 5vw, 46px); font-weight: 800; }
+    .intro p { margin-top: 9px; color: var(--muted); }
+    .tabs { display: flex; gap: 6px; width: fit-content; padding: 5px; background: #dce6fa; border-radius: 15px; margin-bottom: 20px; }
+    .tab { min-height: 44px; padding: 8px 24px; border: 0; border-radius: 11px; background: transparent; color: var(--navy); font-weight: 750; }
+    .tab[aria-selected="true"] { background: var(--navy); color: white; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 320px); gap: 20px; align-items: start; }
+    .card { background: white; border-radius: 24px; box-shadow: var(--shadow); padding: 28px; min-width: 0; }
+    .progress-caption { color: var(--navy); font-size: 14px; font-weight: 800; }
+    progress { display: block; width: 100%; height: 8px; margin-block: 10px; border: 0; border-radius: 8px; overflow: hidden; appearance: none; background: var(--wash); }
+    progress::-webkit-progress-bar { background: var(--wash); }
+    progress::-webkit-progress-value { background: var(--navy); border-radius: 8px; }
+    progress::-moz-progress-bar { background: var(--navy); border-radius: 8px; }
+    .stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0; margin: 0 0 26px; list-style: none; color: var(--muted); font-size: 12px; }
+    .stages li:not(:first-child) { text-align: center; }
+    .stages li:last-child { text-align: right; }
+    .stages [aria-current="step"] { color: var(--navy); font-weight: 800; }
+    h2 { font-size: clamp(23px, 3vw, 29px); }
+    h3 { font-size: 18px; }
+    .hint { margin-top: 6px; color: var(--muted); font-size: 13px; }
+    .notice { margin-block: 18px 12px; padding: 13px 15px; background: var(--wash); color: var(--navy); border-radius: 13px; }
+    .notice strong, .notice span { display: block; }
+    .notice span { font-size: 13px; margin-top: 3px; }
+    .menu-list, .fields { display: grid; gap: 12px; }
+    .fields { margin-top: 18px; }
+    .menu-row, .option-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--option); }
+    .menu-row.added { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .menu-name { font-weight: 750; overflow-wrap: anywhere; }
+    .review { display: inline-block; background: #fff1db; color: #863e00; padding: 2px 7px; border-radius: 6px; font-size: 12px; font-weight: 750; }
+    .qty { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+    label.field { display: grid; gap: 6px; align-content: start; font-weight: 700; font-size: 14px; min-width: 0; }
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-width: 0; width: 100%; min-height: 44px; border: 1px solid #bfcadd; border-radius: 10px; background: white; padding: 9px 11px; font-weight: 500; }
+    textarea { resize: vertical; }
+    .qty input[type="number"] { width: 72px; padding-inline: 8px; text-align: center; }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    fieldset { min-inline-size: 0; border: 0; padding: 0; }
+    legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 750; }
+    .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px; }
+    .option { position: relative; display: flex; min-width: 0; min-height: 45px; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 10px; background: var(--option); border: 1px solid var(--line); border-radius: 11px; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .option input { position: absolute; margin: 0; opacity: 0; }
+    .mark { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1px solid #a9b7cd; border-radius: 5px; color: transparent; font-size: 12px; }
+    .option:has(:checked) { border-color: var(--navy); background: var(--wash); color: var(--navy); }
+    .option:has(:checked) .mark { border-color: var(--navy); background: var(--navy); color: white; }
+    .option:has(:focus-visible) { outline: 3px solid #416bc1; outline-offset: 3px; }
+    .option-row { padding: 6px; }
+    .option-row .option { border-color: transparent; }
+    .option-row .option:has(:checked) { border-color: var(--navy); }
+    .option-row .qty { padding-right: 6px; }
+    details { border-top: 1px solid var(--line); padding-top: 12px; }
+    summary { color: var(--navy); font-weight: 750; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .actions .primary { margin-inline-start: auto; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 15px; border: 1px solid #bdcbe3; border-radius: 11px; background: white; color: var(--navy); font-weight: 750; text-decoration: none; }
+    .button:hover { background: var(--wash); }
+    .button.primary { background: var(--navy); color: white; border-color: var(--navy); }
+    .button.primary:hover { background: #002c75; }
+    .button.small { min-width: 44px; padding-inline: 8px; }
+    .add { margin-top: 10px; }
+    .error { margin-top: 12px; color: #9a281f; font-size: 14px; font-weight: 700; }
+    .summary-card { position: sticky; top: 18px; }
+    .summary-card h2 { font-size: 21px; }
+    .summary-card dl { margin-top: 12px; }
+    .summary-card dl > div { padding: 11px 0; border-top: 1px solid var(--line); }
+    dt { color: var(--muted); font-size: 13px; }
+    dd { margin-top: 4px; font-weight: 650; overflow-wrap: anywhere; }
+    .summary-card ul { list-style: none; padding: 0; }
+    .summary-card li + li { margin-top: 4px; }
+    .price { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: baseline; margin-top: 12px; background: var(--wash); color: var(--navy); border-radius: 12px; padding: 12px; font-size: 14px; }
+    .complete .seal { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; margin-bottom: 14px; background: var(--wash); color: var(--navy); font-weight: 850; font-size: 24px; }
+    .complete .button { margin-top: 16px; }
+    .completion-link { margin-top: 14px; }
+    .conversation { max-width: 748px; }
+    .conversation .notice { margin-top: 12px; }
+    .messages { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-block: 10px 16px; }
+    .bubble { max-width: 86%; padding: 9px 13px; border-radius: 12px 12px 12px 4px; background: var(--option); overflow-wrap: anywhere; }
+    .bubble.mine { align-self: flex-end; border-radius: 12px 12px 4px 12px; background: var(--navy); color: white; }
+    .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+    @media (max-width: 760px) {
+      .layout { grid-template-columns: 1fr; gap: 12px; }
+      .summary-card { position: static; }
+    }
+    @media (max-width: 520px) {
+      .shell { width: calc(100% - 28px); }
+      .brand { min-height: 56px; }
+      main { padding-block: 26px 36px; }
+      .intro { margin-bottom: 17px; }
+      .tabs { width: 100%; margin-bottom: 12px; }
+      .tab { flex: 1; }
+      .card { padding: 18px; }
+      .choices { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
+      .bubble { max-width: 92%; }
+    }
+    @media (max-width: 374px) {
+      .pair { grid-template-columns: 1fr; }
+      .menu-row.added { grid-template-columns: minmax(0, 1fr) auto; }
+      .menu-row.added .menu-name { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell brand"><strong>푸드트럭하우스</strong><span>홈페이지 화면 예시</span></div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>행사 견적 상담</h1>
+      <p>담아 둔 메뉴로 견적을 내거나 대화로 물어보세요.</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="견적 상담 방식">
+      <button class="tab" id="quick-tab" type="button" role="tab" aria-selected="true" aria-controls="quick">간편견적</button>
+      <button class="tab" id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat" tabindex="-1">대화상담</button>
+    </div>
+
+    <section class="layout" id="quick" role="tabpanel" aria-labelledby="quick-tab">
+      <form class="card" id="quote-form" novalidate autocomplete="off">
+        <p class="progress-caption" id="progress-caption">간편견적 · 1/4</p>
+        <progress id="progress" value="1" max="4" aria-labelledby="progress-caption"></progress>
+        <ol class="stages">
+          <li aria-current="step">메뉴</li><li>행사 정보</li><li>추가 옵션</li><li>연락처</li>
+        </ol>
+
+        <section class="step" aria-labelledby="menu-title">
+          <h2 id="menu-title" tabindex="-1">어떤 메뉴를 준비할까요?</h2>
+          <div class="notice">
+            <strong>담아 둔 메뉴 3개를 불러왔어요</strong>
+            <span>아메리카노, 미니붕어빵, 수제 쿠키</span>
+          </div>
+          <div class="menu-list" id="menu-list">
+            <div class="menu-row" data-review="false">
+              <div class="menu-name">아메리카노</div>
+              <label class="qty"><input type="number" name="qty" aria-label="아메리카노 수량" value="80" min="1" required>인분</label>
+            </div>
+            <div class="menu-row" data-review="false">
+              <div class="menu-name">미니붕어빵</div>
+              <label class="qty"><input type="number" name="qty" aria-label="미니붕어빵 수량" value="80" min="1" required>인분</label>
+            </div>
+            <div class="menu-row" data-review="true">
+              <div><div class="menu-name">수제 쿠키</div><span class="review">담당자 확인</span></div>
+              <label class="qty"><input type="number" name="qty" aria-label="수제 쿠키 수량" value="60" min="1" required>인분</label>
+            </div>
+          </div>
+          <button class="button add" type="button" id="add-menu">＋ 메뉴 추가</button>
+          <div class="fields">
+            <label class="field">메뉴판에 없는 요청 (선택)<textarea name="offMenu" rows="2" placeholder="원하는 메뉴가 있으면 적어 주세요"></textarea></label>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="event-title" hidden>
+          <h2 id="event-title" tabindex="-1">언제, 어디에서 열리나요?</h2>
+          <div class="fields">
+            <div class="pair">
+              <label class="field">행사 날짜 (선택)<input type="date" name="eventDate" value="2027-02-18"></label>
+              <label class="field">행사 지역 (출장비)
+                <select name="region">
+                  <option value="">지역을 선택하세요</option><option selected>서울·경기남부</option><option>경기북부·외곽</option><option>천안·아산</option><option>충청도권</option><option>강원도권</option><option>전라북도권</option><option>전라남도권</option><option>경상북도권</option><option>경상남도권</option><option>제주·섬지역권</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">정확한 행사 장소 (선택)<input type="text" name="address" value="[시험] 행사장 앞마당" placeholder="행사 장소를 지번까지 적어 주세요"></label>
+            <fieldset>
+              <legend>트럭 진행 장소 확정 여부</legend>
+              <div class="choices">
+                <label class="option"><input type="radio" name="loc" value="확정됨" checked>확정됨<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="option"><input type="radio" name="loc" value="아직 미정">아직 미정<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="option"><input type="radio" name="loc" value="허가 필요">허가 필요<span class="mark" aria-hidden="true">✓</span></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>배식 시간</legend>
+              <div class="pair">
+                <label class="field">시작<select name="startH"></select></label>
+                <label class="field">종료<select name="endH"></select></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>전기 지원 가능 여부</legend>
+              <div class="choices">
+                <label class="option"><input type="radio" name="elec" value="지원 가능" checked>지원 가능<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="option"><input type="radio" name="elec" value="지원 불가">지원 불가 (자가발전기)<span class="mark" aria-hidden="true">✓</span></label>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="options-title" hidden>
+          <h2 id="options-title" tabindex="-1">추가로 필요한 게 있나요?</h2>
+          <div class="fields">
+            <fieldset>
+              <legend>차량 출력물 (현수막)</legend>
+              <p class="hint">상단과 중앙 행사 메뉴판은 기본으로 제공돼요.</p>
+              <div class="choices" style="margin-top: 8px">
+                <label class="option"><input type="checkbox" name="leftBanner" data-label="좌측 현수막">좌측 현수막<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="option"><input type="checkbox" name="rightBanner" data-label="우측 현수막">우측 현수막<span class="mark" aria-hidden="true">✓</span></label>
+              </div>
+            </fieldset>
+            <div class="option-row">
+              <label class="option"><input type="checkbox" name="xbanner" data-label="차량 옆 X배너">차량 옆 X배너<span class="mark" aria-hidden="true">✓</span></label>
+              <label class="qty"><input type="number" name="xbannerQty" aria-label="X배너 수량" min="1" value="1" required disabled>개</label>
+            </div>
+            <div class="option-row">
+              <label class="option"><input type="checkbox" name="sticker" data-label="컵홀더 로고 스티커">컵홀더 로고 스티커<span class="mark" aria-hidden="true">✓</span></label>
+              <label class="qty"><input type="number" name="stickerBundles" aria-label="스티커 묶음 수량" min="1" value="1" required disabled>묶음</label>
+            </div>
+            <fieldset class="fields" style="margin-top: 0">
+              <legend>기타 옵션</legend>
+              <div class="option-row">
+                <label class="option"><input type="checkbox" name="sector" data-label="행사 진행 중 구역 이동">행사 진행 중 구역 이동<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="qty"><input type="number" name="sectorQty" aria-label="이동 구역 수" min="1" value="1" required disabled>구역</label>
+              </div>
+              <div class="option-row">
+                <label class="option"><input type="checkbox" name="monitor" data-label="모니터 (스탠바이미GO)">모니터 (스탠바이미GO)<span class="mark" aria-hidden="true">✓</span></label>
+                <label class="qty"><input type="number" name="monitorQty" aria-label="모니터 수량" min="1" value="1" required disabled>대</label>
+              </div>
+            </fieldset>
+            <label class="field">추가 문의사항 (선택)<textarea name="inquiry" rows="2" placeholder="궁금한 점이나 요청사항을 적어 주세요"></textarea></label>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="contact-title" hidden>
+          <h2 id="contact-title" tabindex="-1">어디로 연락드릴까요?</h2>
+          <div class="fields">
+            <label class="field">담당자명 / 회사명<input type="text" name="contactName" value="[시험] 홍길동" required></label>
+            <label class="field">연락처<input type="tel" name="phone" inputmode="tel" value="010-0000-0101" required></label>
+            <details>
+              <summary>견적서에 필요한 추가 정보 (선택)</summary>
+              <div class="fields">
+                <label class="field">결제 방식<select name="payMethod"><option value="">선택</option><option>세금계산서</option><option>카드</option><option>현금영수증</option><option>계좌이체</option><option>기타</option></select></label>
+                <label class="field">견적서 받을 이메일<input type="email" name="email" placeholder="quote@example.test"></label>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <p class="error" id="form-error" role="alert" hidden></p>
+        <div class="actions">
+          <button class="button" id="previous" type="button" hidden>이전</button>
+          <button class="button primary" id="next" type="submit">다음 <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+
+      <section class="card complete" id="submitted" aria-labelledby="submitted-title" hidden>
+        <div class="seal" aria-hidden="true">✓</div>
+        <h2 id="submitted-title" tabindex="-1">견적 요청을 접수했어요</h2>
+        <p class="hint" id="submitted-contact"></p>
+        <div class="price"><span>예상 견적</span><strong>서버 계산 금액</strong></div>
+        <button class="button primary" type="button" data-open-chat>대화로 이어서 상담</button>
+        <p class="completion-link"><a href="#change-example" id="show-change-example">변경 링크가 있는 완료 예시 보기</a></p>
+      </section>
+
+      <section class="card complete" id="change-example" aria-labelledby="changed-title" hidden>
+        <div class="seal" aria-hidden="true">✓</div>
+        <h2 id="changed-title" tabindex="-1">견적 요청을 접수했어요</h2>
+        <p class="hint">메뉴, 수량 또는 일정이 바뀌면 이 상담에서 변경할 수 있어요.</p>
+        <div class="price"><span>예상 견적</span><strong>서버 계산 금액</strong></div>
+        <button class="button primary" type="button" data-open-chat>대화로 이어서 상담</button>
+        <p class="completion-link"><a href="#quote-form" id="edit-quote">같은 상담 변경하기</a></p>
+      </section>
+
+      <aside class="card summary-card" aria-labelledby="summary-title">
+        <h2 id="summary-title">선택한 내용</h2>
+        <dl>
+          <div><dt>메뉴와 수량</dt><dd><ul id="summary-menu"></ul></dd></div>
+          <div><dt>행사 일정</dt><dd id="summary-date"></dd></div>
+          <div><dt>행사 장소</dt><dd id="summary-place"></dd></div>
+          <div><dt>전기 및 추가 옵션</dt><dd id="summary-options"></dd></div>
+        </dl>
+        <div class="price"><span>예상 견적</span><strong>서버 계산 금액</strong></div>
+      </aside>
+    </section>
+
+    <section class="card conversation" id="chat" role="tabpanel" aria-labelledby="chat-tab" hidden>
+      <h2 tabindex="-1">대화상담</h2>
+      <div class="notice"><strong>간편견적 내용 이어서 상담</strong><span id="chat-context"></span></div>
+      <div class="messages" id="messages" role="log" aria-label="대화 내용">
+        <p class="bubble">안녕하세요! 담아 두신 메뉴로 어떤 행사를 준비하고 계세요?</p>
+        <p class="bubble mine">[시험] 사내 행사에서 커피와 간식을 나눠 드리려고 해요.</p>
+        <p class="bubble">예상 견적은 <strong>서버 계산 금액</strong>이에요. 메뉴판과 일치하지 않는 메뉴는 담당자가 확인해 드릴게요.</p>
+      </div>
+      <form class="composer" id="chat-form" autocomplete="off">
+        <input type="text" id="chat-input" aria-label="상담 메시지" placeholder="메시지를 입력하세요" required>
+        <button class="button primary" type="submit">보내기</button>
+      </form>
+    </section>
+  </main>
+
+  <template id="menu-template">
+    <div class="menu-row added" data-review="false">
+      <select class="menu-name" aria-label="추가 메뉴" required>
+        <option value="">메뉴 선택</option><option>아메리카노</option><option>미니붕어빵</option><option>핫도그</option><option>타코야끼</option>
+      </select>
+      <label class="qty"><input type="number" name="qty" aria-label="추가 메뉴 수량" value="50" min="1" required>인분</label>
+      <button class="button small" type="button" data-remove-menu aria-label="추가 메뉴 삭제">×</button>
+    </div>
+  </template>
+
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const form = byId('quote-form');
+    const fields = form.elements;
+    const menuList = byId('menu-list');
+    const steps = [...form.querySelectorAll('.step')];
+    const stages = [...form.querySelectorAll('.stages li')];
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    let stepIndex = 0;
+    let editing = false;
+
+    for (const [select, hour] of [[fields.startH, 12], [fields.endH, 15]]) {
+      for (let value = 0; value < 24; value++) {
+        select.add(new Option(`${String(value).padStart(2, '0')}:00`, value, value === hour, value === hour));
+      }
+    }
+
+    function showTab(tab, moveFocus = false) {
+      tabs.forEach((button) => {
+        const selected = button === tab;
+        button.setAttribute('aria-selected', selected);
+        button.tabIndex = selected ? 0 : -1;
+        byId(button.getAttribute('aria-controls')).hidden = !selected;
+      });
+      if (moveFocus) byId(tab.getAttribute('aria-controls')).querySelector('h2:not([hidden])')?.focus();
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => showTab(tab));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const nextTab = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[1 - index];
+        showTab(nextTab);
+        nextTab.focus();
+      });
+    });
+    document.querySelectorAll('[data-open-chat]').forEach((button) => {
+      button.addEventListener('click', () => showTab(byId('chat-tab'), true));
+    });
+
+    function showStep(index) {
+      stepIndex = index;
+      steps.forEach((step, position) => {
+        step.hidden = position !== index;
+        if (position === index) stages[position].setAttribute('aria-current', 'step');
+        else stages[position].removeAttribute('aria-current');
+      });
+      byId('progress-caption').textContent = `간편견적 · ${index + 1}/${steps.length}`;
+      byId('progress').value = index + 1;
+      byId('previous').hidden = index === 0;
+      byId('next').textContent = index < steps.length - 1 ? '다음 →' : editing ? '변경 요청 접수하기' : '견적 요청 접수하기';
+      byId('form-error').hidden = true;
+      steps[index].querySelector('h2').focus();
+    }
+
+    function updateSummary() {
+      const items = [...menuList.querySelectorAll('.menu-row')].map((row) => {
+        const menu = row.querySelector('.menu-name');
+        const name = menu instanceof HTMLSelectElement ? menu.value : menu.textContent;
+        const quantity = row.querySelector('input').value;
+        return { name, quantity, review: row.dataset.review === 'true' };
+      }).filter((item) => item.name);
+      const menuSummary = byId('summary-menu');
+      menuSummary.replaceChildren();
+      items.forEach(({ name, quantity, review }) => {
+        const item = document.createElement('li');
+        item.textContent = `${name} · ${quantity ? `${quantity}인분` : '수량 미입력'}`;
+        if (review) {
+          const badge = document.createElement('span');
+          badge.className = 'review';
+          badge.textContent = '담당자 확인';
+          item.append(' ', badge);
+        }
+        menuSummary.append(item);
+      });
+      const nextDay = Number(fields.endH.value) < Number(fields.startH.value) ? '다음 날 ' : '';
+      byId('summary-date').textContent = `${fields.eventDate.value || '날짜 미정'} · ${fields.startH.selectedOptions[0].text}–${nextDay}${fields.endH.selectedOptions[0].text}`;
+      byId('summary-place').textContent = [fields.region.value || '지역 미정', fields.address.value.trim(), fields.loc.value].filter(Boolean).join(' · ');
+      const options = [...form.querySelectorAll('input[data-label]:checked')].map((option) => {
+        const quantity = option.closest('.option-row')?.querySelector('.qty');
+        return quantity ? `${option.dataset.label} ${quantity.querySelector('input').value} ${quantity.textContent.trim()}` : option.dataset.label;
+      });
+      byId('summary-options').textContent = [fields.elec.value, ...options].join(' · ');
+      byId('chat-context').textContent = `${items.map(({ name, quantity }) => quantity ? `${name} ${quantity}인분` : name).join(', ')} · ${fields.region.value || '지역 미정'}`;
+    }
+
+    form.addEventListener('input', (event) => {
+      const optionRow = event.target.closest('.option-row');
+      if (optionRow && event.target.type === 'checkbox') optionRow.querySelector('input[type="number"]').disabled = !event.target.checked;
+      byId('form-error').hidden = true;
+      updateSummary();
+    });
+    byId('add-menu').addEventListener('click', () => {
+      const row = byId('menu-template').content.firstElementChild.cloneNode(true);
+      row.querySelector('[data-remove-menu]').addEventListener('click', () => {
+        row.remove();
+        byId('add-menu').focus();
+        updateSummary();
+      });
+      menuList.append(row);
+      row.querySelector('select').focus();
+    });
+    byId('previous').addEventListener('click', () => showStep(stepIndex - 1));
+
+    function showCompletion(card) {
+      form.hidden = true;
+      byId('submitted').hidden = card.id !== 'submitted';
+      byId('change-example').hidden = card.id !== 'change-example';
+      card.querySelector('h2').focus();
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const invalid = steps[stepIndex].querySelector('input:invalid, select:invalid, textarea:invalid');
+      if (invalid) {
+        const details = invalid.closest('details');
+        if (details) details.open = true;
+        invalid.reportValidity();
+        return;
+      }
+      if (stepIndex < steps.length - 1) {
+        showStep(stepIndex + 1);
+        return;
+      }
+      if (!fields.contactName.value.trim() || !/^0(?:\d{8,10})$/.test(fields.phone.value.replace(/[-\s]/g, ''))) {
+        byId('form-error').textContent = '담당자명과 연락처를 다시 확인해 주세요.';
+        byId('form-error').hidden = false;
+        (fields.contactName.value.trim() ? fields.phone : fields.contactName).focus();
+        return;
+      }
+      byId('submitted-title').textContent = editing ? '변경 요청을 접수했어요' : '견적 요청을 접수했어요';
+      byId('submitted-contact').textContent = `${fields.contactName.value.trim()}님, ${fields.phone.value.trim()}로 안내드릴게요.`;
+      showCompletion(byId('submitted'));
+    });
+    byId('show-change-example').addEventListener('click', (event) => {
+      event.preventDefault();
+      showCompletion(byId('change-example'));
+    });
+    byId('edit-quote').addEventListener('click', (event) => {
+      event.preventDefault();
+      editing = true;
+      byId('change-example').hidden = true;
+      form.hidden = false;
+      showStep(0);
+    });
+
+    byId('chat-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const input = byId('chat-input');
+      const message = input.value.trim();
+      if (!message) return;
+      const sent = document.createElement('p');
+      const reply = document.createElement('p');
+      sent.className = 'bubble mine';
+      sent.textContent = message;
+      reply.className = 'bubble';
+      reply.textContent = '선택하신 견적 내용과 함께 요청을 확인할게요.';
+      byId('messages').append(sent, reply);
+      input.value = '';
+      input.focus();
+    });
+
+    updateSummary();
+  </script>
+</body>
+</html>
