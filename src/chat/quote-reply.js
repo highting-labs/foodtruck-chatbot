@@ -5,7 +5,7 @@ const TOTAL = /^\s*(?:[-·•]\s*)?(?:\*\*\s*)?(?:합계|총액|공급가액|음
 // 최소 주문 맞춤 줄은 '金액'·'금액 없이'처럼 모델이 글자를 바꿔 써도 가격 줄로 봄 — 못 알아보면 서버 명세 아래에 한 번 더 남던 일(#306)
 const COST = /^\s*(?:[-·•]\s*)?(?:\*\*)?(?:출장비|Travel fees?|좌[·\s]*우\s*(?:맞춤\s*)?현수막|Custom side banners|자가발전기|발전기|Generator|추가\s*시간|Additional serving time|X\s*배너|스티커|섹터\s*이동|모니터|실내\s*부스|최소\s*주문(?:\s*\S{1,3})?\s*맞춤)[^\n]*?(?:[:—=]|\d[\d,]*\s*(?:원|KRW)|무료|미포함|별도 확인)/i;
 const ITEM = /(?:\d[\d,]*\s*(?:원|KRW)\s*[×x*]\s*\d|\d+\s*(?:잔|인분|cups?|servings?)\s*[:—=]\s*\d)/i;
-const VAT = /^\s*(?:[-·•]\s*)?(?:부가세\s*(?:별도|포함)|VAT\s*(?:excluded|included))/i;
+const VAT = /^\s*(?:[-·•※]\s*)?(?:부가세\s*(?:별도|포함)|VAT\s*(?:\(10%\)\s*is\s*not\s*included|excluded|included))/i;   // ※ 줄 = 서버가 합계 아래 붙이는 부가세 안내(12-16) — 모델이 베껴 써도 한 번만
 
 function quoteRedisplay(reply, previous, messages, lastUserText) {
   const quote = condQuote(previous);
