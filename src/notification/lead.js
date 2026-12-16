@@ -479,7 +479,7 @@ async function handleLead(input, ctx = {}) {
   const mn = multi && multi.notice;   // 다회 행사 직원 문자 칸(손님 말에서 서버가 정리한 날짜·시간·지역·메뉴·장소 수·장소당 수량, #262)
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: mn ? mn.date || '' : p.eventDate || prevSnap?.date || '', time: mn ? mn.time || '' : ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region, multi: mn || null,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
-    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
+    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId, gasNo: gas === 'no' ? (multi ? 'some' : 'all') : null,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
   // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
   // 직원 문자는 내용 대신 보드 바로가기만 담음 — 상담 번호가 없으면 보드에 기록도 바로가기도 없고, 응답 봉인도 못 해 턴마다 신규로 다시 보내게 됨(#290 관찰 B).
