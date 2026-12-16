@@ -199,3 +199,23 @@ test('마지막 멘트 판정: 질문 머리말과 바로 뒤 조건 목록을 �
   assert.equal(check('아래 내용을 알려 주세요.\n참고 자료입니다.\n1. 배식 시간: 14시\n\n' + handoff), true);
   assert.equal(check('아래 내용을 알려 주세요.\n1. 성함\n2. 연락처\n\n' + handoff), true);
 });
+
+
+test('#321 후속: 선택·확인 머리말과 굵은 조건 목록에서도 마지막 멘트 제외', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '커피 견적 부탁해요', reply });
+  for (const block of [
+    '아래 중 골라 주세요.\n1. 세트 종류',
+    '확인 부탁드립니다.\n1. 배식 시간',
+    '아래 내용을 알려 주세요.\n**1. 세트 종류**\n**2. 배식 시간**',
+    '확인 부탁드립니다.\n__1. 행사 날짜__',
+  ]) {
+    assert.equal(check(handoff + '\n\n' + block), false, block);
+    assert.equal(check(block + '\n\n' + handoff), false, block);
+  }
+  assert.equal(check('행사 조건을 정리했어요.\n**1. 배식 시간: 14시**\n\n' + handoff), true);
+  assert.equal(check('확인 부탁드립니다.\n참고 자료입니다.\n1. 배식 시간: 14시\n\n' + handoff), true);
+  assert.equal(check('확인 부탁드립니다.\n1. 성함\n2. 연락처\n\n' + handoff), true);
+  assert.equal(check('아래 중 골라 주세요.\n1. 로고 디자인\n\n' + handoff), true);
+});

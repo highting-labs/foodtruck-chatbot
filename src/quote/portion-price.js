@@ -15,11 +15,14 @@ function eaCount(name) {
 function pricePortion(menu, pieces) {
   const base = eaCount(menu.name);
   if (pieces === undefined || pieces === null || pieces === base) return {status:'ok',name:menu.name,price:menu.price};
-  // 감소 예시만 확정됨. 증량/원 미만 단가/잘못된 수량은 임의 확정하지 않는다.
+  // 감소만 확정됨. 증량/잘못된 수량은 임의 확정하지 않는다.
   if (!base || !Number.isSafeInteger(pieces) || pieces < 1 || pieces > base ||
-      !Number.isSafeInteger(menu.price) || menu.price <= 0 || !Number.isSafeInteger(menu.price * pieces) ||
-      (menu.price * pieces) % base !== 0) return {status:'manager',name:menu.name,pieces,base};
-  return {status:'ok',name:menu.name.replace(EA, pieces+'ea'),price:menu.price*pieces/base,base,pieces};
+      !Number.isSafeInteger(menu.price) || menu.price <= 0 || !Number.isSafeInteger(menu.price * pieces)) return {status:'manager',name:menu.name,pieces,base};
+  // 12-16 사용자 확정: 비례 단가를 100원 단위로 무조건 올림(어묵 2ea 2,500 → 1ea 1,300, 미니붕어빵 5ea 3,500 → 2ea 1,400).
+  // 정수로만 계산(부동소수점 올림 오차 없음). 이미 100원 단위면 그대로
+  const n = menu.price * pieces, d = base * 100;
+  const price = (n % d === 0 ? n / d : Math.floor(n / d) + 1) * 100;
+  return {status:'ok',name:menu.name.replace(EA, pieces+'ea'),price,base,pieces};
 }
 // 실제 사용자 발화에서만 추출한다. 모델이 pieces/단가를 만들어 넘겨도 쓰지 않는다.
 // "N개씩", "N개를 M개로", "1인분에 N개"처럼 제공 개수임이 명백한 표현만.

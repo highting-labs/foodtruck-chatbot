@@ -411,7 +411,7 @@ async function handleLead(input, ctx = {}) {
     p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : progress ? '진행 의사' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
     // 기업 렌탈은 챗봇이 기본 렌탈·랩핑 단가를 안내함(12-02 실무 확정, #149) — 알림도 실제 안내와 같게(6차 검수 P2). 일반판매·밥차는 정해진 비용이 없어 가격 안내 안 함
-    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 기본 렌탈 1일 ${inquiry.WRAP_RENTAL.day}·랩핑 ${inquiry.WRAP_RENTAL.wrap} 단가만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
+    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 1대 1일 렌탈 비수기 ${inquiry.WRAP_RENTAL.offPeak}~·성수기 ${inquiry.WRAP_RENTAL.peak}~, 랩핑 ${inquiry.WRAP_RENTAL.wrap}/일, 출장비 ${inquiry.WRAP_RENTAL.travel}(용인 차고지 픽업 시 없음)만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
     ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
     ...warn,
     ...(change ? [change] : []),
@@ -479,7 +479,7 @@ async function handleLead(input, ctx = {}) {
   const mn = multi && multi.notice;   // 다회 행사 직원 문자 칸(손님 말에서 서버가 정리한 날짜·시간·지역·메뉴·장소 수·장소당 수량, #262)
   const notice = buildNotice({ kind: progress ? 'proceed' : p.isUpdate ? 'change' : 'new', eventDate: mn ? mn.date || '' : p.eventDate || prevSnap?.date || '', time: mn ? mn.time || '' : ctx.timeState === 'unknown' ? '' : p.serveTime, region: p.region, multi: mn || null,
     items: detailQuote ? detailQuote.items.map((i) => ({ name: i.name, servings: i.servings, unit: itemUnit(i.name, i.unit) })) : [],
-    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId,
+    subtotal: !multi && detailQuote ? detailQuote.subtotal : null, needsCheck: !!(warn.length || missing.length || multi), sessionId: ctx.sessionId, gasNo: gas === 'no' ? (multi ? 'some' : 'all') : null,
     eventKey: lines.join('\n') });   // 중복 방지 키 재료 = 접수 명세 전체(해시만 저장, 본문은 저장 안 함)
   // 앞서 보낸 알림이 '불명'이었으면 다시 보내지 않되 ok로 덮지 않음(GPT 검수 P0-2)
   // 직원 문자는 내용 대신 보드 바로가기만 담음 — 상담 번호가 없으면 보드에 기록도 바로가기도 없고, 응답 봉인도 못 해 턴마다 신규로 다시 보내게 됨(#290 관찰 B).

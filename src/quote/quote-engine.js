@@ -104,7 +104,7 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     if (adjusted.status !== 'ok') { portionUnconfirmed.push(m.name); continue; }
     priced.push({ name: adjusted.name, price: adjusted.price, qty: Number(it.servings) || 0, cat: m.cat, label: m.label, min: m.min, contents: seasonNote(m.note) });
   }
-  if (portionUnconfirmed.length) return { status: 'portion_unconfirmed', menus: portionUnconfirmed, message: '[봇에게] 요청하신 제공 개수는 현재 메뉴판의 비례 계산 대상이 아니거나 기준 수량을 넘었거나 원 단위로 나누어지지 않습니다. 임의 단가나 확정 견적을 안내하지 말고 담당자가 구성과 가격을 확인해 드린다고 답하세요. 연락처가 있으면 요청 개수와 메뉴를 note에 담아 접수하세요.' };
+  if (portionUnconfirmed.length) return { status: 'portion_unconfirmed', menus: portionUnconfirmed, message: '[봇에게] 요청하신 제공 개수는 현재 메뉴판의 비례 계산 대상이 아니거나 기준 수량을 넘었습니다. 임의 단가나 확정 견적을 안내하지 말고 담당자가 구성과 가격을 확인해 드린다고 답하세요. 연락처가 있으면 요청 개수와 메뉴를 note에 담아 접수하세요.' };
   const EXTRA_MSG = (names) => `[봇에게] ${names.join(', ')}은(는) 기본 메뉴판 밖의 추가 요청 메뉴예요. 금액을 말하지 말고 "추가 요청 메뉴라 담당자가 가능 여부와 금액을 확인해서 안내드려요"라고 답하세요. 접수할 때 submit_lead의 note에 "추가 요청 메뉴: ${names.join(', ')}"을 적으세요.`;
   if (extraAsked.length && !priced.length && !unknown.length) {
     return { status: "extra_menu", extraMenus: extraAsked, message: EXTRA_MSG(extraAsked) + ' 다른 메뉴도 함께 원하시면 그 메뉴로 견적을 낼 수 있다고 덧붙이세요.' };
