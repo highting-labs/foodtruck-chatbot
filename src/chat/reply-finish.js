@@ -30,7 +30,9 @@ function dropRepeatedAsk(text, messages) {
   prevs.forEach((m) => paras(m.content).filter((p) => ASKING.test(p)).forEach((p) => askTopics(p).forEach((t) => prevAsk.add(t))));
   if (prevAsk.size < 2) return text;
   const repeat = (chunk) => { const tp = [...askTopics(chunk)]; return ASKING.test(chunk) && !/\d[\d,]*\s?(?:원|만\s?원)/.test(chunk) && tp.filter((t) => prevAsk.has(t)).length >= 2 && tp.every((t) => prevAsk.has(t)); };
-  const out = paras(text).filter((p) => !repeat(p)).map((p) => p.split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => !repeat(sen)).join(' ')).join('\n').trim()).filter(Boolean);
+  // 문단 통째 판정은 번호·글머리 목록 질문 묶음에만(문장으로 이어진 문단은 문장 단위 — 같은 문단의 새 질문 "전기는 되나요?"가 지워지던 일, 독립 검수)
+  const listy = (p) => /^\s*(?:\d+[.)]|[-•·])\s*\S/m.test(p);
+  const out = paras(text).filter((p) => !(listy(p) && repeat(p))).map((p) => p.split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => !repeat(sen)).join(' ')).join('\n').trim()).filter(Boolean);
   return out.join('\n\n').trim() || text;
 }
 function dropDateGatedQuote(text) {

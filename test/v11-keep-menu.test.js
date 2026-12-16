@@ -124,3 +124,15 @@ test('v11 최종 회귀 D: 번호 목록으로 다시 묻는 같은 질문 묶�
   assert.equal(dropRepeatedAsk('용인으로 직접 가지러 오시면 출장비는 없어요.\n\n아래 내용을 알려 주시면 정리해 드릴게요.\n1. 브랜드명과 행사 내용\n2. 홍보하실 제품\n3. 필요한 설비', h), '용인으로 직접 가지러 오시면 출장비는 없어요.');
   assert.equal(dropRepeatedAsk('10월은 600,000원부터예요. 행사 장소와 홍보하실 제품을 알려 주시겠어요?', h), '10월은 600,000원부터예요.');
 });
+
+test('v11 독립 검수: 같은 메뉴를 인분만 바꿔 두 번 계산하면 마지막 명세 하나만', async () => {
+  const r = await run({ messages: CMP_MSGS.slice(0, 2).concat(U('400잔으로 바꿔 주세요.')), script: [calc([{ name: SET4, servings: 300 }]), calc([{ name: SET4, servings: 400 }]), text('400잔으로 다시 계산했어요.')] });
+  assert.equal((r.reply.match(/합계/g) || []).length, 1, r.reply);
+  assert.match(r.reply, /1,320,000원/, r.reply);
+});
+
+test('v11 독립 검수: 문장으로 이어진 문단의 새 질문은 남김', () => {
+  const { dropRepeatedAsk } = require('../src/chat/reply-finish.js');
+  const h = [A('행사 목적, 장소, 홍보하실 제품을 알려 주세요.')];
+  assert.equal(dropRepeatedAsk('행사 장소와 제품, 목적 알려 주세요. 전기는 되나요?', h), '전기는 되나요?');
+});

@@ -27,13 +27,18 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
   if (new Set(okCalcs.map((c) => c.subtotal)).size >= 2) {
     if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m.test(reply)) return picsAfterTotal(reply);
     // 표 없이 쓴 비교: 앞 구성의 명세를 서버 값으로 마지막 구성 명세 위에 함께 보임(앞 구성 줄이 빠지고 카드 하나만 남지 않게)
-    const others = okCalcs.filter((c, i) => c.subtotal !== quote.subtotal && okCalcs.findLastIndex((d) => d.subtotal === c.subtotal) === i);
+    // 비교는 메뉴 구성이 다른 계산만(같은 메뉴를 인분만 바꿔 다시 부른 재계산은 마지막 것만 — 독립 검수), 구성이 같아도 답이 그 합계를 말했으면 비교로 봄
+    const names = (c) => c.items.map((it) => it.name).sort().join('|');
+    const others = okCalcs.filter((c, i) => c.subtotal !== quote.subtotal && okCalcs.findLastIndex((d) => d.subtotal === c.subtotal) === i
+      && (names(c) !== names(quote) || amounts(reply).includes(c.subtotal)));
+    if (others.length) {
     const own = (line) => others.some((c) => c.items.some((it) => line.includes(it.name.split('(')[0].trim()))) && /\d[\d,]*\s*(?:원|KRW)/i.test(line) && !quote.items.some((it) => line.includes(it.name.split('(')[0].trim()));
     const main = withQuoteDetails(reply.split('\n').filter((l) => !own(l)).join('\n'), [quote], english, lastUserText);
     const first = quoteSpec(quote, { customer: true, english })[0];
     const at = main.indexOf(first);
     const blocks = others.map((c) => quoteSpec(c, { customer: true, english }).join('\n')).join('\n\n') + '\n\n';
     return at < 0 ? main + '\n\n' + blocks.trim() : main.slice(0, at) + blocks + main.slice(at);
+    }
   }
 
   const detail = quoteSpec(quote, { customer: true, english });
