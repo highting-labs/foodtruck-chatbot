@@ -337,3 +337,15 @@ test('브랜딩 위치 사진과 현수막 안내 분리: 위치 사진을 붙�
   assert.ok(/banner-ex/.test(d.reply) && d.meta.bannerGuide, d.reply);
   assert.equal(imgs(d.reply, 'branding'), 0, d.reply);
 });
+
+test('12-16 통합 시험: 케이터링 상담에서 "기업 행사 브랜딩 랩핑 사례 사진 있어요?"에 랩핑 사례 사진(블로그 링크만 주지 않음), 랩핑을 묻지 않는 말엔 안 붙임', async () => {
+  const cat = (t) => run({ messages: [U(t)], state: { type: 'catering' }, script: [text('브랜드 컬러 차량 사례는 [푸드트럭하우스 블로그](https://blog.naver.com/qnehdtksjw)에서 보실 수 있어요.')] });
+  for (const q of ['기업 행사 브랜딩 랩핑 사례 사진 있어요?', '랩핑 차량 사진 볼 수 있어요?', '랩핑한 사례 보여 주세요']) {
+    const r = await cat(q);
+    assert.equal(imgs(r.reply, 'wrap'), 2, q + ' → ' + r.reply);
+    assert.equal(r.meta.wrapCase, true, q);
+  }
+  for (const q of ['랩핑 위치 사진 있어요?', '랩핑은 필요 없어요', '커피 200잔 견적 주세요', '랩핑도 가능한가요?']) {
+    assert.equal(imgs((await cat(q)).reply, 'wrap'), 0, q);   // 위치 질문·거절·무관·사진을 묻지 않는 말
+  }
+});

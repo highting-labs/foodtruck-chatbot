@@ -65,12 +65,14 @@ function wrapCaseFor({ lastText, prevBot }) {
   const wrapFirst = WRAP_WORD.test(t) && !loc && !LOC_ASK.test(t) && !shown(prevBot, WRAP_CASE_MARK);
   return [wrapAsked || wrapFirst ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
-// 케이터링 상담에서 렌탈 말 없이 단독으로 브랜딩 위치·스탠바이미를 물을 때(#257 GPT HOLD S3·S4) — 렌탈 흐름과 같은 판정·같은 사진. 랩핑 사례는 렌탈 상담에서만
+// 케이터링 상담에서 렌탈 말 없이 단독으로 브랜딩 위치·스탠바이미·랩핑 사례를 물을 때(#257 GPT HOLD S3·S4) — 렌탈 흐름과 같은 사진. 랩핑 첫 언급만으로는 붙이지 않음(렌탈 상담에서만)
 function brandCaseFor({ lastText }) {
   const t = String(lastText || '');
   if (NO_PHOTO.test(t)) return '';
   const loc = BRAND_LOC(t), stanby = SHOW_CASES.test(t) && STANBY_ASK.test(t) && !STANBY_OTHER.test(t);
-  return [loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
+  // 랩핑 사례·사진을 직접 보여 달라고 하면 케이터링 상담에서도 같은 사진(12-16 통합 시험: "기업 행사 브랜딩 랩핑 사례 사진 있어요?"에 블로그 링크만 나옴 — #135 범위)
+  const wrap = SHOW_CASES.test(t) && WRAP_WORD.test(t) && (CASE_WORD.test(t) || /사진|보여|볼\s?수/.test(t)) && (!loc || WRAP_LISTED.test(t) || CASE_WORD.test(t));
+  return [wrap ? WRAP_CASE_BLOCK : '', loc ? BRANDING_CASE_BLOCK : '', stanby ? STANBY_CASE_BLOCK : ''].filter(Boolean).join('\n\n');
 }
 // 서버가 사진을 붙인 답에서, 붙인 사진과 바로 어긋나는 '사진(자료)이 없어요'류 단순 미보유 문장만 뺌(#257 실제 모델 S4, GPT 검수 57376f8로 좁힘)
 // 남기는 것: 설치·진행 가능 여부, 디자인 제한, 비용, 소개서 미보유, 다른 종류 사진(예: 스탠바이미 사진을 붙였는데 '랩핑 사진은 없어요') 안내
