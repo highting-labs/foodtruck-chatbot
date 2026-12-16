@@ -148,11 +148,16 @@ function WRAP_RENTAL_ASK(s) { s = String(s || '');
 // 기업·브랜드·회사 행사에 차량을 빌리거나, 행사에 차량만 빌린다는 말은 목적이 분명함.
 function EVENT_VEHICLE_RENTAL(s) {
   if (PERSONAL_PURPOSE.test(s) || /판매|매매|\b(?:sell|selling|sales|start(?:ing)? a business)\b/i.test(s)) return false;
-  if (/(?:렌탈|렌트|대여)(?:은|는|이)?\s*(?:말고|아니)|\bnot (?:rent|renting|lease)\b/i.test(s)) return false;
+  // 제작·개조·구매가 섞이거나 렌탈을 부정하면 정하지 않음(WRAP_RENTAL_ASK와 같은 제외, 독립 검수)
+  if (/제작|개조|특장|만들|구매|구입|매매|중고/.test(s)) return false;
+  if (/(?:렌탈|렌트|대여)(?:은|는|이|가)?\s*(?:말고|아니)|\bnot (?:rent|renting|lease)\b/i.test(s)) return false;
+  // 음식·음료를 내겠다는 말이 같이 있으면 케이터링일 수 있어 기존 목적 확인 흐름(독립 검수 A)
+  if (/\d+\s*(?:잔|인분|명)|커피|음식|음료|간식|식사|제공|대접/.test(s)) return false;
   const ko = s.match(/(?:트럭|차량)\s*(만)?\s*(?:을|를)?\s*(?:렌탈|렌트|대여|빌리|빌려|빌릴)/);
-  if (ko && /행사/.test(s) && (ko[1] || /(?:기업|브랜드|회사)(?:의)?\s*행사/.test(s))) return true;
+  // 기업·브랜드·회사 행사일 때만(개인 행사 "결혼식 행사에 트럭만"은 기존 흐름 — 독립 검수 B)
+  if (ko && /(?:기업|브랜드|회사)(?:의)?\s*(?:행사|이벤트|프로모션)/.test(s)) return true;
   const en = s.match(/\b(?:rent|lease)\s+(?:(only|just)\s+)?(?:(?:the|a)\s+)?(?:food[ -]?)?(?:truck|vehicle)\b(?:\s+(only))?/i);
-  return !!en && /\bevents?\b/i.test(s) && (!!en[1] || !!en[2] || /\b(?:corporate|company|brand)\s+events?\b/i.test(s));
+  return !!en && /\b(?:corporate|company|brand)\s+(?:events?|promotions?)\b/i.test(s);   // 기업·브랜드 행사일 때만(한국어와 같게)
 }
 
 function plan(userTexts, state) {

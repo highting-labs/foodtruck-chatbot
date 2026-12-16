@@ -55,9 +55,7 @@ const REAL = '팝업트럭 관련 견적 문의드립니다. 정확한 행사나
 for (const [name, question] of [
   ['기업 행사 차량만 렌탈', '기업 행사에 푸드트럭 차량만 렌탈하고 싶어요.'],
   ['브랜드 행사 트럭 대여', '브랜드 행사에 트럭을 빌리고 싶어요.'],
-  ['행사 트럭만 대여와 스티커 문의', '행사에 트럭만 빌려 쓰려고 하는데 컵홀더 스티커도 가능할까요?'],
   ['영어 기업 행사 차량 렌탈', 'We want to rent only the food truck vehicle for a corporate event.'],
-  ['영어 행사 트럭만 대여와 스티커 문의', 'We want to rent just the truck for an event, can we get cup-holder stickers too?'],
 ]) {
   test(`v11 ${name}: 목적 확인 없이 첫 답부터 행사·기업 렌탈 상담`, async () => {
     // 분류를 호출하면 기존 오분류를 흉내 내고, 상담부터 호출하면 렌탈 답을 돌려준다.
@@ -259,4 +257,10 @@ test('#247 팝업 일반 상담: 모델 답의 대표번호(이름표 있어도)
   assert.match(only.reply, /연락처/);
   const ask = await run({ messages: [U(q), A('필요한 집기나 설비가 있으신가요?'), U('회사 대표번호 알려 주세요')], state: { type: 'rental_event' }, script: [text('대표번호는 1877-6901이에요.')] });
   assert.equal((ask.reply.match(/1877-6901/g) || []).length, 1);
+});
+
+test('v11 독립 검수: 기업 행사 차량 렌탈 규칙은 좁게 — 음식 제공·개인 행사·제작·부정은 기존 흐름', () => {
+  const { POPUP_RENTAL } = require('../src/inquiry/inquiry.js');
+  for (const t of ['기업 행사로 푸드트럭 차량만 렌탈하고 싶어요.', '브랜드 행사에 트럭 렌탈 문의드려요']) assert.equal(POPUP_RENTAL(t), true, t);
+  for (const t of ['행사에 트럭만 빌려 쓰려고 하는데 컵홀더 스티커도 가능할까요?', 'We want to rent just the truck for an event, can we get cup-holder stickers too?', '회사 행사에 푸드트럭 대여해서 커피 200잔 제공하고 싶어요.', '친구 결혼식 행사에 트럭만 빌리고 싶어요', '기업 행사용 트럭 제작하고 싶은데 차량 대여 비용은요?', '회사 행사인데 차량 대여가 아니라 케이터링이에요']) assert.equal(POPUP_RENTAL(t), false, t);
 });

@@ -90,7 +90,7 @@ function dropNoMaterial(text, attached) {
   const has = Object.keys(PHOTO_KINDS).filter((k) => String(attached || '').includes(k));
   if (!has.length) return String(text);
   const other = Object.keys(PHOTO_KINDS).filter((k) => !has.includes(k));
-  const contradicts = (sen) => !/소개서|비용|금액|요금|가능\s*여부/.test(sen)
+  const contradicts = (sen) => !/소개서|비용|금액|요금|가능\s*여부|\d\s?(?:원|만)|옵션|크기|규격|제한/.test(sen)
     && (NO_PHOTO_SAID.test(sen) || (BLOG_INSTEAD.test(sen) && !EXTRA_CASES.test(sen) && (PHOTO_SUBJECT.test(sen) || /푸드트럭하우스\s*블로그|^\s*블로그에서/.test(sen))))
     && (has.some((k) => PHOTO_KINDS[k].test(sen)) || !other.some((k) => PHOTO_KINDS[k].test(sen)));   // 붙인 종류를 말하거나 종류를 말하지 않은 문장만
   return String(text).split('\n').map((line) => line.split(/(?<=[.?!])\s+/).filter((sen) => !contradicts(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();

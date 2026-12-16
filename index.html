@@ -1074,7 +1074,7 @@ document.getElementById('calc').onclick=()=>{
       i++;
       while (i + 1 < lines.length) {
         const cells = tableCells(lines[i + 1]);
-        if (!cells) break;
+        if (!cells || cells.length !== head.length) break;   // 칸 수가 맞는 줄만 표의 행(표 바로 뒤 "A | B" 문장은 일반 줄)
         rows.push(row(cells, 'td'));
         i++;
       }

@@ -370,3 +370,9 @@ test('12-16 통합 시험: 케이터링 상담에서 "기업 행사 브랜딩 �
     assert.equal(imgs((await cat(q)).reply, 'wrap'), 0, q);   // 위치 질문·거절·무관·사진을 묻지 않는 말
   }
 });
+
+test('v11 독립 검수: 사진 없음 문장이라도 금액·옵션·설치·크기 정보가 같이 있으면 남김', () => {
+  const { dropNoMaterial } = require('../src/chat/case-photos.js');
+  assert.equal(dropNoMaterial('스탠바이미 사진은 없어요, 옵션은 3만원이에요.\n스탠바이미 사진은 아직 없어요.', '/images/cases/standby-1.jpg'), '스탠바이미 사진은 없어요, 옵션은 3만원이에요.');
+  assert.match(dropNoMaterial('사례 사진은 없어서 설치 크기는 담당자가 확인해요.', '/images/cases/wrap-1.jpg'), /설치 크기/);
+});
