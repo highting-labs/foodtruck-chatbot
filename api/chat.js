@@ -230,8 +230,16 @@ module.exports = async function handler(req, res) {
       }
       if (calcs.length) return;
       cmpDone = true;
-      const out = cmpOpen.input ? await calculateQuote({ ...cmpOpen.input, userTexts: allUserTexts }) : null;
-      if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: cmpOpen.input }));
+      let chosen = cmpOpen.input;
+      if (chosen && Array.isArray(chosen.multi)) {
+        // 비교한 후보 가운데 손님 진행 말에 이름이 나온 구성 하나만(둘 다·하나도 없으면 전달하지 않고 확인 질문)
+        const said = String((lastUser && lastUser.content) || '').replace(/\s+/g, '');
+        const keys = (inp) => (inp.items || []).map((it) => String(it.name).split('(')[0].replace(/\s+/g, '').replace(/세트$/, '')).filter((k) => k.length >= 2);
+        const hits = chosen.multi.filter((inp) => keys(inp).some((k) => said.includes(k)));
+        chosen = hits.length === 1 ? hits[0] : null;
+      }
+      const out = chosen ? await calculateQuote({ ...chosen, userTexts: allUserTexts }) : null;
+      if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: chosen }));
       else cmpHold = true;
     };
     let followup;
@@ -457,7 +465,10 @@ module.exports = async function handler(req, res) {
       const { outState } = await buildNextState({ askedNow, calcs: previewOnly || cmpHold ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
       // 비교 견적 입력: 비교만 한 턴이면 서버가 실제로 계산한 입력 전체를 봉인해 남김. 계산·접수·변경·취소가 있었던 턴이면 버리고, 아무 일 없는 턴만 그대로 이어 줌(#113 v10 TC-04)
       { const lastText = (lastUser && lastUser.content) || '';
-        const okIn = previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
+        // 한 턴에 구성이 다른 견적을 둘 이상 계산한 비교(v11 C): 마지막 것 하나만 봉인하면 "간편세트로 진행"에 베이직으로 전달되던 일 → 후보를 모두 봉인하고 진행 말로 고름
+        const oks = previewOnly ? calcs.filter((c, i) => c && c.status === 'ok' && c._input && calcs.findLastIndex((d) => d && d.status === 'ok' && d._input && d.subtotal === c.subtotal) === i) : [];
+        const strip = (inp) => { const { userTexts, ...rest } = inp; return rest; };
+        const okIn = oks.length >= 2 ? { userTexts: null, multi: oks.map((c) => strip(c._input)) } : previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
         if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); if (sealed) outState.cmp = sealed; }
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
