@@ -65,7 +65,10 @@ function labelPortion(text, base, others = []) {
   if (near.length) return new Set(near).size === 1 ? near[0] : 'ambiguous';
   // 다른 메뉴 이름에 붙은 개수는 그 메뉴 몫이라 빼고 봄
   const rest = [base, ...others].reduce((x, n) => x.replace(nearRe(n), ''), s);
-  const loose = [...rest.replace(/\([^()]*,[^()]*\)/g, '').matchAll(/(?<!\d)(?<!\d\.)(\d+)(?:개짜리|ea(?![a-z+]))(?!(?:현수막|배너|부스|트럭|차량|박스|곳|대|세트|장))(로|으로|씩|요|$)?/g)];
+  // 메뉴가 아닌 물건(현수막·배너·부스 등)이 같은 절에 있으면 그 물건의 개수라 읽지 않음(E14 "현수막은 3개짜리로")
+  const NOT_FOOD = /현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기|세트|곳|대(?![가-힣])/;
+  const loose = rest.replace(/\([^()]*,[^()]*\)/g, '').split(/[,.!?;，。]/).filter((c) => !NOT_FOOD.test(c))
+    .flatMap((c) => [...c.matchAll(/(?<!\d)(?<!\d\.)(\d+)(?:개짜리|ea(?![a-z+]))(?!(?:현수막|배너|부스|트럭|차량|박스|곳|대|세트|장))(로|으로|씩|요|$)?/g)]);
   if (!loose.length) return undefined;
   // 메뉴가 하나뿐이고 "4개짜리로(요)"처럼 끝맺으면 그 메뉴의 개수, 그 밖에는 담당자 확인
   return !others.length && loose.length === 1 && loose[0][2] !== undefined ? Number(loose[0][1]) : 'ambiguous';
