@@ -181,3 +181,21 @@ test('마지막 멘트 판정: 숫자 목록의 번호 뒤에서 문장이 갈�
   assert.equal(check('안내 사항입니다.\n1. 메뉴 안내\n\n' + handoff), true);
   assert.equal(check(handoff + '\n2. 행사 날짜를 알려 주세요.'), false);
 });
+
+
+test('마지막 멘트 판정: 질문 머리말과 바로 뒤 조건 목록을 함께 판단(#320)', () => {
+  const { shouldCloseForQuote } = require('../src/chat/card-and-followups.js');
+  const handoff = '담당자가 확인해서 금액을 안내드릴게요.';
+  const check = (reply) => shouldCloseForQuote({ lastUserText: '커피 견적 부탁해요', reply });
+  for (const block of [
+    '아래 내용을 알려 주세요.\n1. 세트 종류\n2. 배식 시간',
+    '다음 정보를 말씀해 주세요.\n\n- 행사 날짜\n- 전기',
+    '아래 항목을 선택해 주세요.\n1) 세트 종류',
+  ]) {
+    assert.equal(check(handoff + '\n\n' + block), false, block);
+    assert.equal(check(block + '\n\n' + handoff), false, block);
+  }
+  assert.equal(check('행사 조건을 정리했어요.\n1. 배식 시간: 14시\n2. 전기 가능\n\n' + handoff), true);
+  assert.equal(check('아래 내용을 알려 주세요.\n참고 자료입니다.\n1. 배식 시간: 14시\n\n' + handoff), true);
+  assert.equal(check('아래 내용을 알려 주세요.\n1. 성함\n2. 연락처\n\n' + handoff), true);
+});
