@@ -846,3 +846,9 @@ test('12-16 사용자 확정: 손님 합계 줄에는 부가세 별도 표기 �
   assert.match(html, /<span class="lab">예상 금액<\/span>/);
   assert.match(html, /const note=`부가세 별도 \(세금계산서 발행 가능\)/);
 });
+
+test('12-16 #327 검수: 영문 여러 장소 예상 견적도 합계 줄에 VAT 표기 없이 아래 줄로', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'chat', 'multi-site-flow.js'), 'utf8');
+  assert.doesNotMatch(src, /KRW\*\* \(VAT|KRW \(VAT excluded\)\*\*/);
+  assert.match(src, /※ VAT \(10%\) is not included\./);
+});
