@@ -175,6 +175,13 @@ test('12-16 EA 표현이 달라도 같은 비례 단가 — 괄호 이름·Nea·
       assert.equal(q.status, 'ok', text);
       assert.equal(q.items[0].unitPrice, price, text);
     }
+    // 여러 메뉴: 메뉴마다 붙은 개수로 각자 비례 단가, 어느 메뉴인지 모를 개수는 계산하지 않음
+    const multi = (t) => qe.calculateQuote({ items: [{ name: '미니붕어빵', servings: 300 }, { name: '어묵', servings: 300 }], region: '강남구', eventDate: '2026-12-20', startTime: '12:00', powerAvailable: true, userTexts: [t] });
+    const both = await multi('미니붕어빵 3ea 어묵 1ea 각 300인분');
+    assert.deepEqual(both.items.map((i) => i.unitPrice), [2100, 1300]);
+    const fixed = await multi('미니붕어빵 300인분 4개짜리 말고 3개짜리로, 어묵 1ea 300인분');
+    assert.deepEqual(fixed.items.map((i) => i.unitPrice), [2100, 1300]);
+    assert.equal((await multi('미니붕어빵 300인분, 어묵 300인분. 3개짜리로요')).status, 'portion_unconfirmed');
     // 손님은 개수를 말하지 않았는데 넘겨받은 이름에만 다른 개수 → 기준가(3,500)로 계산하지 않고 확인
     const q = await Q('미니붕어빵(4ea)', '미니붕어빵 500인분');
     assert.equal(q.status, 'portion_unconfirmed');
@@ -203,4 +210,12 @@ test('12-16 이름표 개수: 메뉴 이름에 붙은 것만 그 메뉴 개수, 
   assert.deepEqual(r('떡튀 세트(떡볶이, 튀김4ea) 100인분'), []);
   assert.deepEqual(r('타코야끼 10ea 300인분'), []);
   assert.deepEqual(r('미니붕어빵(5ea) 320인분'), []);
+});
+
+test('12-16 정정 표현: "4개짜리 말고 3개짜리로"는 3, 정정 없는 부정은 앞서 정한 개수 유지', () => {
+  const m = [{ name: '미니붕어빵(5ea)', price: 3500 }, { name: '어묵(2ea+국물)', price: 2500 }];
+  const r = (...t) => [...portionRequests(t, m)];
+  assert.deepEqual(r('미니붕어빵 500인분 4개짜리 말고 3개짜리로요'), [['미니붕어빵', 3]]);
+  assert.deepEqual(r('미니붕어빵(4ea) 아니고 2ea로 500인분'), [['미니붕어빵', 2]]);
+  assert.deepEqual(r('미니붕어빵 2개씩 300인분', '4개짜리 아니에요'), [['미니붕어빵', 2]]);
 });
