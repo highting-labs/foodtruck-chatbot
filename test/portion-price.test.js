@@ -108,8 +108,10 @@ test('12-03: 견적 엔진·고객/담당자 명세에 조절 개수와 비례 �
   const restored = await calculateQuote({...input,items:[{name:'미니붕어빵(3ea)',servings:300}],userTexts:['미니붕어빵 3개씩','15시 시작으로 변경', '미니붕어빵 기본 제공 개수로 다시 변경해 주세요.']});
   assert.equal(restored.items[0].unitPrice,3500);
   assert.equal(restored.subtotal,1150000);
+  // 12-16 확정(축소 가능한 EA 메뉴 모두 비례): 보드의 개수별 줄 이름 그대로 말해도 "5개씩"과 같은 비례 단가(예전 12-03: 추가 요청 메뉴로 담당자 확인)
   const extra = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['추가 요청 메뉴 군밤(5ea) 400인분']});
-  assert.equal(extra.status,'extra_menu');
+  assert.equal(extra.status,'ok');
+  assert.equal(extra.items[0].unitPrice,1800);
   const adjust = await calculateQuote({...input,items:[{name:'군밤(5ea)',servings:400}],userTexts:['군밤 10개에서 5개로 줄여 400인분 주문할게요.']});
   assert.equal(adjust.items[0].unitPrice,1800);   // 1,750 → 100원 단위 올림(12-16)
 });
@@ -149,4 +151,83 @@ test('12-16 사용자 확정: 대규모 행사 — 차량 대수·시간당 기�
   assert.equal(r.trucks, 1);   // 3,000잔이어도 차량을 자동으로 늘리지 않음
   assert.equal(r.discountable, true);   // 할인은 '담당자 확인' 표시만 — 금액 변화 없음
   assert.equal(r.food, 3000 * 3500);
+});
+
+// 12-16 보드 대조(EA 축소 메뉴): 운영 보드의 개수별 줄(미니붕어빵 2·3·4ea, 군밤 5ea)은 금액 없음.
+// 손님이 "미니붕어빵(2ea)"·"3ea"·"4개짜리"처럼 말해도 "2개씩"과 같은 비례 단가, 이름에만 개수가 있으면 기준가로 계산하지 않음
+test('12-16 EA 표현이 달라도 같은 비례 단가 — 괄호 이름·Nea·N개짜리, 이름에만 개수면 기준가 금지', async () => {
+  const SNAP = require('../src/menu/menu-snapshot.json').rows;
+  const row = (category, name, unit_price) => ({ category, name, spec: '인', unit_price, type: 'menu', note: '', sort_order: 999 });
+  const rows = [...SNAP, row('겨울간식', '군밤(10ea)', 3500), row('겨울간식', '미니붕어빵(2ea)', null), row('겨울간식', '미니붕어빵(3ea)', null), row('겨울간식', '미니붕어빵(4ea)', null), row('겨울간식', '군밤(5ea)', null)];
+  const saved = { fetch: global.fetch, env: { ...process.env } };
+  Object.assign(process.env, { SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test' });
+  for (const k of Object.keys(require.cache)) if (/[\\/](src|api)[\\/]/.test(k)) delete require.cache[k];
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) });
+  try {
+    const qe = require('../src/quote/quote-engine.js');
+    const Q = (name, t) => qe.calculateQuote({ items: [{ name, servings: 500 }], region: '강남구', eventDate: '2026-12-20', startTime: '12:00', powerAvailable: true, userTexts: [t] });
+    for (const [name, text, price] of [
+      ['미니붕어빵', '미니붕어빵 2개씩 500인분', 1400], ['미니붕어빵(2ea)', '미니붕어빵(2ea) 500인분', 1400],
+      ['미니붕어빵(3ea)', '미니붕어빵 3ea 500인분', 2100], ['미니붕어빵(4ea)', '미니붕어빵(4ea) 500인분', 2800],
+      ['미니붕어빵', '미니붕어빵 4개짜리 500인분', 2800], ['군밤', '군밤 5개씩 500인분', 1800], ['군밤(5ea)', '군밤(5ea) 500인분', 1800],
+      ['어묵(1ea)', '어묵(1ea) 500인분', 1300], ['미니붕어빵(5ea)', '미니붕어빵(5ea) 500인분', 3500]]) {
+      const q = await Q(name, text);
+      assert.equal(q.status, 'ok', text);
+      assert.equal(q.items[0].unitPrice, price, text);
+    }
+    // 여러 메뉴: 메뉴마다 붙은 개수로 각자 비례 단가, 어느 메뉴인지 모를 개수는 계산하지 않음
+    const multi = (t) => qe.calculateQuote({ items: [{ name: '미니붕어빵', servings: 300 }, { name: '어묵', servings: 300 }], region: '강남구', eventDate: '2026-12-20', startTime: '12:00', powerAvailable: true, userTexts: [t] });
+    const both = await multi('미니붕어빵 3ea 어묵 1ea 각 300인분');
+    assert.deepEqual(both.items.map((i) => i.unitPrice), [2100, 1300]);
+    const fixed = await multi('미니붕어빵 300인분 4개짜리 말고 3개짜리로, 어묵 1ea 300인분');
+    assert.deepEqual(fixed.items.map((i) => i.unitPrice), [2100, 1300]);
+    assert.equal((await multi('미니붕어빵 300인분, 어묵 300인분. 3개짜리로요')).status, 'portion_unconfirmed');
+    // 손님은 개수를 말하지 않았는데 넘겨받은 이름에만 다른 개수 → 기준가(3,500)로 계산하지 않고 확인
+    const q = await Q('미니붕어빵(4ea)', '미니붕어빵 500인분');
+    assert.equal(q.status, 'portion_unconfirmed');
+    assert.equal(q.subtotal, undefined);
+  } finally {
+    global.fetch = saved.fetch;
+    for (const k of Object.keys(process.env)) if (!(k in saved.env)) delete process.env[k];
+    Object.assign(process.env, saved.env);
+    for (const k of Object.keys(require.cache)) if (/[\\/](src|api)[\\/]/.test(k)) delete require.cache[k];
+  }
+});
+
+// 12-16 #331 검수 지적: 메뉴와 상관없는 "N개짜리"·부정·여러 메뉴
+test('12-16 이름표 개수: 메뉴 이름에 붙은 것만 그 메뉴 개수, 떨어진 것은 담당자 확인, 부정은 읽지 않음', () => {
+  const m = [{ name: '미니붕어빵(5ea)', price: 3500 }, { name: '어묵(2ea+국물)', price: 2500 }, { name: '타코야끼(10ea)', price: 5000 }, { name: '떡튀 세트(떡볶이, 튀김4ea)', price: 5000 }];
+  const r = (...t) => [...portionRequests(t, m)];
+  assert.deepEqual(r('미니붕어빵 300인분, 3개짜리 현수막'), []);
+  assert.deepEqual(r('미니붕어빵 300인분이에요. 현수막은 3개짜리로 해 주세요, 강남 12월 24일 14시, 전기 있어요'), []);   // 실제 모델 회귀 E14
+  assert.deepEqual(r('미니붕어빵 300인분, X배너는 2개짜리로요'), []);
+  assert.deepEqual(r('미니붕어빵 300인분이에요 현수막은 3개짜리로 해 주세요'), []);   // 문장 부호 없이 이어 써도 현수막 개수
+  assert.deepEqual(r('미니붕어빵 300인분이고 부스 2개짜리로요'), []);
+  assert.deepEqual(r('현수막 3개짜리 미니붕어빵 300인분'), []);   // 물건 개수가 메뉴 이름 앞에 와도 메뉴 개수 아님
+  assert.deepEqual(r('미니붕어빵 300인분 박스 포장 4개짜리로요'), []);   // 물건과 개수 사이에 다른 말이 껴도 물건 개수
+  assert.deepEqual(r('미니붕어빵 300인분 배너는 3ea로요'), []);
+  assert.deepEqual(r('현수막 없이 미니붕어빵 3개씩 300인분'), [['미니붕어빵', 3]]);   // 사이에 메뉴 이름이 있으면 메뉴 개수
+  assert.deepEqual(r('미니붕어빵 300인분 4개짜리로 해주세요 현수막은 없어요'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('미니붕어빵 세트 4개짜리로요'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('미니붕어빵 300인분이고 행사는 2개짜리 부스 2곳'), []);
+  assert.deepEqual(r('미니붕어빵 300인분 4개짜리 아니고 기본으로'), []);
+  assert.deepEqual(r('미니붕어빵 2개씩 300인분', '15시 시작이에요 4개짜리 아니고'), [['미니붕어빵', 2]]);
+  assert.deepEqual(r('미니붕어빵 300인분, 어묵 300인분. 3개짜리로요'), [['미니붕어빵', 'ambiguous'], ['어묵', 'ambiguous']]);
+  assert.deepEqual(r('미니붕어빵 3ea 어묵 1ea 300인분'), [['미니붕어빵', 3], ['어묵', 1]]);
+  assert.deepEqual(r('미니붕어빵 300인분, 어묵 1ea 300인분'), [['어묵', 1]]);
+  assert.deepEqual(r('4개짜리 미니붕어빵 500인분'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('미니붕어빵 500인분 4개짜리로 해주세요'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('떡튀 세트(떡볶이, 튀김4ea) 100인분'), []);
+  assert.deepEqual(r('타코야끼 10ea 300인분'), []);
+  assert.deepEqual(r('미니붕어빵(5ea) 320인분'), []);
+});
+
+test('12-16 정정 표현: "4개짜리 말고 3개짜리로"는 3, 정정 없는 부정은 앞서 정한 개수 유지', () => {
+  const m = [{ name: '미니붕어빵(5ea)', price: 3500 }, { name: '어묵(2ea+국물)', price: 2500 }];
+  const r = (...t) => [...portionRequests(t, m)];
+  assert.deepEqual(r('미니붕어빵 500인분 4개짜리 말고 3개짜리로요'), [['미니붕어빵', 3]]);
+  assert.deepEqual(r('미니붕어빵(4ea) 아니고 2ea로 500인분'), [['미니붕어빵', 2]]);
+  assert.deepEqual(r('미니붕어빵 2개씩 300인분', '4개짜리 아니에요'), [['미니붕어빵', 2]]);
+  assert.deepEqual(r('미니붕어빵 3ea 300인분, 시간은 바꾸지 않을게요'), [['미니붕어빵', 3]]);   // 개수와 다른 절의 부정
+  assert.deepEqual(r('미니붕어빵 3ea 300인분 대신 어묵 1ea 300인분'), [['미니붕어빵', 'ambiguous'], ['어묵', 1]]);   // 바꾸는 말 → 미니붕어빵은 확인
 });

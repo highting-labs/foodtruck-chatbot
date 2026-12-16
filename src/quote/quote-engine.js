@@ -5,7 +5,7 @@
 //   AI는 메뉴 '이름'과 인분, 아는 조건만 넘기고, 단가는 여기서 메뉴판으로 찾는다.
 
 const { getMenuData, findMenu, findExtra, suggest, seasonNote } = require('../menu/menu-source.js');
-const { pricePortion, portionRequests, baseName, isPortionLabel } = require('./portion-price.js');
+const { pricePortion, portionRequests, baseName, isPortionLabel, eaCount } = require('./portion-price.js');
 const { calc, RULES, VENUE_NOTICE_FULL, DISCOUNT_NOTICE, serveRange, hoursBetween } = require('./quote-calc.js');
 const { VENUE_NOTICE_EN_SHORT, VENUE_NOTICE_EN_FULL } = require('../knowledge/knowledge.js');
 const { capacityCheck, capacityGuide } = require('../integrations/capacity.js');
@@ -100,6 +100,9 @@ async function calculateQuote({ milkDrinks = [], items = [], region = "", eventD
     const fromPortion = requests.has(base) && isPortionLabel(m, it.name);
     if (x && !fromPortion && !data.menus.some((mm) => mm.name === it.name)) { extraAsked.push(x.name); continue; }
     if (!m) { unknown.push({ asked: it.name, candidates: suggest(data, it.name) }); continue; }
+    // 12-16: 넘겨받은 이름에 기준과 다른 개수가 적혀 있는데("미니붕어빵(4ea)") 손님 말에 개수 요청·기본 복귀가 전혀 없으면 기준가로 계산하지 않음(개수는 손님 말에서만)
+    const named = eaCount(it.name), baseEa = eaCount(m.name);
+    if (named && baseEa && named !== baseEa && requests.get(base) === undefined) { portionUnconfirmed.push(m.name); continue; }
     const adjusted = pricePortion(m, requests.get(base));
     if (adjusted.status !== 'ok') { portionUnconfirmed.push(m.name); continue; }
     priced.push({ name: adjusted.name, price: adjusted.price, qty: Number(it.servings) || 0, cat: m.cat, label: m.label, min: m.min, contents: seasonNote(m.note) });
