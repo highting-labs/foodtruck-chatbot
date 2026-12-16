@@ -237,7 +237,7 @@ module.exports = async function handler(req, res) {
         const keys = (inp) => (inp.items || []).map((it) => String(it.name).split('(')[0].replace(/\s+/g, '').replace(/세트$/, '')).filter((k) => k.length >= 2);
         const common = (k) => chosen.multi.every((o) => keys(o).includes(k));   // 모든 후보에 있는 메뉴(츄러스 등)는 고르는 근거가 아님
         const hits = chosen.multi.filter((inp) => keys(inp).some((k) => !common(k) && said.includes(k)));
-        chosen = hits.length === 1 ? hits[0] : null;
+        chosen = hits.length === 1 && !/아니|말고|빼|대신|제외/.test(said) ? hits[0] : null;   // 부정이 섞인 말("간편세트는 아니고")은 확인 질문(독립 검수)
       }
       const out = chosen ? await calculateQuote({ ...chosen, userTexts: allUserTexts }) : null;
       if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: chosen }));
@@ -470,7 +470,7 @@ module.exports = async function handler(req, res) {
         const oks = previewOnly ? calcs.filter((c, i) => c && c.status === 'ok' && c._input && calcs.findLastIndex((d) => d && d.status === 'ok' && d._input && d.subtotal === c.subtotal) === i) : [];
         const strip = (inp) => { const { userTexts, ...rest } = inp; return rest; };
         const okIn = oks.length >= 2 ? { userTexts: null, multi: oks.map((c) => strip(c._input)) } : previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
-        if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); if (sealed) outState.cmp = sealed; }
+        if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
