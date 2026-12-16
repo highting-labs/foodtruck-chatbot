@@ -46,8 +46,10 @@ function portionRequest(text) {
 const LABEL_NOT = /말고|아니|제외|취소|싫|않|대신/;
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const nearRe = (base) => new RegExp(esc(base) + '(?:\\((\\d+)ea\\)|(\\d+)ea(?![a-z+])|(\\d+)개짜리)|(\\d+)개짜리' + esc(base), 'g');
+// 메뉴가 아닌 물건 바로 뒤 개수("현수막은 3개짜리"·"부스 2개짜리")는 그 물건 몫이라 빼고 봄(실제 모델 회귀 E14)
+const ITEM_COUNT = /(?:현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기)(?:은|는|을|를|이|가|도|만|으로|로)?\d+(?:개짜리|ea(?![a-z+]))/g;
 function labelPortion(text, base, others = []) {
-  const s = key(text);
+  const s = key(text).replace(ITEM_COUNT, '');
   // 부정·정정은 그 메뉴 이름부터 다음 메뉴 이름 전까지만 봄(다른 메뉴의 정정이 옮겨 가지 않게)
   const at = s.indexOf(base);
   const next = others.map((n) => s.indexOf(n, at + 1)).filter((x) => at >= 0 && x > at);
@@ -65,9 +67,7 @@ function labelPortion(text, base, others = []) {
   if (near.length) return new Set(near).size === 1 ? near[0] : 'ambiguous';
   // 다른 메뉴 이름에 붙은 개수는 그 메뉴 몫이라 빼고 봄
   const rest = [base, ...others].reduce((x, n) => x.replace(nearRe(n), ''), s);
-  // 메뉴가 아닌 물건 바로 뒤 개수("현수막은 3개짜리"·"부스 2개짜리")는 그 물건 몫이라 빼고 봄(실제 모델 회귀 E14)
-  const ITEM_COUNT = /(?:현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기)(?:은|는|을|를|이|가|도|만|으로|로)?\d+(?:개짜리|ea(?![a-z+]))/g;
-  const loose = rest.replace(/\([^()]*,[^()]*\)/g, '').replace(ITEM_COUNT, '').split(/[,.!?;，。]/)
+  const loose = rest.replace(/\([^()]*,[^()]*\)/g, '').split(/[,.!?;，。]/)
     .flatMap((c) => [...c.matchAll(/(?<!\d)(?<!\d\.)(\d+)(?:개짜리|ea(?![a-z+]))(?!(?:현수막|배너|부스|트럭|차량|박스|곳|대|세트|장))(로|으로|씩|요|$)?/g)]);
   if (!loose.length) return undefined;
   // 메뉴가 하나뿐이고 "4개짜리로(요)"처럼 끝맺으면 그 메뉴의 개수, 그 밖에는 담당자 확인
