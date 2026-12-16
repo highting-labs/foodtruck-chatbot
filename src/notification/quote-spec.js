@@ -132,7 +132,8 @@ function quoteSpec(q, { customer = false, english = false } = {}) {
   const OPT = [['X배너', /x\s?배너|엑스\s?배너/i, '개'], ['스티커', /스티커/, '개'], ['섹터이동', /섹터/, '회'], ['모니터', /모니터/, '대'], ['실내부스', /부스|팝업|pop\s?up/i, '회']];
   for (const [k, re, u] of OPT) if (c[k] > 0) { const n = qtyOf(re); L.push(line(`${k}${n ? ` ${n}${u}` : ''}`, money(c[k]))); }
   const sub = Number(q.subtotal) || 0;
-  L.push(customer ? (english ? `**Total ${money(sub)}** (estimate; VAT excluded)` : `**합계 ${money(sub)}** (공급가액 · 부가세 별도 · 확정 전 예상 금액)`)
+  // 12-16 사용자 확정: 손님에게 보이는 합계 줄에는 '부가세 별도'를 쓰지 않고(공급가액 = 예상 금액), 아래 줄에 부가세 별도 안내를 둠. 담당자용 줄은 기존 표기 그대로
+  L.push(customer ? (english ? `**Total ${money(sub)}** (supply value; estimate)\n※ VAT (10%) is not included.` : `**합계 ${money(sub)}** (공급가액 · 확정 전 예상 금액)\n※ 부가세 별도(10%)예요.`)
     : `- 합계 ${money(sub)}(부가세 별도) · 부가세 포함 ${money(sub + Math.round(sub * RULES.VAT))}`);
   return L;
 }

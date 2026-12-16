@@ -748,7 +748,7 @@ test('v9: 재계산 없이 이미 안내한 상세를 다시 표시할 때 공�
   assert.equal(again.tools.length, 0);
   assert.equal(again.calls.slack.length + again.calls.sheet.length, 0);
   assert.match(again.reply, /간편세트\(커피음료 4종\) 3,300원 × 400잔 — 1,320,000원/);
-  assert.match(again.reply, /\*\*합계 1,420,000원\*\* \(공급가액 · 부가세 별도 · 확정 전 예상 금액\)/);
+  assert.match(again.reply, /\*\*합계 1,420,000원\*\* \(공급가액 · 확정 전 예상 금액\)\n※ 부가세 별도\(10%\)예요\./);   // 12-16: 합계 줄에 부가세 표기 없음, 아래 줄에 안내
 });
 
 test('v9: 같은 금액의 변경 전송 실패 시 성공 상태를 유지하고 다음 턴에 한 번 재시도', async () => {
@@ -828,4 +828,27 @@ test('#113 v10 실제 수신 TC-04b 재현: 비교 요청에 모델이 계산 �
   assert.equal(ok.calls.slack.length, 1);
   assert.match(ok.calls.slack[0], /300잔/);
   assert.match(ok.calls.slack[0], /1,090,000/);
+});
+
+test('12-16 사용자 확정: 손님 합계 줄에는 부가세 별도 표기 없음, 아래 줄에 한 번만 안내. 담당자 명세·간편견적 하단 안내는 그대로', () => {
+  const { quoteSpec } = require('../src/notification/quote-spec.js');
+  const { withQuoteDetails } = require('../src/chat/quote-reply.js');
+  const q = { status: 'ok', items: [{ name: '베이직세트(커피음료 7종)', servings: 200, unitPrice: 3500, amount: 700000 }], costs: { 출장비: 100000 }, subtotal: 800000, region: '강남구', regionGroup: '서울·경기남부', trucks: 1, _input: {} };
+  const cust = quoteSpec(q, { customer: true }).at(-1);
+  assert.match(cust, /^\*\*합계 800,000원\*\* \(공급가액 · 확정 전 예상 금액\)\n※ 부가세 별도\(10%\)예요\.$/);
+  assert.doesNotMatch(cust.split('\n')[0], /부가세|VAT/);
+  assert.doesNotMatch(quoteSpec(q, { customer: true, english: true }).at(-1).split('\n')[0], /VAT/);
+  assert.match(quoteSpec(q).at(-1), /합계 800,000원\(부가세 별도\) · 부가세 포함 880,000원/);   // 담당자용 그대로
+  // 모델이 앞 답의 ※ 줄까지 베껴 써도 한 번만
+  const out = withQuoteDetails('견적 드려요.\n**합계 800,000원** (공급가액 · 확정 전 예상 금액)\n※ 부가세 별도(10%)예요.\n\n진행하실까요?', [q], false, '');
+  assert.equal(out.match(/※ 부가세 별도/g).length, 1);
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /<span class="lab">예상 금액<\/span>/);
+  assert.match(html, /const note=`부가세 별도 \(세금계산서 발행 가능\)/);
+});
+
+test('12-16 #327 검수: 영문 여러 장소 예상 견적도 합계 줄에 VAT 표기 없이 아래 줄로', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'chat', 'multi-site-flow.js'), 'utf8');
+  assert.doesNotMatch(src, /KRW\*\* \(VAT|KRW \(VAT excluded\)\*\*/);
+  assert.match(src, /※ VAT \(10%\) is not included\./);
 });
