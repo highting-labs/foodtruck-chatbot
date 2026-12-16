@@ -67,7 +67,10 @@ function labelPortion(text, base, others = []) {
   const rest = [base, ...others].reduce((x, n) => x.replace(nearRe(n), ''), s);
   // 메뉴가 아닌 물건(현수막·배너·부스 등)이 같은 절에 있으면 그 물건의 개수라 읽지 않음(E14 "현수막은 3개짜리로")
   const NOT_FOOD = /현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기|세트|곳|대(?![가-힣])/;
-  const loose = rest.replace(/\([^()]*,[^()]*\)/g, '').split(/[,.!?;，。]/).filter((c) => !NOT_FOOD.test(c))
+  const clauses = rest.replace(/\([^()]*,[^()]*\)/g, '').split(/[,.!?;，。]/);
+  // 건너뛰는 절에 이 메뉴 이름과 개수가 함께 있으면("미니붕어빵 세트 4개짜리로요") 어느 물건 개수인지 몰라 담당자 확인
+  if (clauses.some((c) => NOT_FOOD.test(c) && c.includes(base) && /\d+(?:개짜리|ea)/.test(c))) return 'ambiguous';
+  const loose = clauses.filter((c) => !NOT_FOOD.test(c))
     .flatMap((c) => [...c.matchAll(/(?<!\d)(?<!\d\.)(\d+)(?:개짜리|ea(?![a-z+]))(?!(?:현수막|배너|부스|트럭|차량|박스|곳|대|세트|장))(로|으로|씩|요|$)?/g)]);
   if (!loose.length) return undefined;
   // 메뉴가 하나뿐이고 "4개짜리로(요)"처럼 끝맺으면 그 메뉴의 개수, 그 밖에는 담당자 확인
