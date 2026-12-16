@@ -411,7 +411,7 @@ async function handleLead(input, ctx = {}) {
     p.isUpdate ? `[푸드트럭하우스 챗봇 상담 · ${isChange || change ? '변경 요청' : progress ? '진행 의사' : '추가 정보'}${nth ? ` ${nth}차` : ''}${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]` : `[푸드트럭하우스 챗봇 상담 신청${inqT ? ` · ${inquiry.LABEL[inqT]}` : ''}]`,
     `상태: ${tags.join(' · ')}`,
     // 기업 렌탈은 챗봇이 기본 렌탈·랩핑 단가를 안내함(12-02 실무 확정, #149) — 알림도 실제 안내와 같게(6차 검수 P2). 일반판매·밥차는 정해진 비용이 없어 가격 안내 안 함
-    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 기본 렌탈 1일 ${inquiry.WRAP_RENTAL.day}·랩핑 ${inquiry.WRAP_RENTAL.wrap} 단가만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
+    ...(inqT ? [`문의 유형: ${inquiry.LABEL[inqT]} — 케이터링 견적 아님(${inqT === 'rental_event' ? `챗봇은 물으면 1대 1일 렌탈 비수기 ${inquiry.WRAP_RENTAL.offPeak}~·성수기 ${inquiry.WRAP_RENTAL.peak}~, 랩핑 ${inquiry.WRAP_RENTAL.wrap}/일, 출장비 ${inquiry.WRAP_RENTAL.travel}(용인 차고지 픽업 시 없음)만 안내, 최종 견적은 운영 매니저 확인` : '챗봇은 가격을 안내하지 않음'})`] : []),
     ...(isChange ? [`바뀐 내용: ${p.changes}`, '※ 앞서 접수된 상담 건의 변경 요청(새 상담 아님) — 같은 연락처의 최초 접수와 함께 확인'] : []),
     ...warn,
     ...(change ? [change] : []),
