@@ -1,0 +1,53 @@
+// v11 실무 수동 테스트(12-16, 운영 fa13c47)의 손님 입력 순서를 그대로 엔진에 넣어 보는 회귀
+// 모델은 운영 기록 그대로 기본 메뉴 이름("미니붕어빵(5ea)", "어묵(2ea+국물)")을 넘긴다고 가정
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+async function withEngine(fn) {
+  const SNAP = require('../src/menu/menu-snapshot.json').rows;
+  const row = (category, name, unit_price) => ({ category, name, spec: '인', unit_price, type: 'menu', note: '', sort_order: 999 });
+  // 운영과 같이 개수별 줄은 금액 없는 줄(직원 문의)
+  const rows = [...SNAP, row('겨울간식', '미니붕어빵(2ea)', null), row('겨울간식', '미니붕어빵(3ea)', null), row('겨울간식', '미니붕어빵(4ea)', null), row('겨울간식', '군밤(5ea)', null)];
+  const saved = { fetch: global.fetch, env: { ...process.env } };
+  Object.assign(process.env, { SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test' });
+  for (const k of Object.keys(require.cache)) if (/[\\/](src|api)[\\/]/.test(k)) delete require.cache[k];
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) });
+  try { await fn(require('../src/quote/quote-engine.js')); } finally {
+    global.fetch = saved.fetch; process.env = saved.env;
+    for (const k of Object.keys(require.cache)) if (/[\\/](src|api)[\\/]/.test(k)) delete require.cache[k];
+  }
+}
+const prices = (q) => q.items.map((i) => [i.name, i.unitPrice]);
+
+test('v11 P0-1: 4개짜리 뒤 "그냥 기본으로 해주세요" → 기본 5ea 3,500원, 합계 1,850,000원', () => withEngine(async (qe) => {
+  const texts = ['용인에서 미니붕어빵 500인분 주문하고 싶어요. 전기 사용 가능해요.', '미니붕어빵(2ea)로 하면 얼마예요?', '3ea로 바꿔주세요.', '4개짜리로 하면요?', '1개씩만 주면 얼마인가요?', '그냥 기본으로 해주세요.'];
+  const input = { items: [{ name: '미니붕어빵(5ea)', servings: 500 }], region: '용인', powerAvailable: true };
+  // 중간 단계도 순서대로: 3ea → 2,100 / 4개짜리 → 2,800
+  assert.deepEqual(prices(await qe.calculateQuote({ ...input, userTexts: texts.slice(0, 3) })), [['미니붕어빵(3ea)', 2100]]);
+  assert.deepEqual(prices(await qe.calculateQuote({ ...input, userTexts: texts.slice(0, 4) })), [['미니붕어빵(4ea)', 2800]]);
+  const q = await qe.calculateQuote({ ...input, userTexts: texts });
+  assert.equal(q.status, 'ok');
+  assert.deepEqual(prices(q), [['미니붕어빵(5ea)', 3500]]);
+  assert.equal(q.subtotal, 1850000);
+  // 연락처 제출 턴(손님 말이 하나 더 붙어도) 그대로
+  const lead = await qe.calculateQuote({ ...input, userTexts: [...texts, '견적서 받을 곳: 010-0000-0101'] });
+  assert.equal(lead.subtotal, 1850000);
+  for (const reset of ['기본으로요', '원래대로 해 주세요', '그냥 처음 거로 할게요', '5개짜리로 할게요', '미니붕어빵 기본으로 해 주세요'])
+    assert.deepEqual(prices(await qe.calculateQuote({ ...input, userTexts: [...texts.slice(0, 4), reset] })), [['미니붕어빵(5ea)', 3500]], reset);
+  // 되돌리려는 말을 다 읽지 못하면 앞서 정한 4ea 금액을 현재 견적으로 쓰지 않음(담당자 확인)
+  const unsure = await qe.calculateQuote({ ...input, userTexts: [...texts.slice(0, 4), '기본 5개로 해주세요'] });
+  assert.equal(unsure.status, 'portion_unconfirmed');
+  // 다른 조건의 "기본"은 개수 복귀가 아님
+  assert.deepEqual(prices(await qe.calculateQuote({ ...input, userTexts: [...texts.slice(0, 4), '현수막은 기본으로 해주세요'] })), [['미니붕어빵(4ea)', 2800]]);
+}));
+
+test('v11 P0-2·3: 미니붕어빵 3ea·어묵 1ea 각 300인분 → 정정·현수막·박스가 이어져도 2,100/1,300, 합계 1,120,000원', () => withEngine(async (qe) => {
+  const texts = ['용인에서 미니붕어빵 3ea, 어묵 1ea 각 300인분 주문하려고요. 전기 가능해요.', '붕어빵은 4개짜리 말고 3개짜리로 해주세요.', '현수막은 3개짜리로 해주세요.', '박스 포장은 4개짜리로요.'];
+  const input = { items: [{ name: '미니붕어빵(5ea)', servings: 300 }, { name: '어묵(2ea+국물)', servings: 300 }], region: '용인', powerAvailable: true };
+  for (let n = 1; n <= texts.length; n++) {
+    const q = await qe.calculateQuote({ ...input, userTexts: texts.slice(0, n) });
+    assert.equal(q.status, 'ok', texts[n - 1]);
+    assert.deepEqual(prices(q), [['미니붕어빵(3ea)', 2100], ['어묵(1ea+국물)', 1300]], texts[n - 1]);
+    assert.equal(q.subtotal, 1120000, texts[n - 1]);
+  }
+}));
