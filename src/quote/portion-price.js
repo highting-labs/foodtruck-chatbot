@@ -40,6 +40,17 @@ function portionRequest(text) {
   return new Set(values).size === 1 ? values[0] : 'ambiguous';
 }
 
+// 12-16: "N개씩" 같은 표현이 없을 때만 메뉴 이름 바로 뒤 개수("미니붕어빵(2ea)"·"미니붕어빵 3ea")와 "4개짜리"를 제공 개수로 읽음
+// (보드 대조에서 표현에 따라 기준가로 계산되던 문제). 기준 개수와 같은 이름표("미니붕어빵(5ea) 320인분")는 변경으로 보지 않음
+const LABELS = [/[가-힣a-z)]\s*\(\s*(\d+)\s*ea\s*\)/gi, /[가-힣]\s*(\d+)\s*ea(?![a-z+])/gi, /(?<![\d.-])(\d+)\s*개\s*짜리/gi];
+function labelPortion(text) {
+  const s = String(text || '');
+  if (/말고|아니라|제외|취소/.test(s)) return undefined;
+  const values = [];
+  for (const re of LABELS) for (const m of s.matchAll(re)) values.push(Number(m[1]));
+  return values.length && new Set(values).size === 1 ? values[0] : undefined;
+}
+
 const asksPrice = (text) => /얼마|단가|가격/.test(text)
   && /얼마|궁금|알려|문의|어떻게|어느\s*정도|[?？]|(?:단가|가격)(?:만)?[\s.!]*$/.test(text);
 const PORTION_ACTION = /(?:바꾸|변경하|진행하|줄이|되돌리|돌리|복귀하)고|(?:바꿔|변경해|진행해|줄여|되돌려|돌려|복귀해|해)\s*주(?:세요|시고)|(?:바꿀|변경할|진행할|줄일|되돌릴|돌릴|복귀할)게요|주세요|부탁(?:해요|드려요|합니다)/g;
@@ -82,6 +93,10 @@ function portionRequests(texts, menus) {
     const mentioned = mentionedMenus(decision ? decision.text : t, names);
     if (mentioned.length) current = mentioned;
     const p = decision ? decision.pieces : portionRequest(t);
+    if (p === undefined && !decision && current.length === 1) {
+      const [[name, menu]] = current, l = labelPortion(t);
+      if (l !== undefined && eaCount(menu.name) && l !== eaCount(menu.name)) { result.set(name, l); continue; }
+    }
     if (p !== undefined && current.length === 1) {
       const [[name, menu]] = current;
       if (eaCount(menu.name)) result.set(name, p);
