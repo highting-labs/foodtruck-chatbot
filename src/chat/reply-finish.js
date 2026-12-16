@@ -10,7 +10,7 @@ const { amounts } = require('../notification/quote-spec.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { SITE_MARK, SITE_LINE } = require('./site-checks.js');
 const { BANNER_EX_MARK, stripBannerEx, BANNER_EX_BLOCK, bannerGuide, sideFreeFrom } = require('./banner-examples.js');
-const { stripCasePhotos, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoPointers, BRANDING_CASE_MARK, STANBY_CASE_MARK } = require('./case-photos.js');
+const { stripCasePhotos, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoPointers, BRANDING_CASE_MARK, STANBY_CASE_MARK, WRAP_CASE_MARK } = require('./case-photos.js');
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
@@ -164,6 +164,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
       reply = dropNoMaterial(dropPhotoPointers(reply, true), brandBlock);
       if (brandBlock.includes(BRANDING_CASE_MARK)) meta.brandingCase = true;
       if (brandBlock.includes(STANBY_CASE_MARK)) meta.standbyCase = true;
+      if (brandBlock.includes(WRAP_CASE_MARK)) meta.wrapCase = true;
     }
   }
   const brandLoc = brandBlock.includes(BRANDING_CASE_MARK);
