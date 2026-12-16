@@ -137,6 +137,8 @@ test('12-16 사용자 확정: 군고구마·생맥주는 최소 100인분부터 
   const D = await getMenuData();
   const extras = [...D.extras, { name: '군고구마', cat: '기타 메뉴' }, { name: '군고구마(2ea)', cat: '기타 메뉴' }, { name: '생맥주', cat: '기타 메뉴' }];
   assert.match(menuPromptText({ ...D, extras }), /군고구마·생맥주는 최소 100인분부터/);
+  // v11 P1-7: 커피 3,000잔을 군고구마·생맥주 인분으로 보지 않게
+  assert.match(menuPromptText({ ...D, extras }), /다른 메뉴의 수량\(예: 커피 3,000잔\)을 이 메뉴들의 인분으로 보지 마세요/);
   assert.doesNotMatch(menuPromptText({ ...D, extras: D.extras.filter((m) => !/군고구마|생맥주/.test(m.name)) }), /100인분부터예요/);
 });
 
@@ -210,7 +212,7 @@ test('12-16 이름표 개수: 메뉴 이름에 붙은 것만 그 메뉴 개수, 
   assert.deepEqual(r('미니붕어빵 300인분 4개짜리로 해주세요 현수막은 없어요'), [['미니붕어빵', 4]]);
   assert.deepEqual(r('미니붕어빵 세트 4개짜리로요'), [['미니붕어빵', 4]]);
   assert.deepEqual(r('미니붕어빵 300인분이고 행사는 2개짜리 부스 2곳'), []);
-  assert.deepEqual(r('미니붕어빵 300인분 4개짜리 아니고 기본으로'), []);
+  assert.deepEqual(r('미니붕어빵 300인분 4개짜리 아니고 기본으로'), [['미니붕어빵', null]]);   // v11: 기본 복귀로 기록(기준가)
   assert.deepEqual(r('미니붕어빵 2개씩 300인분', '15시 시작이에요 4개짜리 아니고'), [['미니붕어빵', 2]]);
   assert.deepEqual(r('미니붕어빵 300인분, 어묵 300인분. 3개짜리로요'), [['미니붕어빵', 'ambiguous'], ['어묵', 'ambiguous']]);
   assert.deepEqual(r('미니붕어빵 3ea 어묵 1ea 300인분'), [['미니붕어빵', 3], ['어묵', 1]]);
