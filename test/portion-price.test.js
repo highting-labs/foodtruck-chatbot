@@ -137,3 +137,16 @@ test('12-16 사용자 확정: 군고구마·생맥주는 최소 100인분부터 
   assert.match(menuPromptText({ ...D, extras }), /군고구마·생맥주는 최소 100인분부터/);
   assert.doesNotMatch(menuPromptText({ ...D, extras: D.extras.filter((m) => !/군고구마|생맥주/.test(m.name)) }), /100인분부터예요/);
 });
+
+test('12-16 사용자 확정: 대규모 행사 — 차량 대수·시간당 기준을 만들지 않고 운영 가능 여부는 담당자 확인, 계산은 1대 기준', async () => {
+  const k = require('../src/knowledge/knowledge.js');
+  const text = typeof k.knowledgeText === "function" ? k.knowledgeText({ menus: [], cats: [], travel: {}, fees: {}, extras: [] }) : k.knowledgeText;
+  assert.match(text, /필요한 차량 대수는 메뉴와 사용 집기에 따라 담당자가 확인/);
+  assert.match(text, /시간당 기준이나 "몇 대 필요"를 지어내지 않고/);
+  const QuoteCalc = require('../src/quote/quote-calc.js');
+  const r = QuoteCalc.calc({ items: [{ name: '베이직세트(커피음료 7종)', qty: 3000, price: 3500 }], region: '서울', travel: { '서울·경기남부': 100000 }, loc: '확정', elecOk: true, startH: 10, endH: 16 },
+    { gen: 50000, overHour: 30000, print: 20000, sticker: 40000, sector: 50000, monitor: 30000 });
+  assert.equal(r.trucks, 1);   // 3,000잔이어도 차량을 자동으로 늘리지 않음
+  assert.equal(r.discountable, true);   // 할인은 '담당자 확인' 표시만 — 금액 변화 없음
+  assert.equal(r.food, 3000 * 3500);
+});
