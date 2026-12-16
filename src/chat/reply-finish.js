@@ -80,7 +80,7 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   if (!english) reply = fixHanjaGlitch(reply);   // 모델 출력의 '金액'·'금額'만 '금액'으로(#306)
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
   // v11: 날짜·시간을 몰라도 예상 금액은 나옴 — "날짜와 시간이 정해지면 견적을 정리해 드릴게요"처럼 금액이 조건에 달린 것처럼 말한 문장은 뺌(지시만으로는 실제 모델 회귀 V5에서 남음)
-  if (!english) reply = dropDateGatedQuote(reply);
+  if (!english && inqType !== 'rental_event') reply = dropDateGatedQuote(reply);   // 렌탈은 월별 단가가 있어 날짜에 따라 금액이 달라지는 안내가 맞음(독립 검수)
   // v11 D: 행사·기업 렌탈 상담에서 앞 답에 이미 물은 '목적·장소·제품·설비' 질문 묶음을 매 답마다 다시 붙이던 일 — 지시만으로는 실제 모델에서 반복됨
   if (inqType === 'rental_event') reply = dropRepeatedAsk(reply, messages);
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);

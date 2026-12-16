@@ -86,3 +86,17 @@ test('v11 최종 회귀 C: 비교 요청은 구성마다 계산하라는 지침'
   const src = require('fs').readFileSync(require.resolve('../src/knowledge/knowledge.js'), 'utf8');
   assert.match(src, /비교할 구성마다 calculate_quote를 각각 부르고/);
 });
+
+for (const said of ['츄러스 안 넣을게요', '츄러스는 빠져도 돼요', '츄러스 하지 않을게요', '간편세트 300잔 견적 다시 부탁드려요', '츄러스 빼면 얼마예요?']) {
+  test(`v11 독립 검수: 메뉴를 뺐을 수 있는 말("${said}")이면 막지 않음`, async () => {
+    const msgs = [U('간편세트 300잔, 츄러스 300인분, 12월 24일 강남구 14시, 전기 돼요'), A('계산했어요.'), U(said)];
+    const r = await run({ messages: msgs, state: PREV, script: [calc([{ name: SET4, servings: 300 }]), text('계산했어요.')] });
+    assert.ok(!guardSeen(r));
+  });
+}
+
+test('v11 독립 검수: 연락처만 남긴 접수 턴에서 빠지면 막음', async () => {
+  const msgs = [U('간편세트 300잔, 츄러스 300인분, 12월 24일 강남구 14시, 전기 돼요'), A('계산했어요.'), U('견적서 받을 곳: 010-0000-0399')];
+  const r = await run({ messages: msgs, state: PREV, script: [calc([{ name: SET4, servings: 300 }]), calc(both), text('계산했어요.')] });
+  assert.ok(guardSeen(r));
+});
