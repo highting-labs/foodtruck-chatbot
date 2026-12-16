@@ -21,6 +21,20 @@ function withQuoteDetails(reply, calcs, english, lastUserText) {
   const quote = calcs[calcs.length - 1];
   // 조건 확인·연락처 카드·대략 금액은 기존 도구 결과와 노출 범위를 그대로 둔다.
   if (!quote || quote.status !== 'ok' || quote._gate || !quote.items?.length) return reply;
+  // v11 비교 견적: 이번 답에서 두 구성 이상을 계산하고 모델이 비교 표를 썼으면 표를 그대로 둠 — 마지막 견적 명세로 바꾸면
+  // 표의 가격 줄이 지워지고 마지막 구성 카드 하나만 남던 일(실제 모델 재회귀 C). 표의 금액은 앞 단계의 금액 막음이 이번 계산 결과로만 남김
+  const okCalcs = calcs.filter((c) => c && c.status === 'ok' && !c._gate && c.items?.length);
+  if (new Set(okCalcs.map((c) => c.subtotal)).size >= 2) {
+    if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m.test(reply)) return picsAfterTotal(reply);
+    // 표 없이 쓴 비교: 앞 구성의 명세를 서버 값으로 마지막 구성 명세 위에 함께 보임(앞 구성 줄이 빠지고 카드 하나만 남지 않게)
+    const others = okCalcs.filter((c, i) => c.subtotal !== quote.subtotal && okCalcs.findLastIndex((d) => d.subtotal === c.subtotal) === i);
+    const own = (line) => others.some((c) => c.items.some((it) => line.includes(it.name.split('(')[0].trim()))) && /\d[\d,]*\s*(?:원|KRW)/i.test(line) && !quote.items.some((it) => line.includes(it.name.split('(')[0].trim()));
+    const main = withQuoteDetails(reply.split('\n').filter((l) => !own(l)).join('\n'), [quote], english, lastUserText);
+    const first = quoteSpec(quote, { customer: true, english })[0];
+    const at = main.indexOf(first);
+    const blocks = others.map((c) => quoteSpec(c, { customer: true, english }).join('\n')).join('\n\n') + '\n\n';
+    return at < 0 ? main + '\n\n' + blocks.trim() : main.slice(0, at) + blocks + main.slice(at);
+  }
 
   const detail = quoteSpec(quote, { customer: true, english });
   const total = detail.pop();

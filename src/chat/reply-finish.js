@@ -17,22 +17,21 @@ const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
 const DATE_GATED = new RegExp([
   /(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:견적(?:을|은|\s?금액)|금액(?:을|은|도)?)[^.!?\n]{0,25}(?:정리|안내|계산|알려|드릴|수\s?있)/.source,
   /(?:견적\s?금액|금액(?:\s?안내)?)(?:은|는|도)?[^.!?\n]{0,30}(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알려\s?주셔야|알아야|나오면)[^.!?\n]{0,20}(?:정리|안내|계산|확정|알려|드릴|수\s?있)/.source].join('|'));
-const ASK_TOPICS = /목적|장소|제품|설비|집기|브랜드|일정|날짜|기간|purpose|venue|product|equipment/gi;
+const ASK_TOPICS = /목적|장소|위치|제품|설비|집기|브랜드|일정|일자|날짜|기간|purpose|venue|product|equipment/gi;
 const ASKING = /[?？]|주시겠어요|주세요|주시면|알려|말씀/;
 function askTopics(sen) { return new Set((String(sen).match(ASK_TOPICS) || []).map((t) => t.toLowerCase())); }
-// 직전 봇 답의 질문 문장과 같은 주제를 2개 이상 다시 묻는 질문 문장은 뺌(한 번 물었으면 손님이 답할 때까지 다시 묻지 않음)
+// 직전 봇 답들(최근 3개)에서 물은 주제를 2개 이상 다시 묻는 질문 덩어리는 뺌(한 번 물었으면 손님이 답할 때까지 다시 묻지 않음).
+// 번호 목록("1. 브랜드명 2. 홍보하실 제품")은 문단 단위로 봄 — 실제 모델 재회귀 D에서 문장 단위로는 목록 질문이 걸리지 않음. 금액 안내가 든 문단은 남김
 function dropRepeatedAsk(text, messages) {
-  const prevs = [...(messages || [])].filter((m) => m && m.role === 'assistant' && typeof m.content === 'string').slice(-3);   // 한 번 빠진 뒤 다음 답에서 다시 묻지 않게 최근 3개
+  const prevs = [...(messages || [])].filter((m) => m && m.role === 'assistant' && typeof m.content === 'string').slice(-3);
   if (!prevs.length) return text;
+  const paras = (t) => String(t).split(/\n\s*\n/);
   const prevAsk = new Set();
-  prevs.map((m) => m.content).join('\n').split(/(?<=[.!?？])\s+|\n/).filter((sen) => ASKING.test(sen)).forEach((sen) => askTopics(sen).forEach((t) => prevAsk.add(t)));
+  prevs.forEach((m) => paras(m.content).filter((p) => ASKING.test(p)).forEach((p) => askTopics(p).forEach((t) => prevAsk.add(t))));
   if (prevAsk.size < 2) return text;
-  const out = String(text).split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => {
-    if (!ASKING.test(sen)) return true;
-    const same = [...askTopics(sen)].filter((t) => prevAsk.has(t));
-    return same.length < 2;
-  }).join(' '));
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() || text;
+  const repeat = (chunk) => { const tp = [...askTopics(chunk)]; return ASKING.test(chunk) && !/\d[\d,]*\s?(?:원|만\s?원)/.test(chunk) && tp.filter((t) => prevAsk.has(t)).length >= 2 && tp.every((t) => prevAsk.has(t)); };
+  const out = paras(text).filter((p) => !repeat(p)).map((p) => p.split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => !repeat(sen)).join(' ')).join('\n').trim()).filter(Boolean);
+  return out.join('\n\n').trim() || text;
 }
 function dropDateGatedQuote(text) {
   return String(text).split('\n').map((line) => line.split(/(?<=[.!?])\s+/).filter((sen) => !DATE_GATED.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();

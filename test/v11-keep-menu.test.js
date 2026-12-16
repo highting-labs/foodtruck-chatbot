@@ -100,3 +100,27 @@ test('v11 독립 검수: 연락처만 남긴 접수 턴에서 빠지면 막음',
   const r = await run({ messages: msgs, state: PREV, script: [calc([{ name: SET4, servings: 300 }]), calc(both), text('계산했어요.')] });
   assert.ok(guardSeen(r));
 });
+
+const BASIC7 = '베이직세트(커피음료 7종)';
+const CMP_MSGS = [U('간편세트 300잔 12월 24일 강남구 14시 시작 전기 돼요. 010-5555-0188'), A('간편세트로 계산했어요.'), U('두 세트 비교해주세요.')];
+const TABLE = '| 구분 | 간편세트 | 베이직세트 |\n|---|---|---|\n| 1잔 가격 | 3,300원 | 3,500원 |\n| 음식값 | 990,000원 | 1,050,000원 |\n\n베이직이 60,000원 높아요.';
+
+test('v11 최종 회귀 C: 두 구성을 계산한 비교 답의 표는 그대로 둠', async () => {
+  const r = await run({ messages: CMP_MSGS, script: [calc([{ name: SET4, servings: 300 }]), calc([{ name: BASIC7, servings: 300 }]), text(TABLE)] });
+  assert.match(r.reply, /\|---\|/, r.reply);
+  assert.match(r.reply, /990,000원/); assert.match(r.reply, /1,050,000원/);
+});
+
+test('v11 최종 회귀 C: 표 없이 비교하면 두 구성 명세를 모두 보임', async () => {
+  const r = await run({ messages: CMP_MSGS, script: [calc([{ name: SET4, servings: 300 }]), calc([{ name: BASIC7, servings: 300 }]), text('베이직이 간편보다 60,000원 높아요.')] });
+  assert.match(r.reply, /간편세트[^\n]*990,000원/, r.reply);
+  assert.match(r.reply, /베이직세트[^\n]*1,050,000원/, r.reply);
+  assert.equal((r.reply.match(/합계/g) || []).length, 2, r.reply);
+});
+
+test('v11 최종 회귀 D: 번호 목록으로 다시 묻는 같은 질문 묶음도 뺌(금액 문단은 남김)', () => {
+  const { dropRepeatedAsk } = require('../src/chat/reply-finish.js');
+  const h = [A('진행을 위해 브랜드명, 행사 일자, 장소를 알려 주시겠어요?'), A('7월은 1,000,000원부터예요.\n\n행사 장소와 홍보하실 제품, 필요한 설비를 알려 주세요.')];
+  assert.equal(dropRepeatedAsk('용인으로 직접 가지러 오시면 출장비는 없어요.\n\n아래 내용을 알려 주시면 정리해 드릴게요.\n1. 브랜드명과 행사 내용\n2. 홍보하실 제품\n3. 필요한 설비', h), '용인으로 직접 가지러 오시면 출장비는 없어요.');
+  assert.equal(dropRepeatedAsk('10월은 600,000원부터예요. 행사 장소와 홍보하실 제품을 알려 주시겠어요?', h), '10월은 600,000원부터예요.');
+});
