@@ -56,21 +56,40 @@ const deliveriesOf = (tools) => (Array.isArray(tools) ? tools : [])
   .filter((t) => t && t.name === 'submit_lead' && t.delivery && typeof t.delivery === 'object')
   .map((t) => t.delivery);
 
-/** 응답 상태에 봉인 붙이기(전달 근거 칸이 있을 때만) */
+// 직전 견적 금액 칸(12-16 출시 전 수정, V2 연구 지적): 화면이 돌려준 cond의 항목·단가·금액·합계·출장비 등은 서버가 계산해 내보낸 값일 때만 씀.
+// 금액 칸만 세션에 묶어 따로 봉인(cseal)하고, 봉인이 없거나 틀리면(변조·다른 세션·만료·이전 화면) 금액 칸을 버림 → 담당자 알림·재표시에
+// 검증되지 않은 금액이 확정 금액으로 들어가지 않음(이번 턴에 서버 계산이 있으면 그 값을 씀). 전기·좌우·시간·날짜 같은 조건 칸은 그대로
+const COND_SCOPE = 'chat-cond-quote';
+const COND_MONEY = ['items', 'costs', 'sub', 'rg', 'region', 'trucks', 'bannerFree'];
+const condMoney = (c) => COND_MONEY.map((k) => (c[k] === undefined ? null : c[k]));
+const hasMoney = (c) => !!c && typeof c === 'object' && COND_MONEY.some((k) => c[k] !== undefined);
+
+/** 응답 상태에 봉인 붙이기(전달 근거 칸이 있을 때 dseal, 직전 견적 금액 칸이 있을 때 cseal) */
 function sealChatState(state, sessionId) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return state;
-  const { dseal, ...rest } = state;
-  if (!has(rest)) return rest;
+  const { dseal, cseal, ...rest } = state;
+  let out = rest;
+  if (hasMoney(rest.cond)) {
+    const cs = sealState(COND_SCOPE, String(sessionId || ''), condMoney(rest.cond));
+    if (cs) out = { ...out, cseal: cs };
+  }
+  if (!has(rest)) return out;
   const seal = sealState(SCOPE, String(sessionId || ''), part(rest));
-  return seal ? { ...rest, dseal: seal } : rest;
+  return seal ? { ...out, dseal: seal } : out;
 }
 
-/** 요청 상태 열기 → 봉인이 맞으면 그대로(dseal만 뺌), 안 맞으면 전달 근거 칸을 모두 뺌 */
+/** 요청 상태 열기 → 봉인이 맞으면 그대로(봉인만 뺌), 안 맞으면 전달 근거 칸·직전 견적 금액 칸을 뺌 */
 function openChatState(state, sessionId) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return state;
-  const { dseal, ...rest } = state;
-  if (!has(rest) || openState(SCOPE, String(sessionId || ''), part(rest), dseal, TTL_MS)) return rest;
-  const { followupReceipts, snap, dlv, ...safe } = rest;
+  const { dseal, cseal, ...rest } = state;
+  let out = rest;
+  if (hasMoney(rest.cond) && !openState(COND_SCOPE, String(sessionId || ''), condMoney(rest.cond), cseal, TTL_MS)) {
+    const cond = { ...rest.cond };
+    for (const k of COND_MONEY) delete cond[k];
+    out = { ...out, cond, condUnverified: true };   // 금액 칸을 버렸다는 표시(접수 판단은 하지 않음 — 기록·시험용)
+  }
+  if (!has(rest) || openState(SCOPE, String(sessionId || ''), part(rest), dseal, TTL_MS)) return out;
+  const { followupReceipts, snap, dlv, ...safe } = out;
   return safe;
 }
 

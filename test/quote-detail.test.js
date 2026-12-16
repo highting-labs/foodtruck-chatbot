@@ -852,3 +852,59 @@ test('12-16 #327 검수: 영문 여러 장소 예상 견적도 합계 줄에 VAT
   assert.doesNotMatch(src, /KRW\*\* \(VAT|KRW \(VAT excluded\)\*\*/);
   assert.match(src, /※ VAT \(10%\) is not included\./);
 });
+
+// 12-16 출시 전 수정(V2 연구 지적): 화면이 돌려준 직전 견적 금액 칸은 서버 봉인(cseal)이 맞을 때만 씀
+const { sealChatState, openChatState } = require('../src/chat/state-trust.js');
+const tamper = (state) => {
+  const s = JSON.parse(JSON.stringify(state));
+  const c = s.cond;
+  c.items[0].unitPrice = 100; c.items[0].amount = 100 * c.items[0].servings;   // 모양·산술 검사는 통과하게 맞춤
+  c.sub = c.items.reduce((a, i) => a + i.amount, 0) + Object.values(c.costs || {}).reduce((a, v) => a + v, 0);
+  return s;
+};
+
+test('12-16 무결성: 서버가 준 직전 견적은 그대로 열리고, 단가·합계를 고치거나 다른 상담 id·봉인 없음이면 금액 칸만 버림(조건 칸은 유지)', () => {
+  const cond = { power: 'yes', sides: ['좌'], start: '14:00', items: [{ name: '베이직세트(커피음료 7종)', unitPrice: 3500, servings: 200, amount: 700000 }], costs: { 출장비: 100000 }, sub: 800000, rg: '서울·경기남부', region: '강남구', trucks: 1 };
+  const sealed = sealChatState({ type: 'catering', cond }, 'sid-a');
+  assert.ok(sealed.cseal);
+  assert.deepEqual(openChatState(sealed, 'sid-a').cond, cond);
+  assert.equal(openChatState(sealed, 'sid-a').condUnverified, undefined);
+  for (const bad of [tamper(sealed), { ...sealed, cseal: undefined }, sealed]) {
+    const opened = openChatState(bad, bad === sealed ? 'sid-b' : 'sid-a');
+    assert.equal(opened.cond.items, undefined); assert.equal(opened.cond.sub, undefined); assert.equal(opened.cond.costs, undefined);
+    assert.equal(opened.cond.power, 'yes'); assert.deepEqual(opened.cond.sides, ['좌']); assert.equal(opened.cond.start, '14:00');
+    assert.equal(opened.condUnverified, true);
+    assert.equal(opened.cseal, undefined);
+  }
+  // 금액 칸이 없는 상태(조건만)는 봉인 없이도 그대로
+  assert.deepEqual(openChatState({ cond: { power: 'no' } }, 'sid-a').cond, { power: 'no' });
+});
+
+test('12-16 무결성: 계산 없는 추가 정보 턴 — 정상 상태는 직전 견적 금액을 담당자 기록에 그대로, 조작된 상태는 조작 금액을 확정 금액으로 접수하지 않음', async () => {
+  const first = await run([initial], [calculate(), lead(), text('견적을 정리했어요.')]);
+  assert.ok(first.state.cseal, '응답 상태에 금액 봉인');
+  const sub = first.state.cond.sub;
+  const ask = user('이메일은 test@example.com 으로 보내 주세요');
+  const honest = await run([initial, bot(first.reply), ask], [lead({ isUpdate: true, email: 'test@example.com' }), text('이메일로 보내 드릴게요.')], first.state);
+  assert.equal(honest.calls.slack.length, 1);
+  assert.match(honest.calls.slack[0], new RegExp(won(sub)));                   // 정상 재접수·추가 정보: 기존 금액 유지
+  const forged = tamper(first.state);
+  const bad = await run([initial, bot(first.reply), ask], [lead({ isUpdate: true, email: 'test@example.com' }), text('이메일로 보내 드릴게요.')], forged);
+  const all = JSON.stringify([bad.calls.slack, bad.calls.sheet, bad.calls.board]);
+  assert.ok(!all.includes(won(forged.cond.sub)), '조작 합계가 담당자 알림·시트·보드에 없음');
+  assert.ok(!all.includes('100원 × 200'), '조작 단가 없음');
+  assert.equal(bad.calls.slack.length, 1, '접수 자체는 그대로 전달(금액만 빠짐)');
+});
+
+test('12-16 무결성: 변경 요청(재계산 있음)·비교 견적은 이번 서버 계산으로 접수 — 조작된 직전 견적과 무관', async () => {
+  const first = await run([initial], [calculate(), lead(), text('견적을 정리했어요.')]);
+  const forged = tamper(first.state);
+  const change = await run([initial, bot(first.reply), user('300잔으로 바꿔 주세요')],
+    [calculate({ items: [MENU(BASIC, 300)] }), lead({ isUpdate: true, changes: '200잔 → 300잔' }), text('바꾼 견적이에요.')], forged);
+  const q = change.tools.find((t) => t.name === 'calculate_quote');
+  assert.match(change.calls.slack[0], new RegExp(won(q.subtotal)));
+  assert.ok(!JSON.stringify(change.calls).includes(won(forged.cond.sub)));
+  assert.ok(change.state.cseal, '새 서버 계산은 다시 봉인');
+  const now = Date.now; Date.now = () => Date.UTC(2026, 11, 3, 3);   // run()과 같은 시각에서 열기(봉인 유효 기간 7일)
+  try { assert.deepEqual(openChatState(change.state, 'test-184-details').cond.items.map((i) => i.servings), [300]); } finally { Date.now = now; }
+});
