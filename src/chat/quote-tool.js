@@ -179,6 +179,22 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
       meta.milkSetRevert = { from: it.name, to: from.name };
       return Object.assign({}, it, { name: from.name });
     }); }
+  // v11 실제 모델 회귀: 손님이 빼 달라고 하지 않은 메뉴를 모델이 다시 계산할 때 빠뜨림(어묵 1ea를 "메뉴판 밖"으로 오해 → 접수 합계 730,000원).
+  // 직전 유효 견적의 메뉴가 그냥 빠지고(바꿔 넣은 메뉴 없음) 손님 말에 그 메뉴를 빼는 말이 없으면 계산하지 않고 다시 부르게 함(한 턴에 한 번)
+  {
+    const base = (n) => String(n || '').replace(/\(.*$/, '').replace(/\s+/g, '');
+    const prevItems = ((inState.cond && inState.cond.items) || []).filter((it) => !isSet(it.name));
+    const nowBases = new Set((cin.items || []).map((it) => base(it.name)));
+    const dropped = prevItems.filter((it) => !nowBases.has(base(it.name)));
+    const swapped = (cin.items || []).some((it) => !isSet(it.name) && !prevItems.some((p) => base(p.name) === base(it.name)));
+    const said = (b) => allUserTexts.some((t) => new RegExp(b.replace(/^(미니|컵|왕|수제)/, '').slice(0, 4).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^.?!\\n]{0,15}(빼|제외|취소|없이|말고|안\\s?(해|할|하)|필요\\s?없|됐)').test(String(t)));
+    const only = /만\s*(으로|로|해|할|하|진행|주문|$)/.test(String((lastUser && lastUser.content) || ''));
+    const lost = dropped.filter((it) => !said(base(it.name)));
+    if (lost.length && !swapped && !only && (cin.items || []).length && !meta.keepMenuGuard) {
+      meta.keepMenuGuard = lost.map((it) => it.name);
+      return { type: 'tool_result', tool_use_id: tu.id, content: `[봇에게] 직전 견적에 있던 ${lost.map((it) => `${it.name} ${it.servings}인분`).join(', ')}이(가) 이번 계산에서 빠졌어요. 손님은 이 메뉴를 빼 달라고 하지 않았습니다. 메뉴판의 원래 이름과 같은 인분으로 넣어서 calculate_quote를 다시 부르세요(제공 개수는 서버가 손님 말로 다시 계산합니다). 메뉴판에 있는 메뉴의 개수 조절은 추가 요청 메뉴가 아닙니다.` };
+    }
+  }
   // 모델이 아닌 실제 사용자 발화로 제공 개수를 판정(모델 입력 userTexts 무시).
   out = await calculateQuote({ ...cin, userTexts: allUserTexts });
   // 시작 시각을 서버가 유지했으면 모델에게도 알림 — "원래대로"를 시간까지 되돌리는 말로 읽고 답에 예전 시간을 같이 쓰던 일(테스터 G12-CHG)

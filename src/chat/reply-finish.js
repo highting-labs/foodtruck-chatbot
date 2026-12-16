@@ -16,7 +16,24 @@ const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
 const DATE_GATED = new RegExp([
   /(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:견적(?:을|은|\s?금액)|금액(?:을|은|도)?)[^.!?\n]{0,25}(?:정리|안내|계산|알려|드릴|수\s?있)/.source,
-  /(?:견적\s?금액|금액(?:\s?안내)?)(?:은|는|도)?[^.!?\n]{0,30}(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:정리|안내|계산|알려|드릴|수\s?있)/.source].join('|'));
+  /(?:견적\s?금액|금액(?:\s?안내)?)(?:은|는|도)?[^.!?\n]{0,30}(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알려\s?주셔야|알아야|나오면)[^.!?\n]{0,20}(?:정리|안내|계산|확정|알려|드릴|수\s?있)/.source].join('|'));
+const ASK_TOPICS = /목적|장소|제품|설비|집기|브랜드|일정|날짜|기간|purpose|venue|product|equipment/gi;
+const ASKING = /[?？]|주시겠어요|주세요|주시면|알려|말씀/;
+function askTopics(sen) { return new Set((String(sen).match(ASK_TOPICS) || []).map((t) => t.toLowerCase())); }
+// 직전 봇 답의 질문 문장과 같은 주제를 2개 이상 다시 묻는 질문 문장은 뺌(한 번 물었으면 손님이 답할 때까지 다시 묻지 않음)
+function dropRepeatedAsk(text, messages) {
+  const prevs = [...(messages || [])].filter((m) => m && m.role === 'assistant' && typeof m.content === 'string').slice(-3);   // 한 번 빠진 뒤 다음 답에서 다시 묻지 않게 최근 3개
+  if (!prevs.length) return text;
+  const prevAsk = new Set();
+  prevs.map((m) => m.content).join('\n').split(/(?<=[.!?？])\s+|\n/).filter((sen) => ASKING.test(sen)).forEach((sen) => askTopics(sen).forEach((t) => prevAsk.add(t)));
+  if (prevAsk.size < 2) return text;
+  const out = String(text).split('\n').map((line) => line.split(/(?<=[.!?？])\s+/).filter((sen) => {
+    if (!ASKING.test(sen)) return true;
+    const same = [...askTopics(sen)].filter((t) => prevAsk.has(t));
+    return same.length < 2;
+  }).join(' '));
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() || text;
+}
 function dropDateGatedQuote(text) {
   return String(text).split('\n').map((line) => line.split(/(?<=[.!?])\s+/).filter((sen) => !DATE_GATED.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
@@ -64,6 +81,8 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
   // v11: 날짜·시간을 몰라도 예상 금액은 나옴 — "날짜와 시간이 정해지면 견적을 정리해 드릴게요"처럼 금액이 조건에 달린 것처럼 말한 문장은 뺌(지시만으로는 실제 모델 회귀 V5에서 남음)
   if (!english) reply = dropDateGatedQuote(reply);
+  // v11 D: 행사·기업 렌탈 상담에서 앞 답에 이미 물은 '목적·장소·제품·설비' 질문 묶음을 매 답마다 다시 붙이던 일 — 지시만으로는 실제 모델에서 반복됨
+  if (inqType === 'rental_event') reply = dropRepeatedAsk(reply, messages);
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);
   reply = withQuoteDetails(reply, redisplay ? [redisplay] : calcs, english, lastUserText);
   if (redisplay) reply = (english ? 'Based on the previous calculation.' : '아래는 직전 계산 기준이에요.') + '\n\n' + reply;
@@ -219,4 +238,4 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   return { lstate, reply };
 }
 
-module.exports = { finishReply, dropDateGatedQuote };
+module.exports = { finishReply, dropDateGatedQuote, dropRepeatedAsk };
