@@ -186,3 +186,21 @@ test('12-16 EA 표현이 달라도 같은 비례 단가 — 괄호 이름·Nea·
     for (const k of Object.keys(require.cache)) if (/[\\/](src|api)[\\/]/.test(k)) delete require.cache[k];
   }
 });
+
+// 12-16 #331 검수 지적: 메뉴와 상관없는 "N개짜리"·부정·여러 메뉴
+test('12-16 이름표 개수: 메뉴 이름에 붙은 것만 그 메뉴 개수, 떨어진 것은 담당자 확인, 부정은 읽지 않음', () => {
+  const m = [{ name: '미니붕어빵(5ea)', price: 3500 }, { name: '어묵(2ea+국물)', price: 2500 }, { name: '타코야끼(10ea)', price: 5000 }, { name: '떡튀 세트(떡볶이, 튀김4ea)', price: 5000 }];
+  const r = (...t) => [...portionRequests(t, m)];
+  assert.deepEqual(r('미니붕어빵 300인분, 3개짜리 현수막'), []);
+  assert.deepEqual(r('미니붕어빵 300인분이고 행사는 2개짜리 부스 2곳'), []);
+  assert.deepEqual(r('미니붕어빵 300인분 4개짜리 아니고 기본으로'), []);
+  assert.deepEqual(r('미니붕어빵 2개씩 300인분', '15시 시작이에요 4개짜리 아니고'), [['미니붕어빵', 2]]);
+  assert.deepEqual(r('미니붕어빵 300인분, 어묵 300인분. 3개짜리로요'), [['미니붕어빵', 'ambiguous'], ['어묵', 'ambiguous']]);
+  assert.deepEqual(r('미니붕어빵 3ea 어묵 1ea 300인분'), [['미니붕어빵', 3], ['어묵', 1]]);
+  assert.deepEqual(r('미니붕어빵 300인분, 어묵 1ea 300인분'), [['어묵', 1]]);
+  assert.deepEqual(r('4개짜리 미니붕어빵 500인분'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('미니붕어빵 500인분 4개짜리로 해주세요'), [['미니붕어빵', 4]]);
+  assert.deepEqual(r('떡튀 세트(떡볶이, 튀김4ea) 100인분'), []);
+  assert.deepEqual(r('타코야끼 10ea 300인분'), []);
+  assert.deepEqual(r('미니붕어빵(5ea) 320인분'), []);
+});

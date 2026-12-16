@@ -40,15 +40,23 @@ function portionRequest(text) {
   return new Set(values).size === 1 ? values[0] : 'ambiguous';
 }
 
-// 12-16: "N개씩" 같은 표현이 없을 때만 메뉴 이름 바로 뒤 개수("미니붕어빵(2ea)"·"미니붕어빵 3ea")와 "4개짜리"를 제공 개수로 읽음
-// (보드 대조에서 표현에 따라 기준가로 계산되던 문제). 기준 개수와 같은 이름표("미니붕어빵(5ea) 320인분")는 변경으로 보지 않음
-const LABELS = [/[가-힣a-z)]\s*\(\s*(\d+)\s*ea\s*\)/gi, /[가-힣]\s*(\d+)\s*ea(?![a-z+])/gi, /(?<![\d.-])(\d+)\s*개\s*짜리/gi];
-function labelPortion(text) {
-  const s = String(text || '');
-  if (/말고|아니라|제외|취소/.test(s)) return undefined;
-  const values = [];
-  for (const re of LABELS) for (const m of s.matchAll(re)) values.push(Number(m[1]));
-  return values.length && new Set(values).size === 1 ? values[0] : undefined;
+// 12-16: "N개씩" 같은 표현이 없을 때만 메뉴 이름에 붙은 개수("미니붕어빵(2ea)"·"미니붕어빵 3ea"·"미니붕어빵 4개짜리"·"4개짜리 미니붕어빵")를
+// 그 메뉴의 제공 개수로 읽음(보드 대조에서 표현에 따라 기준가로 계산되던 문제). 메뉴 이름에서 떨어진 "N개짜리·Nea"는 어느 메뉴인지·제공 개수인지
+// 알 수 없어 'ambiguous'(담당자 확인). 부정("4개짜리 아니고")은 읽지 않음. 기준 개수와 같은 이름표("미니붕어빵(5ea) 320인분")는 변경으로 보지 않음
+const LABEL_NOT = /말고|아니라|아니고|아닌|제외|취소|싫|않/;
+const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const nearRe = (base) => new RegExp(esc(base) + '(?:\\((\\d+)ea\\)|(\\d+)ea(?![a-z+])|(\\d+)개짜리)|(\\d+)개짜리' + esc(base), 'g');
+function labelPortion(text, base, others = []) {
+  const s = key(text);
+  if (LABEL_NOT.test(s)) return undefined;
+  const near = [...s.matchAll(nearRe(base))].map((m) => Number(m[1] || m[2] || m[3] || m[4]));
+  if (near.length) return new Set(near).size === 1 ? near[0] : 'ambiguous';
+  // 다른 메뉴 이름에 붙은 개수는 그 메뉴 몫이라 빼고 봄
+  const rest = [base, ...others].reduce((x, n) => x.replace(nearRe(n), ''), s);
+  const loose = [...rest.replace(/\([^()]*,[^()]*\)/g, '').matchAll(/(?<!\d)(?<!\d\.)(\d+)(?:개짜리|ea(?![a-z+]))(?!(?:현수막|배너|부스|트럭|차량|박스|곳|대|세트|장))(로|으로|씩|요|$)?/g)];
+  if (!loose.length) return undefined;
+  // 메뉴가 하나뿐이고 "4개짜리로(요)"처럼 끝맺으면 그 메뉴의 개수, 그 밖에는 담당자 확인
+  return !others.length && loose.length === 1 && loose[0][2] !== undefined ? Number(loose[0][1]) : 'ambiguous';
 }
 
 const asksPrice = (text) => /얼마|단가|가격/.test(text)
@@ -93,9 +101,12 @@ function portionRequests(texts, menus) {
     const mentioned = mentionedMenus(decision ? decision.text : t, names);
     if (mentioned.length) current = mentioned;
     const p = decision ? decision.pieces : portionRequest(t);
-    if (p === undefined && !decision && current.length === 1) {
-      const [[name, menu]] = current, l = labelPortion(t);
-      if (l !== undefined && eaCount(menu.name) && l !== eaCount(menu.name)) { result.set(name, l); continue; }
+    if (p === undefined && !decision && current.length) {
+      for (const [name, menu] of current) {
+        const l = eaCount(menu.name) && labelPortion(t, name, current.map(([n]) => n).filter((n) => n !== name));
+        if (l !== undefined && l !== false && l !== eaCount(menu.name)) result.set(name, l);
+      }
+      continue;
     }
     if (p !== undefined && current.length === 1) {
       const [[name, menu]] = current;
