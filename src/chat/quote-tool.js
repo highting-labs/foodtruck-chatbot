@@ -67,7 +67,7 @@ async function runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boo
       const userMsgs = messages.filter((m) => m.role === 'user' && typeof m.content === 'string');
       const pickOrder = pick ? userMsgs.indexOf(messages[pick.index]) : -1;
       // 숫자 답 뒤에 손님이 세트 이름이나 가짓수("7종으로 바꿔 주세요")를 다시 말했으면 최신 말이 우선(#317 검수)
-      const laterChoice = userMsgs.slice(pickOrder + 1).some((m) => /(실속|간편|베이직|클래식)|\d{1,2}\s?(종|가지)/.test(m.content));
+      const laterChoice = userMsgs.slice(pickOrder + 1).some((m) => /(실속|간편|베이직|클래식)|(?<!\d)\d{1,2}\s?(종(?!류)|가지)/.test(m.content));
       if (hit && pickOrder >= 0 && !laterChoice) { userSet = [hit.name, String({ 실속: 2, 간편: 4, 베이직: 7, 클래식: 15 }[hit.name])]; meta.setPickGuard = { said: messages[pick.index].content, set: hit.name }; }
     }
     if (dreq.count === 5 && (!userSet || userSet[0] === '간편')) {

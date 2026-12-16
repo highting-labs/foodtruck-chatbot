@@ -116,3 +116,10 @@ test('#317 검수: 숫자 "4" 뒤 "7종으로 바꿔 주세요" — 최신 가�
   const r2 = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U('2가지로 할게요')], script: [tool('calculate_quote', CALC), text('...')] });
   assert.equal(r2.meta.setPickGuard, undefined);
 });
+
+test('#318 검수: 숫자 답 뒤 "100종류 가능?"·"20종류"는 가짓수 변경으로 보지 않음(간편 선택 유지)', async () => {
+  for (const u of ['100종류 가능?', '20종류 있어요?']) {
+    const r = await run({ messages: [...convo('4'), A('간편세트(4종)로 정리했어요.'), U(u)], script: [tool('calculate_quote', CALC), text('...')] });
+    assert.equal(r.meta.setPickGuard && r.meta.setPickGuard.set, '간편', u);
+  }
+});
