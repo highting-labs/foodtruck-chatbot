@@ -29,6 +29,18 @@ function shouldCloseForQuote({ lastUserText, reply, calcs = [], tools = [], wait
   const field = /메뉴|수량|인원|인분|잔수|날짜|일정|장소|주소|지역|시각|시간|전기|220V|배식/;
   const ask = /알려\s*주|말씀해\s*주|정해\s*주|선택해\s*주|여쭤|원하시|어디|언제|몇\s*(?:명|인분|잔|시|일|개)|어떤|가능하신가|가능한가/;
   if (sentences.some((s) => field.test(s) && ask.test(s))) return false;
+  // #320: 질문 머리말 뒤에 조건 항목을 목록으로 나열하는 경우도 조건 수집이 우선.
+  // 질문과 바로 이어진 목록만 묶으며 일반 견적 요약 목록까지 질문으로 보지 않는다.
+  const lines = String(reply || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const listItem = /^(?:[-·•*]|\d+[.)])\s+/;
+  const listAsk = /(?:아래|다음|항목|내용|사항|정보)/;
+  const explicitAsk = /(?:알려|말씀해|정해|선택해)\s*주/;
+  for (let i = 0; i < lines.length; i++) {
+    if (listItem.test(lines[i]) || !listAsk.test(lines[i]) || !explicitAsk.test(lines[i])) continue;
+    for (let j = i + 1; j < lines.length && listItem.test(lines[j]); j++) {
+      if (field.test(lines[j]) || /세트\s*종류/.test(lines[j])) return false;
+    }
+  }
   if (sentences.some((s) => /(?:합계|총액|총\s*금액|총\s*견적)[^.!?\n]{0,25}\d[\d,]*(?:\s*만)?\s*원/.test(s))) return false;
   // 목록의 번호 뒤에서 문장이 분리되기 전에 목록 줄을 제외한다(#313 독립 검수).
   const prose = String(reply || '').split(/\n+/).filter((line) => !/^\s*(?:[-·•*]|\d+[.)])\s/.test(line)).flatMap((line) => line.split(/(?<=[.!?？])\s+/));
