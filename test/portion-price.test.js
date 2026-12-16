@@ -137,6 +137,8 @@ test('12-16 사용자 확정: 군고구마·생맥주는 최소 100인분부터 
   const D = await getMenuData();
   const extras = [...D.extras, { name: '군고구마', cat: '기타 메뉴' }, { name: '군고구마(2ea)', cat: '기타 메뉴' }, { name: '생맥주', cat: '기타 메뉴' }];
   assert.match(menuPromptText({ ...D, extras }), /군고구마·생맥주는 최소 100인분부터/);
+  // v11 P1-7: 커피 3,000잔을 군고구마·생맥주 인분으로 보지 않게
+  assert.match(menuPromptText({ ...D, extras }), /다른 메뉴의 수량\(예: 커피 3,000잔\)을 이 메뉴들의 인분으로 보지 마세요/);
   assert.doesNotMatch(menuPromptText({ ...D, extras: D.extras.filter((m) => !/군고구마|생맥주/.test(m.name)) }), /100인분부터예요/);
 });
 

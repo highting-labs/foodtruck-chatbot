@@ -51,3 +51,16 @@ test('v11 P0-2·3: 미니붕어빵 3ea·어묵 1ea 각 300인분 → 정정·현
     assert.equal(q.subtotal, 1120000, texts[n - 1]);
   }
 }));
+
+test('v11 P1-8: 견적 조건을 묻는 답에는 서버가 연락처 안내를 붙이지 않음(급한 연락 요청은 그대로)', () => {
+  const { fixNoLeadReply } = require('../src/chat/lead-marks.js');
+  const ask = '메뉴와 인분 수를 알려 주시면 바로 견적을 계산해 드릴게요. 아래 2가지만 알려 주세요.\n1. 메뉴와 인분 수\n2. 전기 지원 가능 여부\n담당자에게 전달해 드릴게요.';
+  assert.doesNotMatch(fixNoLeadReply(ask, { urgent: false, hasContact: false }).reply, /연락처를 남겨 주시면/);
+  assert.match(fixNoLeadReply('견적은 이래요. 담당자에게 전달해 드릴게요.', { urgent: false, hasContact: false }).reply, /연락처를 남겨 주시면/);
+  assert.match(fixNoLeadReply(ask, { urgent: true, hasContact: false }).reply, /연락처를 남겨 주시면/);
+});
+
+test('v11 P1-8: 조건을 묻는 단계 지시에 "날짜가 정해지면 금액" 금지가 들어 있음', () => {
+  const src = require('fs').readFileSync(require.resolve('../src/chat/quote-tool.js'), 'utf8');
+  assert.match(src, /금액이 조건에 달린 것처럼 말하지 마세요\(v11\)/);
+});

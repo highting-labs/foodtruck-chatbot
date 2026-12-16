@@ -71,7 +71,9 @@ function fixNoLeadReply(reply, { urgent, hasContact, tail = '' }) {
   body = dropRelayPromise(body);
   const add = [];
   if (urgent && !COMPANY_PHONE_RE.test(body + end)) add.push(`급하시면 대표번호 **${PHONE_TEXT}**로 전화 주세요.`);
-  if ((urgent || body !== before) && !hasContact && !/연락처/.test(body + end)) add.push(RELAY_ASK.ko);
+  // 견적 조건(메뉴·세트·날짜 등)을 아직 묻는 답이면 연락처 안내를 붙이지 않음 — "아래를 알려 주세요" 뒤에 "연락처를 남겨 주시면"이 붙어 모순(v11)
+  const collecting = !urgent && /(?:알려|골라)\s?주(?:세요|시겠어요|시면)/.test(body);
+  if ((urgent || body !== before) && !hasContact && !collecting && !/연락처/.test(body + end)) add.push(RELAY_ASK.ko);
   const out = [body, add.join(' '), end].filter(Boolean).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
   return { reply: out, changed: out !== String(reply || '').trim() };
 }
