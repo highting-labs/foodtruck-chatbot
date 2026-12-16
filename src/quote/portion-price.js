@@ -46,10 +46,12 @@ function portionRequest(text) {
 const LABEL_NOT = /말고|아니|제외|취소|싫|않|대신/;
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const nearRe = (base) => new RegExp(esc(base) + '(?:\\((\\d+)ea\\)|(\\d+)ea(?![a-z+])|(\\d+)개짜리)|(\\d+)개짜리' + esc(base), 'g');
-// 메뉴가 아닌 물건 바로 뒤 개수("현수막은 3개짜리"·"부스 2개짜리")는 그 물건 몫이라 빼고 봄(실제 모델 회귀 E14)
-const ITEM_COUNT = /(?:현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기)(?:은|는|을|를|이|가|도|만|으로|로)?\d+(?:개짜리|ea(?![a-z+]))/g;
+// 메뉴가 아닌 물건 뒤 개수("현수막은 3개짜리"·"박스 포장 4개짜리"·"배너는 3ea로")는 그 물건 몫이라 빼고 봄(실제 모델 회귀 E14·#331 검수).
+// 물건 이름과 개수 사이(10자 안, 문장 부호 없이)에 메뉴 이름이 끼어 있으면("현수막 없이 미니붕어빵 3개씩") 메뉴 개수라 남김
+const ITEM = /(현수막|배너|부스|트럭|차량|박스|스티커|천막|텐트|테이블|의자|모니터|발전기)([^\d,.!?;，。]{0,10}?)(\d+)\s*(?:개\s*짜리|개|ea(?![a-z+]))/gi;
+const stripItems = (text, names) => String(text || '').replace(ITEM, (m, item, gap) => (names.some((n) => key(gap).includes(n)) ? m : item + gap));
 function labelPortion(text, base, others = []) {
-  const s = key(text).replace(ITEM_COUNT, '');
+  const s = key(stripItems(text, [base, ...others]));
   // 부정·정정은 그 메뉴 이름부터 다음 메뉴 이름 전까지만 봄(다른 메뉴의 정정이 옮겨 가지 않게)
   const at = s.indexOf(base);
   const next = others.map((n) => s.indexOf(n, at + 1)).filter((x) => at >= 0 && x > at);
@@ -108,7 +110,9 @@ function portionRequests(texts, menus) {
   const result = new Map();
   const names = menuNames(menus || []);
   let current = [];
-  for (const t of texts || []) {
+  const allNames = names.map(([n]) => n);
+  for (const t0 of texts || []) {
+    const t = stripItems(t0, allNames);
     const price = asksPrice(t);
     const decision = price ? portionDecision(t) : undefined;
     // 단가를 물어본 것만으로 저장된 제공 개수를 바꾸거나 다음 변경 대상을 옮기지 않는다.
