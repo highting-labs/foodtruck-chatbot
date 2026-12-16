@@ -14,6 +14,12 @@ const { stripCasePhotos, indoorCaseFor, brandCaseFor, dropNoMaterial, dropPhotoP
 const { withQuoteDetails, quoteRedisplay } = require('./quote-reply.js');
 const { withGasNotice } = require('./gas-policy.js');
 const { CARD_LINE, RANGE_LINE } = require('./contact-card.js');
+const DATE_GATED = new RegExp([
+  /(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:견적(?:을|은|\s?금액)|금액(?:을|은|도)?)[^.!?\n]{0,25}(?:정리|안내|계산|알려|드릴|수\s?있)/.source,
+  /(?:견적\s?금액|금액(?:\s?안내)?)(?:은|는|도)?[^.!?\n]{0,30}(?:날짜|일정|시간|시각)[^.!?\n]{0,30}(?:정해지면|정해지시면|알려\s?주시면|알아야|나오면)[^.!?\n]{0,20}(?:정리|안내|계산|알려|드릴|수\s?있)/.source].join('|'));
+function dropDateGatedQuote(text) {
+  return String(text).split('\n').map((line) => line.split(/(?<=[.!?])\s+/).filter((sen) => !DATE_GATED.test(sen)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 // 접수·자동 전달까지 끝난 뒤 손님에게 보낼 답(reply)을 마지막으로 다듬고, 접수했으면 실제 전달 상태(lstate)대로 표시 줄을 붙인다.
 // 걸린 보정은 meta에 표시. 바깥으로 보내는 것은 없음(메뉴판 읽기만).
@@ -56,6 +62,8 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   // 한국어로 돌아온 손님에게 앞 턴의 영어 장소 안내를 그대로 다시 쓰는 일(Haiku 회귀 1턴) → 정해 둔 한국어 원문으로 바꿈
   if (!english) reply = fixHanjaGlitch(reply);   // 모델 출력의 '金액'·'금額'만 '금액'으로(#306)
   if (!english) reply = reply.split(VENUE_NOTICE_EN_FULL).join(VENUE_NOTICE_FULL).split(VENUE_NOTICE_EN_SHORT).join(VENUE_NOTICE_SHORT);
+  // v11: 날짜·시간을 몰라도 예상 금액은 나옴 — "날짜와 시간이 정해지면 견적을 정리해 드릴게요"처럼 금액이 조건에 달린 것처럼 말한 문장은 뺌(지시만으로는 실제 모델 회귀 V5에서 남음)
+  if (!english) reply = dropDateGatedQuote(reply);
   const redisplay = !calcs.length && inqType === 'catering' && quoteRedisplay(reply, previousQuote, messages, lastUserText);
   reply = withQuoteDetails(reply, redisplay ? [redisplay] : calcs, english, lastUserText);
   if (redisplay) reply = (english ? 'Based on the previous calculation.' : '아래는 직전 계산 기준이에요.') + '\n\n' + reply;
@@ -211,4 +219,4 @@ async function finishReply({ allUserTexts, calcs, english, followup, hasPhone, i
   return { lstate, reply };
 }
 
-module.exports = { finishReply };
+module.exports = { finishReply, dropDateGatedQuote };

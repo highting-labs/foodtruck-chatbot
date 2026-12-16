@@ -77,3 +77,16 @@ test('v11 독립 검수: 띄어 쓴 다른 메뉴 이름·질문형 되돌리기
   const { fixNoLeadReply } = require('../src/chat/lead-marks.js');
   assert.match(fixNoLeadReply('담당자에게 전달해 드릴게요. 궁금한 점은 알려 주세요', { urgent: false, hasContact: false }).reply, /연락처를 남겨 주시면/);
 });
+
+test('v11 V5 실제 모델: "날짜와 시간이 정해지면 견적을 정리해 드릴게요"류 문장은 빼고 조건 질문은 남김', () => {
+  const { dropDateGatedQuote } = require('../src/chat/reply-finish.js');
+  for (const s of ['날짜와 시간이 정해지면 바로 견적을 정리해 드릴게요.', '견적 금액은 행사 날짜와 배식 시작 시각을 알아야 정리할 수 있어요.', '금액 안내는 행사 날짜와 배식 시작 시각을 알려 주시면 바로 정리해 드릴게요.', '금액은 날짜와 시간이 정해지면 바로 안내해 드릴게요.'])
+    assert.equal(dropDateGatedQuote('간편세트 300잔으로 변경했어요. ' + s + '\n\n1. 행사 날짜\n2. 배식 시작 시각 (모르시면 비워 두셔도 돼요)'), '간편세트 300잔으로 변경했어요.\n\n1. 행사 날짜\n2. 배식 시작 시각 (모르시면 비워 두셔도 돼요)', s);
+  const keep = '행사 날짜를 알려 주시면 견적서에 함께 적어 드릴게요. 날짜를 주시면 바로 금액을 계산해 드릴게요?';
+  assert.match(dropDateGatedQuote(keep), /견적서에 함께 적어/);
+});
+
+test('v11 V2 실제 모델: 물건 개수를 메뉴 개수로 말하지 말라는 지침', () => {
+  const src = require('fs').readFileSync(require.resolve('../src/knowledge/knowledge.js'), 'utf8');
+  assert.match(src, /물건의 개수\("현수막은 3개짜리로"/);
+});
