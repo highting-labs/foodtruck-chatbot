@@ -143,3 +143,17 @@ test('v11 최종 회귀 C: 표 없는 비교에서 모델이 쓴 음료 목록�
   assert.match(r.reply, /간편세트[^\n]*990,000원/, r.reply);
   assert.match(r.reply, /베이직세트[^\n]*1,050,000원/, r.reply);
 });
+
+test('v11 독립 검수: 비교 카드에서 음료를 바꾼 구성은 기본 구성 대신 희망 구성만', () => {
+  const { withQuoteDetails } = require('../src/chat/quote-reply.js');
+  const mk = (name, price, sub, extra = {}) => Object.assign({ status: 'ok', subtotal: sub, items: [{ name, unitPrice: price, servings: 300, amount: price * 300, unit: '잔', contents: name.startsWith('간편') ? '아메리카노, 라떼, 아이스티, 에이드' : '7종 기본' }], costs: { 출장비: 100000 }, region: '용인', trucks: 1 }, extra);
+  const a = mk('간편세트(커피음료 4종)', 3300, 1090000, { drinkWish: '4종 — 딸기라떼 포함' });
+  const b = mk('베이직세트(커피음료 7종)', 3500, 1150000);
+  for (const calcs of [[a, b], [b, a]]) {
+    const out = withQuoteDetails('두 구성 비교예요.\n└ 아메리카노, 라떼\n희망 구성: 4종 — 딸기라떼 포함', calcs, false, '두 세트 비교해주세요.');
+    assert.doesNotMatch(out, /기본 구성: 아메리카노, 라떼, 아이스티, 에이드/, out);
+    assert.equal((out.match(/희망 구성: 4종 — 딸기라떼 포함/g) || []).length, 1, out);
+    assert.match(out, /기본 구성: 7종 기본/);
+    assert.doesNotMatch(out, /^└ 아메리카노, 라떼$/m);
+  }
+});
