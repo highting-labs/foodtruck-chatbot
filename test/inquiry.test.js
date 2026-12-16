@@ -310,6 +310,7 @@ test('기업 렌탈 비용·문의 기한(12-02 실무 확정, 이슈 #135): 렌
   assert.match(rental, /날짜가 정해지지 않았으면 비수기·성수기 시작 가격을 둘 다/);
   assert.match(rental, /최종 가격으로 보장하지 않습니다/);
   assert.match(rental, /1차 예상 금액/);
+  assert.match(rental, /렌탈 금액을 처음 말하는 답부터/);   // 12-16 통합 회귀 R1: 첫 답에 1차 예상·부가세 별도가 빠짐
   assert.match(rental, /케이터링 최소 음식값을 적용하지 않습니다/);
   assert.match(rental, /부가세 별도이고, 모든 비용을 더한 금액에 부가세 10%가 따로/);   // 12-02 공통 부가세 정책 확정
   assert.doesNotMatch(rental, /부가세·출장비/);   // 부가세는 더 이상 담당자 확인 항목이 아님
