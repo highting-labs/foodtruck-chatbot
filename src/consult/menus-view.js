@@ -4,7 +4,7 @@
 // - pick_count: 세트 음료 고르는 개수. M1 보드 칸 전까지 챗봇 규칙(이름의 "N종"), 15종+는 null
 // - regions: 출장비 행 이름으로 만든 출장 지역 목록(금액 없음)
 // - version: 메뉴·가격 판(가격 자체는 내보내지 않고 바뀌었는지만 알림 — 제출 때 price_changed 판정에 씀)
-const crypto = require('crypto');
+const { catalogVersion } = require('./catalog.js');
 
 const EA = /\s*\(\s*\d+\s*ea\s*\)\s*$/i;
 const groupOf = (name) => { const g = String(name).replace(EA, '').trim(); return g !== name ? g : null; };
@@ -15,18 +15,16 @@ function pickCount(name) {
   return m[2] ? null : Number(m[1]);
 }
 
-function menusVersion(data) {
-  const rows = (data.menus || []).map((m) => [m.id, m.name, m.price]).concat(
-    Object.entries(data.travel || {}).map(([k, v]) => ['t', k, v]),
-    Object.entries(data.fees || {}).map(([k, v]) => ['f', k, v]));
-  return crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
-}
+// 판 계산은 snapshot과 같은 함수(src/consult/catalog.js) 하나 — GET menus → preview → submit 판이 어긋나지 않게(GPT #340)
+const menusVersion = (data) => catalogVersion(data);
 
 function menusView(data) {
   const menus = (data.menus || []).map((m) => {
     const o = { id: m.id ?? null, name: m.name, cat: m.cat, unit: m.spec || '인' };
     const g = groupOf(m.name); if (g) o.group = g;
-    const pc = pickCount(m.name); if (pc !== undefined) o.pick_count = pc;
+    // 보드 구조화 값 우선(숫자, 또는 15종+를 뜻하는 명시적 null). 칸 자체가 없을 때만 이름 규칙(임시 fallback, GPT #340)
+    const explicit = Object.prototype.hasOwnProperty.call(m, 'pick_count') && (m.pick_count === null || (Number.isSafeInteger(m.pick_count) && m.pick_count > 0));
+    const pc = explicit ? m.pick_count : pickCount(m.name); if (pc !== undefined) o.pick_count = pc;
     return o;
   });
   const ids = data.travelIds || {};

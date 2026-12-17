@@ -95,6 +95,8 @@ function build(rows, source) {
       if (r.category === '기타비용') {
         const k = (FEE_KEYS.find(([, re]) => re.test(r.name)) || [])[0];
         if (k && fees[k] == null) { fees[k] = r.unit_price; feeNotes[k] = { name: r.name, spec: r.spec, note: r.note }; feeIds[k] = r.id ?? null; }
+        // 최소 주문 금액 맞춤 줄(계산 키 아님): 스냅샷 qid·정규명만 씀(M0 C2, 보드 export 차단은 보드 몫)
+        else if (!k && /최소\s*주문\s*금액\s*맞춤/.test(r.name) && feeIds.minFill == null) { feeIds.minFill = r.id ?? null; feeNotes.minFill = { name: r.name, spec: r.spec, note: r.note }; }
       }
       continue;
     }
@@ -106,7 +108,7 @@ function build(rows, source) {
     if (!isBasic(r.name)) { extras.push({ name: r.name, cat: r.category }); continue; }
     const ci = catInfo(r.category);
     if (!cats.find(c => c.cat === r.category)) cats.push({ cat: r.category, label: ci.label, min: ci.min });
-    menus.push({ id: r.id ?? null, name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '' });
+    menus.push({ id: r.id ?? null, name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '', ...(r.pick_count !== undefined ? { pick_count: r.pick_count } : {}) });   // pick_count: 보드 구조화 칸이 생기면 그대로(없으면 칸 없음)
   }
   return { source, at: new Date().toISOString(), menus, cats, travel, fees, feeNotes, extras, travelIds, feeIds };
 }
