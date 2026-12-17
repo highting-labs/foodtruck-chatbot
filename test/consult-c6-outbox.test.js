@@ -104,3 +104,24 @@ test('회수 뒤 밀린·보류 건수를 붙임(보드 chat_outbox_stale), 이�
   try { assert.deepStrictEqual((await sweepOutbox()).stale_rows, { pending_old: 2, claimed_old: 0, held: 0 }); }
   finally { rpc.setRpc(prev); }
 });
+
+test('문자 본문: 커피 세트·음료·일반 메뉴를 모두 넣고 출장비·옵션 줄은 뺌(GPT #341 P1)', () => {
+  const r = row(1, { quote: { quote_status: 'ok', subtotal: 2000, lines: [
+    { qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', type: 'set' },
+    { qid: 90, name: '아이스티', qty: 50, unit: '잔', type: 'drink' },
+    { qid: 207, name: '미니붕어빵(4ea)', qty: 100, unit: '인분', type: 'menu' },
+    { qid: 198, name: '서울·경기남부', qty: 1, unit: '대', type: 'travel' },
+    { qid: 181, name: '출력물 추가', qty: 1, unit: '장', type: 'fee' }] } });
+  const t = noticeFor(r).text;
+  for (const s of ['베이직세트', '200', '아이스티', '미니붕어빵']) assert.ok(t.includes(s), s);
+  assert.ok(!t.includes('서울·경기남부') && !t.includes('출력물'), '요금 줄은 메뉴에 안 넣음');
+  assert.ok(!t.includes('견적 확인 필요'));
+});
+
+test('review·consult·부분 합계면 확정 금액처럼 쓰지 않고 견적 확인 필요', () => {
+  for (const q of [{ quote_status: 'review' }, { quote_status: 'consult' }, { quote_status: 'ok', amount_state: 'partial' }, {}]) {
+    const n = noticeFor(row(1, { quote: { ...q, subtotal: 2000, lines: [{ name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', type: 'set' }] } }));
+    assert.match(n.text, /※ 견적 확인 필요\n\n보드 상담 바로가기/);
+    assert.strictEqual(n.vars['#{금액}'], '확인 필요');
+  }
+});
