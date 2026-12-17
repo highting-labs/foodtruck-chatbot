@@ -160,6 +160,23 @@
   - "변경 요청" 탭 = 직원이 처리(완료·진행 안 함)한 뒤 고객이 유효 변경 또는 진행 재요청을 한 건. 보드 `chat_cases`의 재활성화 기록·변경 표시로 거름. 진행 안 함 상태에서 진행 재요청 없이 내용만 바꾼 건을 이 탭에 넣을지는 결정 필요(§12-19)
   - 상세 `hp_chat_case_v2`: 변경 이력을 칸 단위(항목·이전 값·이후 값·시각)로 줌. 대화 원문은 줄마다 시각 포함
   - 통계 `hp_chat_stats_v2`(새로): 기간 단위(day/week/month)와 개수를 받아, 기간별·경로별 접수 수, 경로별 결과, 지금 남은 신규·변경 요청 수를 줌. 집계만 주고 개인정보 없음
+- 보드 검토로 확정한 정의(12-17, 보드 세션)
+  - 탭은 겹치지 않게 계산함. `status`는 new / done / dropped 3개 그대로
+    - 변경 요청 = `status='new'` + `reopened_at` 있음(완료·진행 안 함에서 되살아났고 아직 다시 처리 안 함)
+    - 신규 = `status='new'` + `reopened_at` 없음. 처리 전에 고객이 다시 바꾼 건은 신규에 두고 변경 횟수만 늘림
+    - 처리 완료·진행 안 함 = `status` 그대로. 전체 = 넷의 합
+    - 직원이 다시 처리하면 `reopened_at`을 비움. 이력은 `chat_case_actions`·`reopen_count`에 남음
+  - `change_pending`은 탭 기준이 아니라 "변경 확인 안 함" 배지로만 씀("변경 확인"만 눌러 탭이 바뀌는 혼란 방지)
+  - 변경 횟수 = revisions 중 kind가 change·proceed인 줄 수
+  - 칸 단위 이력은 쓸 때 저장함: `chat_case_submit`이 이전 latest와 비교해 `revisions.diff = [{field, before, after}]`. 시각은 `revisions.created_at`. field는 정해진 어휘(메뉴·인분·EA·세트·행사일·시간·지역·전기·연락처 여부 등), 값은 정규화 값만(원문 없음)
+  - 대화 줄별 시각 = `chat_logs.created_at`
+  - 엑셀용 품목은 최신 rev 스냅샷 + `verify_state`. 미검증·불일치면 홈페이지가 내려받기 전에 "미검증 금액" 경고
+  - 통계
+    - 경로 어휘 고정: `home_quick` / `home_chat` / `chatbot_direct` / `unknown`. 챗봇이 `chat_case_submit` 때 넣음(C5)
+    - 이관 205세션은 `chat_logs.page`·`meta.source`로 추정하고 추정 표시. 모르면 `unknown`
+    - 접수 기준 `first_at`(한국 시간). 결과는 그 기간에 접수된 건의 현재 상태. 주는 월요일 시작
+    - 개수 상한 day 92 / week 52 / month 24. 홈페이지 서버 5분 캐시(집계라 개인정보 없음)
+  - 추가 칸: `chat_cases.via`, `revisions.diff`, 인덱스(`first_at`, `status`). B1 범위 안
 
 ### 5-1. 견적서 엑셀 (홈페이지 서버)
 - 사무실 매니저의 실제 견적서 양식에서 고객 값만 지운 빈 양식을 씀. 추가 문구·색 없음
@@ -258,7 +275,7 @@
 ## 9. 저장소별 개발 범위와 담당
 | 저장소 | 담당 세션 | 범위 | 시작 조건 |
 |---|---|---|---|
-| 챗봇 `foodtruck-chatbot` | 챗봇_메인(Claude) + 병렬 구현(새 파일 단위) | C1 CORS 헬퍼(`src/utils/cors.js`)·OPTIONS / C2 `api/quote-preview.js`(`verifyQuick` 재사용, 줄별 판정)·`api/menus.js`(메뉴 목록, 가격 없음) / C3 메뉴 id 보존·매핑(`src/menu/menu-ids.js`) / C4 `api/quick-submit.js`(같은 sid 변경 판정, 멱등 키) / C5 `src/integrations/case-log.js`(`chat_case_submit` 호출, 원문과 이중 기록) / C6 대화의 sid 이어 쓰기·서버 rev 조회 / C7 문서 정합(`board-notice-contract.md`의 `verify`·`leadState`) / 시험 | 상용화·안정화 뒤. 핫파일(`api/chat.js`, `api/notify.js`, `lead.js`, `index.html`)은 연결 줄만 |
+| 챗봇 `foodtruck-chatbot` | 챗봇_메인(Claude) + 병렬 구현(새 파일 단위) | C1 CORS 헬퍼(`src/utils/cors.js`)·OPTIONS / C2 `api/quote-preview.js`(`verifyQuick` 재사용, 줄별 판정)·`api/menus.js`(메뉴 목록, 가격 없음) / C3 메뉴 id 보존·매핑(`src/menu/menu-ids.js`) / C4 `api/quick-submit.js`(같은 sid 변경 판정, 멱등 키) / C5 `src/integrations/case-log.js`(`chat_case_submit` 호출·경로 `via` 전달, 원문과 이중 기록) / C6 대화의 sid 이어 쓰기·서버 rev 조회 / C7 문서 정합(`board-notice-contract.md`의 `verify`·`leadState`) / 시험 | 상용화·안정화 뒤. 핫파일(`api/chat.js`, `api/notify.js`, `lead.js`, `index.html`)은 연결 줄만 |
 | 보드 `foodtruck-board` | 하이팅_보드 | B1 표 5개(`chat_cases`·revisions·actions·reads + 기존 `chat_status` 동결)·RPC(`chat_case_submit`·`set_status`·`make_event`·홈페이지 v2 3개)·RLS / B2 기존 205세션·`chat_status` 3행 이관·되돌리기 SQL / B3 보드 화면 전환(같은 표·처리 함수) | 계약 v1 확정. #33 정리(결정) |
 | 홈페이지 `foodtruckhouse-rhymix` | 푸드트럭하우스_홈페이지 | H1 매니저(상태 5탭·상세·처리·Polling·열람 권한·통계 탭) / H7 견적서 엑셀(§5-1) / H2 간편견적(3분견적 디자인 + 챗봇 API) / H3 대화상담 / H4 메뉴 담기 v2·편집기 `qid` / H5 입구 교체(빠른문의·CTA·`data-fth-chatbot`) / H6 전환 스위치 `quote_mode` | H1은 #148 머지 뒤, H2·H3·H5는 #159 정리 뒤, H4는 #161·#140과 순서 조율 |
 
@@ -332,7 +349,7 @@
 16. #152 v1 운영 적용 대신 v2로 바로 갈지(권장 v2), #33 보드 디자인 개편 유지 여부
 17. 광고 전환 이벤트 기준과 새 완료 화면으로 옮기는 시점(마케팅)
 18. ~~간편견적 "추천 메뉴"를 고르는 방식~~ → **확정(12-17, 홈페이지 세션 경유 전달): 편집 담당이 지정**. 당장은 임시 목록(§4-3-1)
-19. 진행 안 함 상담에서 진행 재요청 없이 내용만 바뀐 건을 "변경 요청" 탭에 넣을지(지금 계획 §6-3은 상태 유지·변경 표시만)
+19. 진행 안 함 상담에서 진행 재요청 없이 내용만 바뀐 건을 "변경 요청" 탭에 넣을지(보드 기본안: 진행 안 함 탭에 두고 "변경 있음" 배지만. 홈페이지 세션이 사용자에게 묻는 중)
 20. 고객 입력에서 결제방식·이메일을 받을지, 귀중(상호)과 담당자 이름을 나눠 받을지(견적서 엑셀 칸과 연결)
 21. 견적서 양식 원본의 `#REF!`·특이사항 칸 오류·외부 연결을 고칠지(사무실 매니저 양식이라 담당자 확인 필요)
 
