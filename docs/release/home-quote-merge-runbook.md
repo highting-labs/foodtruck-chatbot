@@ -32,9 +32,18 @@
 | `CARD_IMAGE_ORIGIN` | 없음 | 비워 둠(기본 운영 주소) | |
 | `OPS_ALERT` · `SMS_RELAY_*` · `SOLAPI_*` | 있음 | **바꾸지 않음** | 문자 경로·Lightsail 중계 유지 |
 
-## 4. 운영 DB(보드 Supabase) — 보드 세션 확정 순서에 넣을 챗봇 항목
-- `docs/integrations/ops-alerts-outbox-stale.sql`: `ops_alerts.kind`에 `outbox_stale` 추가(기존 3종·데이터 보존). 되돌리기 `ops-alerts-outbox-stale.rollback.sql`(해당 행이 있으면 멈춤).
-- 시험 DB에는 적용·검증 완료. 운영 적용은 보드 마이그레이션 묶음과 같이, 스위치를 켜기 전에.
+## 4. 운영 DB(보드 Supabase) — 보드 세션 확정 순서(보드 통합 PR #295)
+보드가 가장 먼저 적용한다. 되돌리기는 각 `*_down.sql`을 역순으로(시험 DB에서 거래 안 실행·롤백 확인, 기존 표 유지).
+1. `chat_case_v1` → fix1 ~ fix6 (fix6: site_menus 뷰 원복 검사·`site_menus_read`·서비스 87·88)
+2. `outbox_v1` → fix1
+3. **챗봇** `docs/integrations/ops-alerts-outbox-stale.sql` (되돌리기 `ops-alerts-outbox-stale.rollback.sql`, 해당 행이 있으면 멈춤)
+4. `outbox_stale_v1`
+5. `retention_v1` → fix1 (cron 파일은 별도 승인)
+6. `act_v1` → fix1 → fix2
+7. `hp_v1`
+8. `hp_read_v1` → fix1
+9. `migrate_v1` → fix1 ~ fix3 (이관 실행은 별도 승인)
+- 챗봇 스위치(새 API)는 1번 fix6 적용 뒤에만 켠다.
 
 ## 5. 실행 명령(사용자 "병합해" 이후)
 ```sh
