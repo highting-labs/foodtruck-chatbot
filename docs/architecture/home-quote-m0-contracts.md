@@ -38,17 +38,23 @@
 
 - **`session_id`만으로는 조회·변경이 안 됨.** 상담을 조회·변경하는 API는 모두 `session_id`와 `resume_token`이 같이 맞아야 함
 - CORS는 인증이 아님
-  - 허용 출처: 홈페이지 기본 주소, 결정 14 전까지는 www·http 변형 포함, 그리고 견적 앱 자체
+  - 허용 출처(HTTPS만): `https://foodtruckhouse.com`(정규 주소)와 견적 앱 자체(`https://foodtruck-quote.vercel.app`). `http`·`www` 출처는 허용하지 않음(1-5)
   - 브라우저 밖 호출은 CORS와 무관하게 위 자격으로만 막음
 - 자격이 틀리거나 만료되면 같은 응답(`403 resume_invalid`)을 돌려줌. 상담이 있는지 없는지 알려 주지 않음
 
 ### 1-2. 발급·저장·검증
-- 발급
-  - 첫 접수 요청에 `session_id`가 없으면 챗봇 서버가 `session_id`와 `resume_token`을 함께 만들어 응답으로 한 번 돌려줌
-    - 간편견적의 첫 제출, 또는 대화상담에서 처음으로 서버 기록이 생기는 순간
+- **발급은 접수와 분리함(GPT 선행 검수 P1-1 반영, 12-17)**
+  - 손님이 처음 입력을 시작할 때(간편견적 첫 단계 진입, 대화창 첫 메시지 전송 전) 브라우저가 `POST /api/consult/start`를 부름
+    - 서버가 `sid`와 `resume_token`을 만들어 한 번 돌려줌. 보드에는 `sha256(token)`과 `sid`를 **draft 상태**(상담 행 없음, 24시간 만료)로 둠
+    - 브라우저는 이 값을 localStorage에 **먼저 저장한 뒤에만** 접수를 보냄
+    - 이 응답이 사라지면 브라우저는 start를 다시 부름 → 다른 sid를 받음. 아직 상담이 없으므로 중복 상담이 생기지 않음
+  - 첫 접수를 포함한 **모든 접수 요청은 sid+token이 필수**. sid 없는 접수는 400
+  - 첫 접수(`chat_case_submit`)는 한 거래에서: 자격 확인(draft 허용) → 상담 행 생성(`on conflict do nothing`) + 잠금 → 멱등 기록 → revision → 자격을 active(30일)로 전환
+  - `sid`는 늘 서버가 만듦. 브라우저가 만든 sid로는 상담을 만들 수 없음(옛 직접 챗봇의 브라우저 UUID는 대화 기록에만 쓰고, 접수 때는 start로 받은 sid를 씀)
+  - start 호출 한도: IP 해시 기준 분 5·일 50. draft 자격은 24시간 안에 접수가 없으면 보드가 지움
   - `resume_token`은 32바이트 난수(base64url)
 - 저장
-  - 서버(보드)에는 `sha256(token)`만 둠. 표는 보드 `chat_case_resume`(token_hash, case_id, bound_session, issued_at, expires_at, revoked_at, last_used_at), RPC는 `chat_resume_issue` / `chat_resume_check` / `chat_resume_revoke`(챗봇 서버 키만)
+  - 서버(보드)에는 `sha256(token)`만 둠. 표는 보드 `chat_case_resume`(token_hash, case_id, bound_session, state draft|active, issued_at, expires_at, revoked_at, last_used_at), RPC는 `chat_resume_issue` / `chat_resume_check` / `chat_resume_revoke`(챗봇 서버 키만)
   - 손님 브라우저 localStorage에는 `{sid, token, at}`
 - 전달
   - 요청 헤더 `X-Consult-Token`으로만 보냄
@@ -60,14 +66,13 @@
   - "새로 시작"을 누르면 `POST /api/consult/revoke`로 폐기하고 브라우저 값을 지움
   - 직원이 상담을 이관·삭제할 때도 폐기함
 - 회전: 첫 버전에서는 하지 않음. 필요하면 M5 뒤에 검토
-- **첫 접수 응답이 사라졌을 때(자격을 못 받음)**
-  - 서버는 토큰 원문을 보관하지 않으므로 같은 토큰을 다시 줄 수 없음
-  - 고객 브라우저는 첫 제출 전에 `client_key`(UUID)를 만들어 `pending`에 저장해 둠
-  - 같은 `client_key`로 **10분 안에** 다시 보내면 서버는 같은 접수 결과와 함께 **새 토큰을 발급**함
-    - 이전 토큰은 폐기함
-    - 이 재발급은 상담을 처음 만든 요청에서만 허용함
-  - 10분이 지나면 403 → 새 상담. 이전 상담은 보드에 남고, 직원 화면에서는 "같은 번호 n건"으로 보임
-  - 필드 이름: 응답 `token`(만들어질 때만), 요청 헤더 `X-Consult-Token`, 본문 `sid`·`client_key`·`expected_rev`
+- **첫 접수 응답이 사라졌을 때**
+  - 자격은 접수 전에 이미 브라우저에 있으므로 **토큰 재발급이 필요 없음**(10분 재발급 규칙은 없앰)
+  - 브라우저는 제출 전에 `pending:{client_key, body, sentAt}`를 저장해 두고, 결과를 모르면 같은 sid·token·`client_key`·본문으로 다시 보냄 → 서버는 저장된 첫 결과를 그대로 돌려줌(상담·문자 중복 없음)
+  - 같은 첫 요청이 동시에 두 번 와도 sid가 같으므로 상담 행 하나, `(case_id, client_key)` 멱등으로 접수 하나
+  - `client_key`만 아는 제3자는 token이 없으므로 403. `client_key`는 자격이 아니며, 이것만으로 토큰 발급·snapshot 반환을 하지 않음
+  - `pending`이 10분을 넘으면 자동으로 다시 보내지 않고 손님에게 "접수 결과 확인"을 보여 줌(홈페이지 02 §4-1). 손님이 확인하면 같은 키로 다시 보냄. 새 접수로 바꾸는 일은 손님이 명시적으로 고를 때만
+  - 필드 이름: start 응답 `{sid, token}`, 요청 헤더 `X-Consult-Token`, 본문 `sid`·`client_key`·`expected_rev`
 
 ### 1-3. 상담 유형(kind)과 유입 경로(via)
 - `kind`는 최초 접수 때 정하고 바꾸지 않음
@@ -84,17 +89,26 @@
 ### 1-4. 상황별 처리 기준
 | 상황 | 처리 |
 |---|---|
-| (공통) | 첫 제출의 `expected_rev`는 0 |
+| (공통) | 첫 제출의 `expected_rev`는 0. sid·token은 접수 전에 start로 받아 둠(1-2) |
 | 새로고침, 창 닫고 다시 열기, 브라우저 다시 시작 | localStorage의 `sid`·`token`으로 `GET /api/consult/current`를 불러 서버 최신 rev 기준으로 화면을 복원함 |
 | 홈페이지 다른 메뉴를 보고 돌아오기 | 같은 출처 localStorage라 위와 같음 |
 | 간편견적 ↔ 대화상담 이동 | 같은 sid·token. 대화창에는 간편견적 최신 snapshot을 문맥으로 보여 줌 |
-| 여러 탭 | `storage` 이벤트로 다른 탭이 바꾼 값을 반영함. 제출할 때는 `expected_rev`를 붙이고, 서버가 최종 판정함(어긋나면 409) |
+| 여러 탭 | `storage` 이벤트로 다른 탭이 바꾼 값을 반영함. 제출할 때는 간편견적·대화 모두 `expected_rev`를 붙이고, 서버가 최종 판정함(어긋나면 409. 대화는 4-2) |
 | 응답을 받기 전에 창을 닫음 | 브라우저에 `pending:{client_key, body}`를 남김. 다시 열면 같은 `client_key`로 재전송하고, 서버는 저장된 결과를 그대로 돌려줌(중복 접수 없음). 같은 키에 다른 본문이면 `idempotency_conflict` |
 | 브라우저 보관 30일이 지남 | 마지막 저장 뒤 30일이 지나면 열 때 지움(대화·입력·자격). 서버 자격도 마지막 사용 뒤 30일이면 만료 → 새 상담 |
 | 다른 기기·다른 브라우저 | 자격이 없으므로 새 상담 |
 | 같은 전화번호의 다른 상담 | **자동으로 합치지 않음.** 매니저 상세에 "같은 번호의 다른 상담 n건" 표시만 함(번호 원문은 비교에만 쓰고 목록·통계에 노출하지 않음) |
 | 자격 위조·추측 | 403(존재 여부 숨김). 같은 IP·sid에서 실패가 반복되면 호출 제한을 적용함 |
 | "새로 시작" | 서버 자격 폐기 + 브라우저 값 삭제. 이전 상담은 보드에 그대로 남음 |
+
+### 1-5. HTTPS 경계 (GPT 선행 검수 P1-3 반영, 12-17)
+- 자격·연락처·`pending` 본문을 다루는 고객 경로는 **HTTPS 정규 주소에서만** 동작함
+  - 정규 주소: `https://foodtruckhouse.com`. `http://` 또는 `www.`로 들어오면 홈페이지가 **입력 화면을 그리기 전에** 301로 정규 주소로 보냄(경로·쿼리 유지). 그 전에는 start를 부르지 않고 localStorage에 자격·입력을 쓰지 않음
+  - localStorage는 출처별이라 http·www에 남은 값은 쓰지 않음(옮기지 않음)
+  - 홈페이지는 HSTS(`max-age` 1년부터 시작, preload는 결정 14 뒤)를 보냄 — 홈페이지 R11과 같음
+  - `www`를 정규 주소로 바꾸는 결정(결정 14)이 나면 허용 출처를 그 하나로 바꾸고 다른 쪽은 301로 보냄. 두 주소를 동시에 정규로 두지 않음
+- 챗봇 API는 HTTPS 정규 출처의 요청만 받음(CORS + 서버의 `Origin` 검사. `Origin`이 있는데 목록 밖이면 403 `origin_denied`). 견적 앱 자체는 Vercel이 HTTPS만 제공
+- 응답 헤더: 자격·snapshot을 담는 응답은 `Cache-Control: no-store`
 
 - 지금 대화의 7일 봉인(`state-trust`)은 새 계약에서 쓰지 않음
   - 서버가 보드의 최신 rev로 판정하므로 7일·30일이 어긋나던 문제가 사라짐
@@ -113,6 +127,8 @@
   | 403 | `resume_invalid` | "이전 상담을 이어갈 수 없어요 — 새로 시작" |
   | 409 | `stale_rev` + `latest:{rev, snapshot}` | 다른 탭·기기에서 바뀐 내용을 보여 주고 다시 확인을 받음(자동으로 덮지 않음) |
 | 409 | `idempotency_conflict` | 같은 `client_key`에 다른 본문 — 화면이 새 `client_key`로 다시 제출 |
+  | 400 | `consent_required` / `consent_version_invalid` | 동의 칸 표시. 버전은 서버의 허용 목록과 같아야 함 |
+  | 403 | `origin_denied` | HTTPS 정규 주소로 이동 안내(1-5) |
   | 429 | `rate_limited` + `retry_after` | 대기 안내, 입력 유지 |
   | 503 | `store_unavailable` | "접수가 완료되지 않았어요" + 같은 `client_key`로 다시 시도 |
 - 호출 한도: 기존 IP 해시 기준(분 10·일 150)을 유지하고, sid별 제출 한도(분 5)를 추가함
@@ -120,15 +136,18 @@
 ### 2-2. 엔드포인트
 | 메서드·경로 | 자격 | 입력 | 출력 | 쓰기·문자 |
 |---|---|---|---|---|
+| `POST /api/consult/start` | 없음(HTTPS 정규 출처, 호출 한도) | — | `{sid, token}` | draft 자격 1행(상담 행 없음) |
 | `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌 — 보드에 묶음 칸이 없어 챗봇이 이름에서 "(Nea)"를 뺀 값으로 만들고 표시용으로만 씀. 가격·검증은 늘 개별 id. 세트는 `pick_count`(M1 확정, 15종+는 null)), `version` | 없음. 가격·최소 수량 숫자 없음 |
-| `POST /api/quote-preview` | 없음 | `input`(2-3) | `lines:[{id, name, status, qty, unit, message}]`, `calc:{subtotal, rows}`, `status: ok/review/consult`, `menu_version` | 없음 |
-| `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_key, expected_rev?, via, input}` | `{status: created/changed/proceeded/noop, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
+| `POST /api/quote-preview` | 없음 | `input`(2-3). 연락처·동의 칸은 받지 않음(오면 버림) | `lines:[{id, name, status, qty, unit, message}]`, `status: ok/review/consult`, `menu_version`. **금액은 돌려주지 않음** | 없음 |
+| `POST /api/quick-submit` | 늘 sid+token(start로 받음) | `{sid, client_key, expected_rev, via, input, consent?}` | `{status: created/changed/proceeded/noop, sid, rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
 | `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
 | `POST /api/consult/revoke` | sid+token | — | `{ok}` | 자격 폐기 |
-| `POST /api/chat` (기존) | 이어갈 때 sid+token | 기존 본문 + `sid` | 기존 + 접수가 생기면 `rev`, 첫 접수면 `token` | 대화 접수 때 같은 `chat_case_submit` |
+| `POST /api/chat` (기존) | 접수가 생길 수 있는 턴은 sid+token | 기존 본문 + `sid` + `expected_rev`(브라우저가 아는 rev, 첫 접수 전 0) | 기존 + 접수가 생기면 `rev`, stale이면 `stale_rev` 표시 | 대화 접수 때 같은 `chat_case_submit`(4-2) |
 
 - `status_for_customer`: 고객에게는 "접수됨 / 확인 중" 정도만 보여 줌. 직원 처리 상태와 메모는 고객에게 주지 않음
 - 금액
+  - **연락처 전 금액 비공개 정책 유지(GPT 선행 검수 추가 지적)**: 홈페이지 경로에서는 접수 전 금액을 보여 주지 않음. 이를 화면 숨김이 아니라 **서버 응답 범위로** 지킴 — `quote-preview`는 금액을 돌려주지 않고, 금액은 접수(`quick-submit`) 응답 snapshot에만 있음
+    - 직접 챗봇의 기존 간편견적 화면은 공개된 계산 파일(`quote-calc.js`)로 화면에서 계산하는 지금 방식을 유지함(직접 챗봇의 현재 정책. 새 API를 거치지 않음)
   - 응답의 금액은 늘 서버 계산값임. 홈페이지가 보낸 금액 칸은 받지 않음(`claimedSubtotal`도 새 API에서는 없앰)
   - 미리보기와 제출 사이에 가격이 바뀌면 제출 응답의 `price_changed:true`와 새 금액을 보여 줌
 
@@ -200,8 +219,12 @@
 - **필수 동의를 받는 시점**: 연락처를 받을 때(대화의 연락처 카드, 간편견적 연락처 단계)와 정식 접수 직전
   - 동의 전에는 `chat_case_submit`을 부르지 않음(접수·문자 없음)
 - **자유 입력창에 개인정보를 먼저 쓴 경우**(전화번호·이메일 형식 감지)
-  - 동의 전이면 그 값을 접수에 쓰지 않고, 대화 원문 저장 때 해당 부분을 가려서(`010-****-1234` 꼴) 저장함
+  - 동의 전이면 그 값을 접수에 쓰지 않음
+  - **가림 범위(GPT 선행 검수 P1-3)**: 서버가 요청을 받자마자(다른 처리 전) 손님 글의 전화·이메일 형식을 `[연락처 가림]`으로 바꾸고, 이후 모든 경로는 가린 글만 씀
+    - 대화 원문 저장(`chat_logs`), **AI 모델로 보내는 대화**, 서버 로그·오류 보고(운영 알림 포함), 재시도·회수 payload, 손님에게 돌려주는 응답(봇이 따라 말하지 않음)
+    - 브라우저도 동의 전에는 그 글을 `pending`에 남기지 않고, 화면에서 바로 가림 표시
   - 봇은 동의 안내와 연락처 카드를 띄움. 동의한 뒤 카드에서 받은 값만 접수에 씀
+  - 동의 기록: `at`은 **서버가 받은 시각**으로 기록(브라우저 시각은 참고로만). `version`은 서버의 허용 목록과 비교해 다르면 400 `consent_version_invalid`
 - 기록: 서버에 동의 시각·동의 문구 버전·상담 ID를 남김(`consent{version, at}` → 보드 revision. 대화는 `chat_case_submit` 때 함께)
 - 같은 상담에서 유효한 동의가 있으면(같은 문구 버전) 다시 묻지 않음. 문구 버전이 바뀌면 다음 접수 때 한 번 다시 받음
 - 선택 마케팅 동의는 필수 상담 동의와 분리(지금은 받지 않음. 받게 되면 별도 체크·별도 기록)
@@ -318,7 +341,10 @@
 ```
 - 대화상담
   - 판정 3~7은 같음
-  - 대화에서는 `expected_rev`를 쓰지 않음(대화는 서버 순서대로 처리)
+  - **대화도 `expected_rev`를 씀(GPT 선행 검수 P1-2 반영)**. Vercel 요청은 병렬이고 모델 응답 순서가 바뀔 수 있어 서버 순서를 믿지 않음
+    - 브라우저가 아는 rev를 `/api/chat` 본문 `expected_rev`로 보냄. 서버는 턴 시작 때 보드 최신 rev(`base_rev`)도 읽음. 둘 중 하나라도 접수 시점의 rev와 다르면 stale
+    - 접수 RPC에 `p_expected_rev`로 넘김(보드 §3-1과 같음). 409면 이번 턴은 접수하지 않음 → 최신 snapshot으로 다시 계산해 손님에게 "다른 창에서 바뀐 내용"을 보여 주고 확인을 받음. 자동으로 덮지 않음
+    - 직원 처리(완료 등)는 rev를 바꾸지 않으므로 stale이 아님. 직원 처리와의 순서는 아래 보드 R2 잠금으로 정함
   - 단순 질문, 가격 비교, 비교 견적, 영수증 질문은 지금 표시값(previewOnly·receiptQuestion·비교)으로 걸러 **`chat_case_submit`을 부르지 않음** → 접수 snapshot이 바뀌지 않음
 - 진행 재요청(`proceed`)
   - 내용이 같아도 처리 완료·진행 안 함 상태면 유효함(재활성화, rev+1)
@@ -401,7 +427,7 @@
 ### 5-2. 멱등 키
 | 키 | 범위 | 보관 |
 |---|---|---|
-| `client_key`+`body_fp` | 상담 안에서 유일 | 보드 `chat_case_submits`(받아들인 제출은 noop까지 한 줄, 첫 응답 저장 → 재시도 때 그대로 반환). stale·reprice·idempotency_conflict·자격 거절은 기록 안 함 |
+| `client_key`+`body_fp` | 상담 안에서 유일(sid는 늘 start에서 미리 받으므로 첫 접수도 같은 상담 안에서 판정) | 보드 `chat_case_submits`(받아들인 제출은 noop까지 한 줄, 첫 응답 저장 → 재시도 때 그대로 반환). stale·reprice·idempotency_conflict·자격 거절은 기록 안 함 |
 | `notice_key` = `case_id:rev:kind` | 문자 의도 하나. rev는 "받아들인 고객 제출 회차"라 회차와 1:1(보드 v1.0 §2-4) | outbox·staff_notices(1년 보존 정책을 따름) |
 | 직원 처리 `request_id` | 보드 R2 계약(`state_ver` CAS) | `chat_case_actions` |
 
@@ -488,6 +514,11 @@
 13. 메뉴: 비활성 id, 없는 id, 옛 이름 배열(유일·중복·없음), 최소 미만 → 자동 대체 없음, 부분 합계 확정 없음
 14. 견적서: 13품목 이상·미검증·양식 오류(홈페이지 R6·R7)
 15. 회귀: 기존 직접 챗봇 오프라인 시험 전체 + 대표 3케이스
+16. (P1-1) 같은 첫 접수 동시 2회 / 첫 응답 유실 뒤 재전송 / `client_key`만 아는 제3자 / pending 10분 경계: 상담 1, outbox 1, 무단 조회·토큰 발급 0, 10분 뒤 자동 재전송 0
+17. (P1-1) start 응답 유실 뒤 start 재호출: 상담 0개 상태에서 sid만 바뀜, draft 24시간 뒤 정리
+18. (P1-2) 간편견적 탭과 대화 탭 동시 변경 / 느린 모델 응답이 나중 요청보다 늦게 끝남 / 직원 완료와 대화 변경 동시: 오래된 쪽 409, 자동 덮기 0, 최신 = 마지막으로 손님이 확인한 내용
+19. (P1-3) http·www 출처로 start·submit 호출 → 403 `origin_denied`. 동의 전 전화·이메일이 들어간 대화: 저장·모델 입력·로그·오류 알림·응답 어디에도 원문 0(가짜 번호로만 시험)
+20. (추가) `quote-preview` 응답에 금액 칸 0
 
 ## 9. GPT 검수 R1~R13 대응표
 | ID | 담당 | 대응 | 위치 | 상태 |
@@ -504,4 +535,7 @@
 | R10 | 보드(주)·홈페이지 | 안정 커서, 필터 이탈·삭제, 전체 재동기화, 메모 편집 보호, 한도 부하 시험 | 보드 #278 §4-3 | 보드 v1.0 반영. 화면 쪽은 홈페이지 문서 대기 |
 | R11 | 홈페이지(주)·보드 | 읽기·처리·엑셀 권한, 서버 재검사, CSRF, 계정 중지 즉시 차단, return URL 허용 목록, HTTPS·Referrer-Policy·no-store, 감사행 증가량·보존, 이스케이프 | 홈페이지 문서 | 홈페이지 초안 대기. 문자 링크 id는 권한 아님(4-3) |
 | R12 | 챗봇·보드 | 직접 챗봇도 새 계약, T0·증분·대조, 옛·새 문자 경로 단일화, 롤백 시 최신 기록 유지, 보존·삭제 연쇄, 로컬 30일 정리 | 6장·보드 #278 §7 | 반영. 보존 실행 방식은 보드 D1(사용자 결정) |
+| P1-1(선행) | 챗봇(주)·보드·홈페이지 | 접수 전 start로 sid+token 선발급, 모든 접수에 자격 필수, 10분 재발급 폐지, 동시·유실·제3자 시험 | 1-2·5-2·8장 16·17 | 반영(보드 draft 자격·홈페이지 start 호출 협의) |
+| P1-2(선행) | 챗봇(주)·보드 | 대화도 expected_rev → p_expected_rev, stale 시 재확인 | 4-2·8장 18 | 반영 |
+| P1-3(선행) | 챗봇·홈페이지(주) | HTTPS 정규 출처만, http·www 301 선행, Origin 검사, 가림 범위(저장·모델·로그·오류·재시도·응답), 동의 시각 서버 기록·버전 검증, 처방침 문구는 E5 관문 | 1-1·1-5·2-3-3·8장 19 | 반영(HSTS·301은 홈페이지) |
 | R13 | 챗봇(주) | 문서 우선순위 지정, 요구사항에 최신 결정 표시, p_via 의미 고정(kind 기준 필터), 액션 의미·stats·엑셀 범위 | 머리말·요구사항 문서·계획 §5 | 반영 |
