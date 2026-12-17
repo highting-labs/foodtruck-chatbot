@@ -1,7 +1,7 @@
 // 홈페이지 간편견적 접수(M0 §4-2, 10장 C-4·C-5). 보드 트랜잭션이 자격·멱등·회차를 결정한다.
 const { createHash } = require('node:crypto');
 const { guard, send, fail, readCredential } = require('../src/consult/http.js');
-const { resumeCheck, caseCurrent, caseSubmit } = require('../src/consult/board-rpc.js');
+const { resumeCheck, caseCurrent, caseSubmit, caseReplay } = require('../src/consult/board-rpc.js');
 const { buildInfo, semanticFp, publicView, maskFreeText } = require('../src/consult/snapshot.js');
 const { noticeFor } = require('../src/consult/outbox.js');
 const staff = require('../src/notification/staff-notice.js');
@@ -125,7 +125,7 @@ async function handler(req, res) {
     if (!result?.ok) return submissionError(res, result);
     if (!RESULT.has(result.result) || !Number.isInteger(result.rev)) return unavailable(res);
 
-    let committed = { quote, info };
+    let committed = { quote, info }, replayNotice = null;
     if (result.replay) {
       // 보드가 반환한 회차와 보유한 스냅샷의 회차가 같을 때만 고객에게 금액을 보낸다.
       committed = previous?.rev === result.rev ? previous : null;
@@ -133,14 +133,19 @@ async function handler(req, res) {
         const current = await caseCurrent({ caseId });
         if (current.ok && current.data?.rev === result.rev) committed = current.data;
       }
+      if (!committed) {   // 그 요청이 만든 회차가 최신이 아니면 보드 replay 조회로 그 회차 견적을 복원(대화상담과 같은 계약). 실패하면 금액 없이
+        const rp = await caseReplay({ ...cred, caseId, clientKey: client_key, bodyFp });
+        if (rp.ok && rp.found && rp.match && rp.rev === result.rev && rp.quote) { committed = { quote: rp.quote, info: rp.info }; replayNotice = rp.notice_state || null; }
+      }
     } else if (result.result === 'noop' || result.result === 'proceed') {
       committed = previous?.rev === expected_rev ? previous : null;
     }
-    const notice_state = await immediateNotice(result, committed);
+    const notice_state = replayNotice || await immediateNotice(result, committed);
     const comparedVersion = result.replay ? committed?.quote?.menu_version : quote.menu_version;
     const price_changed = typeof menu_version === 'string' && comparedVersion != null && menu_version !== comparedVersion;
     return send(res, 200, { ok: true, status: RESULT.get(result.result), sid, rev: result.rev,
       quote_status: committed?.quote?.quote_status ?? null, snapshot: project(committed?.quote, committed?.info), notice_state,
+      ...(result.replay ? { replay: true, ...(previous && previous.rev !== result.rev ? { latest_rev: previous.rev } : {}) } : {}),
       ...(price_changed ? { price_changed: true } : {}) });
   } catch {
     return unavailable(res);

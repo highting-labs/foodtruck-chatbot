@@ -40,7 +40,7 @@ async function call(handler, payload, options = {}) {
 }
 
 function mockBoard() {
-  const calls = [], submits = new Map();
+  const calls = [], submits = new Map(), revs = new Map();
   let current, pending;
   const fn = async (name, a) => {
     calls.push({ name, a });
@@ -55,6 +55,12 @@ function mockBoard() {
       return { ok: true, data: rows };
     }
     if (name === 'chat_outbox_settle') return { ok: true, data: true };
+    if (name === 'chat_case_replay') {
+      const saved = submits.get(a.p_client_key);
+      if (!saved) return { ok: true, data: { found: false } };
+      const r = revs.get(saved.response.rev) || {};
+      return { ok: true, data: { found: true, match: saved.fp === a.p_body_fp, result: saved.response.result, rev: saved.response.rev, quote: r.quote, info: r.info, notice_state: 'done', notice_result: 'accepted' } };
+    }
     assert.equal(name, 'chat_case_submit');
     const { p_case_id, p_session_id, p_token_hash, p_client_key, p_body_fp, p_expected_rev, p_quote, p_info, p_fp, p_proceed } = a;
     assert.equal(p_case_id, SID);
@@ -70,6 +76,7 @@ function mockBoard() {
     const notice_key = result === 'noop' ? null : `${SID}:${rev}:${result}`;
     if (result === 'new' || result === 'change') current = { rev, quote: p_quote, info: p_info, fp: p_fp };
     if (result === 'proceed') current = { ...current, rev };
+    revs.set(rev, { quote: current.quote, info: current.info });
     if (notice_key) pending = { notice_key, case_id: SID, rev, kind: result, source: 'quick', claim_token: 'claim-1', quote: current.quote, info: current.info };
     const response = { ok: true, result, case_id: SID, rev, notice_key };
     submits.set(p_client_key, { fp: p_body_fp, response });
@@ -249,15 +256,16 @@ test('submit: 변경·noop·진행 재요청은 각각 확정 회차를 공개',
   assert.deepEqual(proceed.body.snapshot, noop.body.snapshot);
 });
 
-test('submit: 거절된 첫 회차는 draft로 남고, 과거 replay에는 새 회차의 금액을 섞지 않음', async () => {
+test('submit: 거절된 첫 회차는 draft로 남고, 과거 replay는 새 회차 금액을 섞지 않고 그 회차 견적(보드 replay)으로 복원', async () => {
   const draft = await call(submit, body({ expected_rev: 1, client_key: 'test-key-0002' }));
   assert.deepEqual(draft.body, { ok: false, code: 'stale_rev', latest: { rev: 0, snapshot: null } });
   assert.equal((await call(submit, body())).body.status, 'created');
   const next = body({ client_key: 'test-key-0002', expected_rev: 1 });
   next.input.event.end = '15:45';
   assert.equal((await call(submit, next)).body.status, 'changed');
-  const replay = await call(submit, body());
-  assert.deepEqual([replay.status, replay.body.status, replay.body.rev, replay.body.snapshot], [200, 'created', 1, null]);
+  const first = await call(submit, body());
+  assert.deepEqual([first.status, first.body.status, first.body.rev, first.body.replay, first.body.latest_rev, first.body.notice_state], [200, 'created', 1, true, 2, 'accepted']);
+  assert.notEqual(first.body.snapshot.event.end, '15:45', '새 회차(2) 값이 아니라 1회차 견적');
 });
 
 test('호출 한도: 미리보기는 IP, 제출은 IP가 달라도 같은 sid로 제한', async (t) => {
