@@ -160,7 +160,8 @@ function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
   }
   const free = banners.filter((b) => b.free === true);
   if (free.length) {
-    const row = unique(rows, (r) => category(r) === '서비스' && r.name === '현수막 서비스' && r.active !== false);
+    const row = unique(rows, (r) => category(r) === '서비스' && r.name === '현수막 서비스' && r.active !== false)
+      || idRow(menuData.serviceIds?.['현수막 서비스'], '현수막 서비스', '');   // 실제 로더(보드 시험 DB 87)
     addCost('service', row, '현수막 서비스', bannerQty(free), '장', 0, sideChoices(free));
   }
 
