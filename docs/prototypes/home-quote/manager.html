@@ -3,407 +3,596 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>챗봇 상담 접수 | 행사 보드</title>
+  <title>견적 관리 | 푸드트럭하우스 매니저</title>
   <style>
     :root {
       color-scheme: light;
       --navy: #003892;
-      --ink: #192638;
-      --muted: #536176;
-      --line: #dce2ea;
-      --soft: #f6f8fb;
-      --blue: #edf3ff;
+      --navy-dark: #002c75;
+      --wash: #EAF0FF;
+      --bg: #f3f6fb;
+      --ink: #17253e;
+      --muted: #52617a;
+      --line: #dce3ef;
+      --warn-bg: #fff1db;
+      --warn: #863e00;
+      --ok-bg: #e3f5ea;
+      --ok: #17663a;
+      --bad-bg: #fde9e7;
+      --bad: #9a281f;
+      --shadow: 0 8px 22px rgb(0 35 88 / 8%);
       font-family: Pretendard, system-ui, sans-serif;
       color: var(--ink);
-      background: #fff;
+      background: var(--bg);
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { margin: 0; line-height: 1.5; }
-    h1, h2, h3, p, dl, dd { margin: 0; }
-    h1, h2, h3 { line-height: 1.25; letter-spacing: -.035em; }
-    button { font: inherit; color: inherit; cursor: pointer; }
+    body { margin: 0; line-height: 1.5; font-size: 14px; }
+    h1, h2, h3, p, dl, dd, ul, ol { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    h1, h2, h3 { line-height: 1.25; letter-spacing: -.03em; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
     :focus-visible { outline: 3px solid #416bc1; outline-offset: 2px; }
-    .frame { width: min(1320px, calc(100% - 48px)); margin-inline: auto; }
-    .board { border-bottom: 1px solid var(--line); background: var(--soft); }
-    .board .frame { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px; }
-    .board strong { color: var(--navy); font-size: 16px; }
-    .board span { color: var(--muted); font-size: 12px; }
-    main { padding-block: 30px 48px; }
-    h1 { font-size: clamp(27px, 4vw, 35px); }
-    .channel-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-top: 14px; }
-    .channel-tab { background: white; border: 0; border-bottom: 3px solid transparent; min-height: 46px; padding: 8px 5px; color: var(--muted); font-weight: 750; }
-    .channel-tab[aria-selected="true"] { color: var(--navy); border-bottom-color: var(--navy); }
-    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 14px; }
-    .filter { display: inline-flex; gap: 5px; align-items: baseline; background: white; border: 1px solid var(--line); border-radius: 7px; min-height: 40px; padding: 7px 11px; font-size: 14px; font-weight: 650; }
-    .filter[aria-pressed="true"] { background: var(--navy); color: #fff; border-color: var(--navy); }
-    .count { font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; }
-    .workspace { display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.8fr); gap: 16px; align-items: start; }
-    .list, .detail { border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
-    .list-head, .detail-head { padding: 12px 16px; border-bottom: 1px solid var(--line); }
-    .list-head { background: var(--soft); border-radius: 10px 10px 0 0; }
-    .list-head h2 { font-size: 15px; }
-    .list-rows { list-style: none; padding: 0; margin: 0; }
-    .list-rows li + li { border-top: 1px solid var(--line); }
-    .row { display: block; width: 100%; background: white; text-align: left; border: 0; border-inline-start: 3px solid transparent; padding: 11px 13px 11px 10px; }
-    .list-rows li:last-child .row { border-radius: 0 0 9px 9px; }
-    .row:hover { background: var(--soft); }
-    .row[aria-current="true"] { background: var(--blue); border-inline-start-color: var(--navy); }
-    .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
-    .row-top strong { font-size: 15px; overflow-wrap: anywhere; }
-    time, .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-    .row-menu, .row-meta { display: block; margin-top: 4px; overflow-wrap: anywhere; }
-    .row-menu { font-size: 13px; }
-    .badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-    .badge { display: inline-flex; align-items: center; width: fit-content; gap: 4px; padding: 2px 6px; border-radius: 4px; background: #eef1f5; color: #455367; font-size: 12px; font-weight: 750; white-space: nowrap; }
-    .badge.new { background: #e2ecff; color: var(--navy); }
-    .badge.done { background: #ddf2e8; color: #215e41; }
-    .badge.quick { background: #efe8fb; color: #613385; }
-    .badge.change { background: #ffecd8; color: #8b4006; }
-    .badge.reopened { background: white; border: 1px solid #c5d2e8; color: var(--navy); padding-block: 1px; }
-    .empty { color: var(--muted); padding: 14px 16px; font-size: 14px; }
-    .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 8px 12px; flex-wrap: wrap; }
-    .detail-head h2 { font-size: 22px; }
-    .detail-head .badges { margin: 0; }
-    .detail-content { padding: 16px; display: grid; gap: 14px; }
-    .section { padding: 14px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
-    .section h3 { font-size: 16px; }
-    .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
-    .current { background: var(--soft); }
-    .current dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 13px; }
-    .current .wide { grid-column: 1 / -1; }
-    dt { color: var(--muted); font-size: 12px; }
-    dd { margin-top: 2px; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-    .price { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 11px; padding-top: 9px; color: var(--navy); font-size: 14px; }
-    .timeline { list-style: none; padding: 0 0 0 13px; margin: 0 0 0 5px; border-left: 1px solid #c4d4ec; }
-    .timeline > li { position: relative; font-size: 14px; }
-    .timeline > li::before { content: ''; position: absolute; top: 6px; left: -18px; width: 9px; height: 9px; border-radius: 50%; background: var(--navy); outline: 3px solid white; }
-    .timeline > li + li { margin-top: 11px; }
-    .revision { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-    .revision-note { color: var(--muted); font-size: 13px; }
-    table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 7px; text-align: left; }
-    th, td { padding: 6px 7px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; font-size: 13px; }
-    th { color: var(--muted); font-weight: 750; }
-    thead th { background: var(--soft); }
-    thead th:first-child { width: 26%; }
-    td:last-child { color: var(--navy); font-weight: 700; }
-    .event-note { margin-top: 9px; color: var(--muted); font-size: 13px; }
-    .refresh { display: inline-flex; align-items: center; gap: 5px; color: #2d6249; font-size: 12px; }
-    .refresh::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #378960; }
-    .history { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; padding: 9px 3px; border-top: 1px solid var(--line); }
-    .message { justify-self: start; max-width: 85%; }
-    .message.assistant { justify-self: end; text-align: right; }
-    .message p { margin-top: 3px; padding: 7px 10px; border-radius: 8px; background: var(--soft); font-size: 14px; text-align: left; overflow-wrap: anywhere; }
-    .message.assistant p { background: var(--blue); color: #183765; }
-    .detail-footer { padding: 12px 16px; border-top: 1px solid var(--line); }
-    .actions { display: flex; flex-wrap: wrap; gap: 7px; }
-    .button { background: white; border: 1px solid #b9c8de; border-radius: 7px; min-height: 42px; padding: 7px 10px; font-size: 14px; color: var(--navy); font-weight: 750; }
-    .button:hover { background: var(--blue); }
-    .button.primary { background: var(--navy); color: white; border-color: var(--navy); }
-    .feedback { margin-top: 8px; color: var(--muted); font-size: 13px; }
-    @media (max-width: 820px) {
-      .workspace { grid-template-columns: 1fr; gap: 12px; }
-      .list-rows { max-height: 325px; overflow-y: auto; }
+    .shell { width: min(1360px, calc(100% - 40px)); margin-inline: auto; }
+    header.top { background: var(--navy); color: white; }
+    .top .shell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 60px; padding-block: 8px; }
+    .top strong { font-size: 18px; letter-spacing: -.04em; }
+    .top small { opacity: .85; margin-left: 8px; font-size: 12px; }
+    .sync { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+    .sync .state { padding: 3px 9px; border-radius: 99px; background: rgb(255 255 255 / 16%); }
+    .sync .state.err { background: #ffd9d4; color: var(--bad); font-weight: 800; }
+    .sync button { min-height: 32px; padding: 3px 11px; border: 1px solid rgb(255 255 255 / 55%); border-radius: 9px; background: transparent; color: white; font-size: 12px; font-weight: 700; }
+    main { padding-block: 22px 56px; }
+    .main-tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); margin-bottom: 14px; }
+    .main-tab { min-height: 46px; padding: 8px 20px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; background: transparent; color: var(--muted); font-weight: 800; font-size: 15px; }
+    .main-tab[aria-selected="true"] { color: var(--navy); border-bottom-color: var(--navy); }
+    .status-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .status-tab { min-height: 40px; padding: 6px 14px; border: 1px solid #bdcbe3; border-radius: 99px; background: white; color: var(--navy); font-weight: 700; }
+    .status-tab[aria-selected="true"] { background: var(--navy); border-color: var(--navy); color: white; }
+    .status-tab b { margin-left: 4px; }
+    .meta { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+    .card { background: white; border-radius: 16px; box-shadow: var(--shadow); padding: 18px; min-width: 0; }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 13px; }
+    th { background: #f6f8fc; color: var(--muted); font-weight: 750; white-space: nowrap; }
+    tbody tr.row { cursor: pointer; }
+    tbody tr.row:hover { background: var(--wash); }
+    tr.pending-row td:first-child { box-shadow: inset 4px 0 0 #d97706; }
+    .name-btn { padding: 0; border: 0; background: none; color: var(--navy); font-weight: 800; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 750; white-space: nowrap; background: #eef1f6; color: var(--muted); }
+    .badge.new { background: var(--wash); color: var(--navy); }
+    .badge.done { background: var(--ok-bg); color: var(--ok); }
+    .badge.drop { background: #eceff3; color: #5b6676; }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.bad { background: var(--bad-bg); color: var(--bad); }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .badge.react { background: #f1e6ff; color: #5a2a9a; }
+    .tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 5px; background: #eef1f6; color: var(--muted); font-size: 11px; font-weight: 700; }
+    .stack > * + * { margin-top: 3px; }
+    .amt { font-weight: 800; white-space: nowrap; }
+    .calc { color: var(--muted); font-weight: 600; font-style: normal; }
+    .cards { display: none; gap: 10px; }
+    .mcard { display: grid; gap: 7px; padding: 14px; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 12px; background: white; cursor: pointer; min-width: 0; }
+    .mcard.pending-row { border-left-color: #d97706; }
+    .mcard .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: space-between; }
+    .mcard .line { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px; font-size: 13px; }
+    .mcard .line span:first-child { color: var(--muted); }
+    .mcard .line span:last-child { overflow-wrap: anywhere; }
+    .empty { padding: 28px; text-align: center; color: var(--muted); }
+    /* detail */
+    .back { min-height: 40px; padding: 6px 14px; border: 1px solid #bdcbe3; border-radius: 10px; background: white; color: var(--navy); font-weight: 750; margin-bottom: 12px; }
+    .dgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .dgrid .col { display: grid; gap: 14px; min-width: 0; }
+    .card h3 { font-size: 16px; color: var(--navy); margin-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .summary-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; justify-content: space-between; }
+    .summary-top .big { font-size: 24px; font-weight: 850; color: var(--navy); }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; }
+    .kv dt { color: var(--muted); }
+    .kv dd { overflow-wrap: anywhere; font-weight: 650; }
+    .privacy { margin-bottom: 10px; padding: 8px 11px; border-radius: 9px; background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 700; }
+    .revs > li { padding: 11px 0; border-top: 1px solid var(--line); }
+    .revs > li:first-child { border-top: 0; padding-top: 0; }
+    .revs .rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .revs .rh b { color: var(--navy); }
+    .diff { margin-top: 6px; display: grid; gap: 3px; font-size: 13px; }
+    .diff li { overflow-wrap: anywhere; }
+    .diff .from { color: var(--muted); text-decoration: line-through; }
+    .timeline > li { padding: 9px 0; border-top: 1px solid var(--line); }
+    .timeline > li:first-child { border-top: 0; padding-top: 0; }
+    .timeline time { color: var(--muted); font-size: 12px; margin-right: 6px; }
+    .bubbles { display: flex; flex-direction: column; gap: 9px; max-height: 420px; overflow-y: auto; padding-right: 4px; }
+    .bub { max-width: 88%; padding: 8px 12px; border-radius: 12px 12px 12px 4px; background: #f1f4f9; overflow-wrap: anywhere; }
+    .bub.cust { align-self: flex-end; border-radius: 12px 12px 4px 12px; background: var(--wash); }
+    .bub small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+    .none { padding: 14px; border: 1px dashed #bdcbe3; border-radius: 10px; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .btn { min-height: 44px; padding: 8px 16px; border: 1px solid #bdcbe3; border-radius: 11px; background: white; color: var(--navy); font-weight: 750; }
+    .btn.primary { background: var(--navy); border-color: var(--navy); color: white; }
+    .btn.primary:hover { background: var(--navy-dark); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .sim { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 9px 11px; border: 1px dashed #bdcbe3; border-radius: 10px; color: var(--muted); font-size: 13px; }
+    .sim input { margin-top: 3px; flex: none; width: 18px; height: 18px; }
+    .alert { margin-top: 12px; padding: 11px 13px; border-radius: 10px; font-weight: 750; }
+    .alert.warn { background: var(--warn-bg); color: var(--warn); }
+    .alert.ok { background: var(--ok-bg); color: var(--ok); }
+    textarea { width: 100%; min-height: 70px; border: 1px solid #bfcadd; border-radius: 10px; padding: 9px 11px; resize: vertical; }
+    .link-slot { padding: 12px; border: 1px dashed #9fb3d6; border-radius: 10px; background: #f8faff; overflow-wrap: anywhere; }
+    .menu-table td:nth-child(n+2), .menu-table th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+    .menu-table tfoot td { font-weight: 800; border-bottom: 0; }
+    .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    @media (max-width: 980px) {
+      .dgrid { grid-template-columns: 1fr; }
     }
-    @media (max-width: 480px) {
-      .frame { width: calc(100% - 24px); }
-      main { padding-block: 20px 30px; }
-      .channel-tabs { gap: 8px; }
-      .channel-tab { flex: 1; }
-      .filters { gap: 4px; }
-      .filter { padding-inline: 7px; min-height: 44px; font-size: 13px; }
-      .detail-content { padding: 10px; gap: 10px; }
-      .section, .list-head, .detail-head { padding: 10px; }
-      .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 860px) {
+      .scroll.list-table { display: none; }
+      .cards { display: grid; }
+    }
+    @media (max-width: 520px) {
+      .shell { width: calc(100% - 24px); }
+      main { padding-block: 14px 40px; }
+      .main-tab { flex: 1; padding-inline: 6px; font-size: 14px; }
+      .card { padding: 14px; }
+      .kv { grid-template-columns: 82px minmax(0, 1fr); }
+      .bub { max-width: 96%; }
+      .summary-top .big { font-size: 21px; }
     }
   </style>
 </head>
 <body>
-  <header class="board">
-    <div class="frame"><strong>행사 보드</strong><span>상담 접수 화면 예시</span></div>
-  </header>
-  <main class="frame">
-    <h1>챗봇 상담 접수</h1>
-    <div class="channel-tabs" role="tablist" aria-label="상담 채널">
-      <button class="channel-tab" id="quick-tab" type="button" role="tab" data-channel="quick" aria-selected="true" aria-controls="inbox">챗봇 간편견적</button>
-      <button class="channel-tab" id="chat-tab" type="button" role="tab" data-channel="chat" aria-selected="false" aria-controls="inbox" tabindex="-1">챗봇 대화상담</button>
-    </div>
-    <section id="inbox" role="tabpanel" aria-labelledby="quick-tab">
-      <div class="filters" id="filters" role="group" aria-label="처리 상태">
-        <button class="filter" type="button" data-status="new" aria-pressed="true">신규 <span class="count"></span></button>
-        <button class="filter" type="button" data-status="done" aria-pressed="false">처리 완료 <span class="count"></span></button>
-        <button class="filter" type="button" data-status="closed" aria-pressed="false">진행 안 함 <span class="count"></span></button>
-        <button class="filter" type="button" data-status="all" aria-pressed="false">전체 <span class="count"></span></button>
+  <header class="top">
+    <div class="shell">
+      <div><strong>견적 관리</strong><small>홈페이지 매니저 · 설계 검토용 예시</small></div>
+      <div class="sync" role="status" aria-live="polite">
+        <span id="sync-text">마지막 갱신 10:24:05 · 자동 갱신(목록 60초·상세 10초)</span>
+        <span class="state err" id="sync-err" hidden>연결 오류 · 다시 조회 중</span>
+        <button type="button" id="fake-err">연결 오류 흉내</button>
       </div>
-      <div class="workspace">
-        <section class="list" aria-labelledby="list-title">
-          <div class="list-head"><h2 id="list-title">접수 목록</h2></div>
-          <ul class="list-rows" id="rows"></ul>
-          <p class="empty" id="empty-list" hidden>이 상태의 접수 건이 없어요.</p>
-        </section>
-        <article class="detail" id="detail" aria-labelledby="detail-title"></article>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section id="list-view">
+      <div class="main-tabs" role="tablist" aria-label="상담 종류">
+        <button class="main-tab" type="button" role="tab" id="mt-quick" data-tab="quick" aria-selected="true">챗봇 간편견적</button>
+        <button class="main-tab" type="button" role="tab" id="mt-chat" data-tab="chat" aria-selected="false" tabindex="-1">챗봇 대화상담</button>
+      </div>
+      <div class="status-tabs" id="status-tabs" role="tablist" aria-label="처리 상태"></div>
+      <p class="meta">최근 변경 시각 최신순 · 같은 상담은 게시글 1건만 보이고 이전 내용은 상세의 이력에 남아요. 이름은 가운데 글자를 가렸어요.</p>
+      <div class="card" style="padding:0">
+        <div class="scroll list-table"><table>
+          <thead><tr>
+            <th>최초 접수일</th><th>최근 변경일</th><th>상호명·고객명</th><th>행사일·지역</th><th>메뉴와 수량</th><th>최신 견적 금액</th><th>견적 검증</th><th>문자 발송</th><th>상담 처리</th><th>변경 요청</th>
+          </tr></thead>
+          <tbody id="list-body"></tbody>
+        </table></div>
+        <div class="cards" id="list-cards" style="padding:12px"></div>
+        <p class="empty" id="list-empty" hidden>이 조건에 맞는 상담이 없어요.</p>
       </div>
     </section>
+
+    <section id="detail-view" hidden></section>
   </main>
 
-  <template id="detail-template">
-    <header class="detail-head">
-      <div><h2 id="detail-title" tabindex="-1"></h2><p class="meta" data-detail="received"></p></div>
-      <div class="badges" data-detail="badges"></div>
-    </header>
-    <div class="detail-content">
-      <section class="section current" aria-labelledby="current-title">
-        <div class="section-head"><h3 id="current-title">현재 견적</h3><span class="badge" data-detail="revision"></span></div>
-        <dl>
-          <div class="wide"><dt>메뉴 및 수량</dt><dd data-detail="menu"></dd></div>
-          <div><dt>행사 일정</dt><dd data-detail="schedule"></dd></div>
-          <div><dt>지역</dt><dd data-detail="region"></dd></div>
-          <div><dt>행사 장소</dt><dd data-detail="place"></dd></div>
-          <div><dt>연락처</dt><dd data-detail="phone"></dd></div>
-        </dl>
-        <div class="price"><span>예상 견적</span><strong>서버 계산 금액</strong></div>
-      </section>
-      <section class="section" aria-labelledby="timeline-title">
-        <div class="section-head"><h3 id="timeline-title">변경 이력</h3></div>
-        <ol class="timeline" id="timeline"></ol>
-      </section>
-      <section class="section" id="event-comparison" aria-labelledby="event-title" hidden>
-        <div class="section-head"><h3 id="event-title">행사와 다른 점</h3><span class="meta">연결된 행사 · [시험] 사내 행사</span></div>
-        <div id="event-differences"></div>
-        <p class="event-note">견적을 변경해도 연결된 행사는 자동으로 수정되지 않습니다.</p>
-      </section>
-      <section class="section" aria-labelledby="history-title">
-        <div class="section-head"><h3 id="history-title">전체 대화</h3><span class="refresh" id="refresh" role="status"></span></div>
-        <div class="history" id="history" role="log" aria-label="전체 대화 내용" tabindex="0"></div>
-      </section>
-    </div>
-    <footer class="detail-footer">
-      <div class="actions">
-        <button class="button" type="button" data-action="phone">전화</button>
-        <button class="button" type="button" data-action="event">행사 만들기</button>
-        <button class="button primary" type="button" data-action="done">처리 완료</button>
-        <button class="button" type="button" data-action="closed">진행 안 함</button>
-      </div>
-      <p class="feedback" id="detail-feedback" role="status" hidden></p>
-    </footer>
-  </template>
-
   <script>
-    const phone = '010-0000-0101';
-    const statusLabels = { new: '신규', done: '처리 완료', closed: '진행 안 함', all: '전체' };
-    const reopened = {
-      id: 'reopened', channel: 'quick', status: 'new', name: '[시험] 홍길동', received: '02/10 10:24',
-      menu: '아메리카노 100인분 · 미니붕어빵 80인분 · 수제 쿠키 60인분 (담당자 확인)',
-      region: '서울·경기남부', date: '2027-02-19', time: '12:00–15:00', place: '[시험] 행사장 앞마당',
-      revisions: [
-        { title: 'rev 1 · 신규', at: '02/10 09:05', note: '첫 접수 · 09:40 처리 완료' },
-        { title: 'rev 2 · 변경', at: '02/10 10:24', note: '변경 요청 접수 · 처리 완료 → 신규', differences: [
-          ['행사 날짜', '2027-02-18', '2027-02-19'], ['아메리카노', '80인분', '100인분']
-        ] }
-      ],
-      eventDifferences: [['행사 날짜', '2027-02-18', '2027-02-19'], ['아메리카노', '80인분', '100인분']],
-      messages: [
-        ['고객', '09:05', '[시험] 사내 행사에 아메리카노와 미니붕어빵, 수제 쿠키를 준비하고 싶어요.'],
-        ['챗봇', '09:05', '예상 견적은 서버 계산 금액이에요. 수제 쿠키는 메뉴판에 없어서 담당자가 메뉴를 확인해 드릴게요.'],
-        ['고객', '10:24', '날짜를 2월 19일로 옮기고 아메리카노를 100인분으로 바꿔 주세요.'],
-        ['챗봇', '10:24', '같은 상담에 변경 요청을 접수했어요.']
-      ]
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const won = (n) => n.toLocaleString('ko-KR') + '원';
+
+    /* 가짜 시계: 화면 표시 시작 시각 10:24:05 */
+    const t0 = Date.now();
+    const clock = () => {
+      const sec = 10 * 3600 + 24 * 60 + 5 + Math.floor((Date.now() - t0) / 1000);
+      const p = (n) => String(n).padStart(2, '0');
+      return { hms: `${p(Math.floor(sec / 3600) % 24)}:${p(Math.floor(sec / 60) % 60)}:${p(sec % 60)}`, hm: `${p(Math.floor(sec / 3600) % 24)}:${p(Math.floor(sec / 60) % 60)}` };
     };
-    const records = [
-      reopened,
-      { id: 'quick-new', channel: 'quick', status: 'new', name: '[시험] 김하나', received: '02/10 09:50', menu: '핫도그 90인분', region: '천안·아산', date: '2027-02-22', time: '11:00–14:00' },
-      { id: 'quick-done', channel: 'quick', status: 'done', name: '[시험] 이가람', received: '02/09 15:10', menu: '아메리카노 120인분', region: '경기북부·외곽', date: '2027-02-23', time: '13:00–16:00' },
-      { id: 'quick-closed', channel: 'quick', status: 'closed', name: '[시험] 박누리', received: '02/09 13:30', menu: '미니붕어빵 70인분', region: '강원도권', date: '2027-02-26', time: '12:00–15:00' },
-      { id: 'chat-new', channel: 'chat', status: 'new', name: '[시험] 윤바다', received: '02/10 10:06', menu: '미니붕어빵 100인분 · 아메리카노 100인분', region: '서울·경기남부', date: '2027-02-25', time: '14:00–17:00' },
-      { id: 'chat-done', channel: 'chat', status: 'done', name: '[시험] 정한결', received: '02/09 17:18', menu: '타코야끼 120인분', region: '충청도권', date: '2027-02-27', time: '12:00–15:00' },
-      { id: 'chat-closed', channel: 'chat', status: 'closed', name: '[시험] 최나래', received: '02/09 11:20', menu: '아메리카노 60인분', region: '전라남도권', date: '2027-02-28', time: '11:00–14:00' }
+
+    const STATUS = { new: ['신규', 'new'], done: ['처리 완료', 'done'], dropped: ['진행 안 함', 'drop'] };
+
+    /* 가짜 데이터. 금액은 예시 3개(1,420,000 / 1,090,000 / 1,150,000)만 숫자, 나머지는 서버 계산 자리표시 */
+    const cases = [
+      {
+        id: 'chat-0001', tab: 'chat', status: 'new', pending: true, pendingKind: 'change', reopened: false,
+        firstAt: '2026-12-16 15:02', latestAt: '2026-12-17 10:18',
+        name: '[시험] 홍길동', phone: '010-0000-0101', eventDate: '2027-02-18', region: '서울·경기남부', place: '[시험] 행사장 앞마당',
+        quote: [{ name: '베이직세트', qty: 300, unit: '잔' }], verify: '검증 통과', verifyCls: 'ok',
+        revs: [
+          { rev: 1, at: '2026-12-16 15:02', kind: '최초 접수', summary: '간편세트 400잔', amount: 1420000, diffs: [['메뉴', '-', '간편세트'], ['수량', '-', '400잔']] },
+          { rev: 2, at: '2026-12-16 16:40', kind: '변경 요청', summary: '간편세트 300잔', amount: 1090000, diffs: [['수량', '400잔', '300잔'], ['금액', '1,420,000원', '1,090,000원']] },
+          { rev: 3, at: '2026-12-17 10:18', kind: '변경 요청', summary: '베이직세트 300잔', amount: 1150000, diffs: [['메뉴', '간편세트', '베이직세트'], ['금액', '1,090,000원', '1,150,000원']] }
+        ],
+        log: [
+          { at: '2026-12-16 15:00', who: 'bot', text: '안녕하세요. 어떤 행사를 준비하고 계세요?' },
+          { at: '2026-12-16 15:01', who: 'cust', text: '[시험] 2월 18일 사내 행사예요. 커피 세트로 400잔 정도 생각해요.' },
+          { at: '2026-12-16 15:02', who: 'bot', text: '간편세트 400잔으로 견적을 접수했어요. 금액은 서버 계산 결과를 안내해 드려요.' },
+          { at: '2026-12-16 16:38', who: 'cust', text: '[시험] 인원이 줄어서 300잔으로 바꿔 주세요.' },
+          { at: '2026-12-16 16:40', who: 'bot', text: '같은 상담에서 300잔으로 변경 접수했어요.' },
+          { at: '2026-12-17 09:50', who: 'cust', text: '[시험] 베이직세트는 얼마 차이 나요?' },
+          { at: '2026-12-17 09:51', who: 'bot', text: '비교 금액은 서버 계산 결과로 안내해 드려요. (단순 질문이라 확정 견적과 문자는 바뀌지 않음)' },
+          { at: '2026-12-17 10:17', who: 'cust', text: '[시험] 그럼 베이직세트 300잔으로 확정 변경할게요.' },
+          { at: '2026-12-17 10:18', who: 'bot', text: '베이직세트 300잔으로 변경 접수했어요.' }
+        ],
+        sms: [
+          { at: '2026-12-16 15:02', kind: '신규 접수 알림', state: '발송됨' },
+          { at: '2026-12-16 16:40', kind: '변경 안내(rev2)', state: '발송됨' },
+          { at: '2026-12-17 10:18', kind: '변경 안내(rev3)', state: '발송됨' }
+        ],
+        smsState: ['변경 안내 발송됨', 'ok'],
+        actions: [
+          { at: '2026-12-16 15:02', who: '시스템', what: '상담 접수(신규)' },
+          { at: '2026-12-16 16:40', who: '시스템', what: '변경 요청 표시(rev2), 변경 안내 문자 발송' },
+          { at: '2026-12-17 10:18', who: '시스템', what: '변경 요청 표시 유지(rev3), 변경 안내 문자 발송' }
+        ],
+        memo: '', board: '행사 보드 연결 자리 · 연결된 행사 없음(예시)'
+      },
+      {
+        id: 'quick-0007', tab: 'quick', status: 'new', pending: true, pendingKind: 'change', reopened: true, reopenFrom: 'done',
+        firstAt: '2026-12-14 11:30', latestAt: '2026-12-17 09:40',
+        name: '[시험] 김서연', phone: '010-0000-0102', eventDate: '2027-01-22', region: '천안·아산', place: '[시험] 연수원 주차장',
+        quote: [{ name: '베이직세트', qty: 150, unit: '잔' }, { name: '미니붕어빵', qty: 150, unit: '인분' }], verify: '검증 통과', verifyCls: 'ok',
+        revs: [
+          { rev: 1, at: '2026-12-14 11:30', kind: '최초 접수', summary: '베이직세트 100잔 · 미니붕어빵 100인분', amount: null, diffs: [['메뉴', '-', '베이직세트, 미니붕어빵'], ['수량', '-', '100잔 / 100인분']] },
+          { rev: 2, at: '2026-12-17 09:40', kind: '변경 요청(재활성화)', summary: '베이직세트 150잔 · 미니붕어빵 150인분', amount: null, diffs: [['베이직세트 수량', '100잔', '150잔'], ['미니붕어빵 수량', '100인분', '150인분'], ['행사 지역', '서울·경기남부', '천안·아산']] }
+        ],
+        log: [
+          { at: '2026-12-14 11:28', who: 'input', text: '메뉴 선택: 베이직세트 100잔, 미니붕어빵 100인분 (홈페이지 메뉴 담기에서 넘어옴)' },
+          { at: '2026-12-14 11:29', who: 'input', text: '행사 정보 입력: 2027-01-22 · 서울·경기남부' },
+          { at: '2026-12-14 11:30', who: 'input', text: '연락처 입력 후 접수(rev1)' },
+          { at: '2026-12-17 09:38', who: 'input', text: '같은 상담에서 내용 바꾸기: 수량 변경, 지역 변경' },
+          { at: '2026-12-17 09:40', who: 'input', text: '변경 접수(rev2)' }
+        ],
+        sms: [
+          { at: '2026-12-14 11:30', kind: '신규 접수 알림', state: '발송됨' },
+          { at: '2026-12-17 09:40', kind: '변경 안내(rev2)', state: '발송됨' }
+        ],
+        smsState: ['변경 안내 발송됨', 'ok'],
+        actions: [
+          { at: '2026-12-14 11:30', who: '시스템', what: '상담 접수(신규)' },
+          { at: '2026-12-15 14:20', who: '[시험] 담당자 A', what: '처리 완료 (rev1)' },
+          { at: '2026-12-17 09:40', who: '시스템', what: '고객 변경 요청(rev2): 처리 완료 → 신규로 전환, 변경 요청 표시, 변경 안내 문자 발송 · 이전 처리 완료 기록 보존' }
+        ],
+        memo: '[시험] 세금계산서 요청 있음', board: '행사 보드 연결 자리 · 행사 #(예시) 연결됨'
+      },
+      {
+        id: 'quick-0005', tab: 'quick', status: 'new', pending: true, pendingKind: 'proceed', reopened: true, reopenFrom: 'dropped',
+        firstAt: '2026-12-08 13:10', latestAt: '2026-12-17 09:55',
+        name: '[시험] 박지후', phone: '010-0000-0103', eventDate: '2027-03-05', region: '경기북부·외곽', place: '[시험] 체육관 앞',
+        quote: [{ name: '간편세트', qty: 200, unit: '잔' }], verify: '담당자 확인 필요', verifyCls: 'warn',
+        revs: [
+          { rev: 1, at: '2026-12-08 13:10', kind: '최초 접수', summary: '간편세트 200잔', amount: null, diffs: [['메뉴', '-', '간편세트'], ['수량', '-', '200잔']] },
+          { rev: 2, at: '2026-12-17 09:55', kind: '진행 재요청(재활성화)', summary: '간편세트 200잔', amount: null, diffs: [['진행 의사', '진행 안 함', '고객이 진행 재요청']] }
+        ],
+        log: [
+          { at: '2026-12-08 13:08', who: 'input', text: '메뉴 선택: 간편세트 200잔' },
+          { at: '2026-12-08 13:10', who: 'input', text: '연락처 입력 후 접수(rev1)' },
+          { at: '2026-12-17 09:54', who: 'input', text: '같은 상담에서 "진행하고 싶어요" 선택' },
+          { at: '2026-12-17 09:55', who: 'input', text: '진행 재요청 접수(rev2)' }
+        ],
+        sms: [
+          { at: '2026-12-08 13:10', kind: '신규 접수 알림', state: '발송됨' },
+          { at: '2026-12-17 09:55', kind: '진행 재요청 안내(rev2)', state: '발송됨' }
+        ],
+        smsState: ['변경 안내 발송됨', 'ok'],
+        actions: [
+          { at: '2026-12-08 13:10', who: '시스템', what: '상담 접수(신규)' },
+          { at: '2026-12-10 10:05', who: '[시험] 담당자 B', what: '진행 안 함 (rev1)' },
+          { at: '2026-12-17 09:55', who: '시스템', what: '고객 진행 재요청(rev2): 진행 안 함 → 신규로 전환, 변경 요청 표시, 안내 문자 발송 · 이전 기록 보존' }
+        ],
+        memo: '', board: '행사 보드 연결 자리 · 연결된 행사 없음(예시)'
+      },
+      {
+        id: 'quick-0009', tab: 'quick', status: 'new', pending: false, reopened: false,
+        firstAt: '2026-12-17 08:20', latestAt: '2026-12-17 08:20',
+        name: '[시험] 이도윤', phone: '010-0000-0104', eventDate: '2027-02-02', region: '충청도권', place: '[시험] 문화센터',
+        quote: [{ name: '아메리카노', qty: 80, unit: '인분' }, { name: '수제 쿠키', qty: 60, unit: '인분' }], verify: '담당자 확인 필요', verifyCls: 'warn',
+        revs: [{ rev: 1, at: '2026-12-17 08:20', kind: '최초 접수', summary: '아메리카노 80인분 · 수제 쿠키 60인분', amount: null, diffs: [['메뉴', '-', '아메리카노, 수제 쿠키'], ['수량', '-', '80인분 / 60인분']] }],
+        log: [
+          { at: '2026-12-17 08:18', who: 'input', text: '메뉴 선택: 아메리카노 80인분, 수제 쿠키 60인분(담당자 확인 메뉴 포함)' },
+          { at: '2026-12-17 08:20', who: 'input', text: '연락처 입력 후 접수(rev1)' }
+        ],
+        sms: [{ at: '2026-12-17 08:20', kind: '신규 접수 알림', state: '발송됨' }],
+        smsState: ['발송됨', 'ok'],
+        actions: [{ at: '2026-12-17 08:20', who: '시스템', what: '상담 접수(신규)' }],
+        memo: '', board: '행사 보드 연결 자리 · 연결된 행사 없음(예시)'
+      },
+      {
+        id: 'quick-0003', tab: 'quick', status: 'done', pending: false, reopened: false,
+        firstAt: '2026-12-12 17:45', latestAt: '2026-12-13 10:02',
+        name: '[시험] 최민준', phone: '010-0000-0105', eventDate: '2027-01-09', region: '강원도권', place: '[시험] 스키장 광장',
+        quote: [{ name: '간편세트', qty: 120, unit: '잔' }], verify: '검증 통과', verifyCls: 'ok',
+        revs: [{ rev: 1, at: '2026-12-12 17:45', kind: '최초 접수', summary: '간편세트 120잔', amount: null, diffs: [['메뉴', '-', '간편세트'], ['수량', '-', '120잔']] }],
+        log: [],
+        sms: [{ at: '2026-12-12 17:45', kind: '신규 접수 알림', state: '발송됨' }],
+        smsState: ['발송됨', 'ok'],
+        actions: [{ at: '2026-12-12 17:45', who: '시스템', what: '상담 접수(신규)' }, { at: '2026-12-13 10:02', who: '[시험] 담당자 A', what: '처리 완료 (rev1)' }],
+        memo: '[시험] 견적서 발송 완료', board: '행사 보드 연결 자리 · 행사 #(예시) 연결됨'
+      },
+      {
+        id: 'chat-0004', tab: 'chat', status: 'new', pending: false, reopened: false,
+        firstAt: '2026-12-17 07:55', latestAt: '2026-12-17 08:05',
+        name: '[시험] 정하은', phone: '010-0000-0106', eventDate: '', region: '전라북도권', place: '',
+        quote: [{ name: '간편세트', qty: 100, unit: '잔' }], verify: '날짜 미정', verifyCls: 'warn',
+        revs: [{ rev: 1, at: '2026-12-17 08:05', kind: '최초 접수', summary: '간편세트 100잔', amount: null, diffs: [['메뉴', '-', '간편세트'], ['수량', '-', '100잔']] }],
+        log: [
+          { at: '2026-12-17 07:55', who: 'bot', text: '안녕하세요. 어떤 행사를 준비하고 계세요?' },
+          { at: '2026-12-17 07:57', who: 'cust', text: '[시험] 봄에 학교 행사가 있는데 날짜는 아직 안 정해졌어요. 100잔 정도요.' },
+          { at: '2026-12-17 08:05', who: 'bot', text: '날짜 미정으로 간편세트 100잔 상담을 접수했어요.' }
+        ],
+        sms: [{ at: '2026-12-17 08:05', kind: '신규 접수 알림', state: '발송됨' }],
+        smsState: ['발송됨', 'ok'],
+        actions: [{ at: '2026-12-17 08:05', who: '시스템', what: '상담 접수(신규)' }],
+        memo: '', board: '행사 보드 연결 자리 · 연결된 행사 없음(예시)'
+      },
+      {
+        id: 'chat-0002', tab: 'chat', status: 'done', pending: false, reopened: false,
+        firstAt: '2026-12-10 09:30', latestAt: '2026-12-11 15:12',
+        name: '[시험] 강서준', phone: '010-0000-0107', eventDate: '2027-01-15', region: '경상남도권', place: '[시험] 공원 광장',
+        quote: [{ name: '베이직세트', qty: 250, unit: '잔' }], verify: '검증 통과', verifyCls: 'ok',
+        revs: [{ rev: 1, at: '2026-12-10 09:30', kind: '최초 접수', summary: '베이직세트 250잔', amount: null, diffs: [['메뉴', '-', '베이직세트'], ['수량', '-', '250잔']] }],
+        log: [
+          { at: '2026-12-10 09:25', who: 'cust', text: '[시험] 1월 15일 행사 견적 부탁드려요. 250잔이요.' },
+          { at: '2026-12-10 09:30', who: 'bot', text: '베이직세트 250잔으로 접수했어요.' }
+        ],
+        sms: [{ at: '2026-12-10 09:30', kind: '신규 접수 알림', state: '발송됨' }],
+        smsState: ['발송됨', 'ok'],
+        actions: [{ at: '2026-12-10 09:30', who: '시스템', what: '상담 접수(신규)' }, { at: '2026-12-11 15:12', who: '[시험] 담당자 A', what: '처리 완료 (rev1)' }],
+        memo: '', board: '행사 보드 연결 자리 · 행사 #(예시) 연결됨'
+      },
+      {
+        id: 'chat-0006', tab: 'chat', status: 'dropped', pending: false, reopened: false,
+        firstAt: '2026-12-09 12:00', latestAt: '2026-12-10 09:00',
+        name: '[시험] 오유진', phone: '010-0000-0108', eventDate: '2027-02-25', region: '제주·섬지역권', place: '',
+        quote: [{ name: '간편세트', qty: 90, unit: '잔' }], verify: '담당자 확인 필요', verifyCls: 'warn',
+        revs: [{ rev: 1, at: '2026-12-09 12:00', kind: '최초 접수', summary: '간편세트 90잔', amount: null, diffs: [['메뉴', '-', '간편세트'], ['수량', '-', '90잔']] }],
+        log: [
+          { at: '2026-12-09 11:55', who: 'cust', text: '[시험] 제주에서 90잔 가능한가요?' },
+          { at: '2026-12-09 12:00', who: 'bot', text: '간편세트 90잔으로 접수했어요. 지역은 담당자가 확인해요.' }
+        ],
+        sms: [{ at: '2026-12-09 12:00', kind: '신규 접수 알림', state: '발송됨' }],
+        smsState: ['발송됨', 'ok'],
+        actions: [{ at: '2026-12-09 12:00', who: '시스템', what: '상담 접수(신규)' }, { at: '2026-12-10 09:00', who: '[시험] 담당자 B', what: '진행 안 함 (rev1)' }],
+        memo: '[시험] 고객이 일정 취소', board: '행사 보드 연결 자리 · 연결된 행사 없음(예시)'
+      }
     ];
 
-    const byId = (id) => document.getElementById(id);
-    const tabs = [...document.querySelectorAll('[role="tab"]')];
-    const filters = [...document.querySelectorAll('.filter')];
-    const rows = byId('rows');
-    const detail = byId('detail');
-    let channel = 'quick';
-    let status = 'new';
-    let selectedId = reopened.id;
-    let refreshed = false;
+    const mask = (name) => {
+      const m = name.match(/^(\[[^\]]*\]\s*)?(.+)$/);
+      const head = m[1] || '', body = [...m[2]];
+      if (body.length <= 1) return name;
+      if (body.length === 2) return head + body[0] + '*';
+      return head + body[0] + '*'.repeat(body.length - 2) + body.at(-1);
+    };
+    const short = (s) => s ? s.slice(5) : '미정';
+    const latestRev = (c) => c.revs.at(-1);
+    const menuText = (c) => c.quote.map((q) => `${q.name} ${q.qty}${q.unit}`).join(' · ');
+    const amountHtml = (c) => {
+      const a = latestRev(c).amount;
+      return a ? `<span class="amt">${won(a)}</span> <span class="tag">예시 금액</span>` : '<em class="calc">서버 계산</em>';
+    };
+    const smsBadge = (c) => `<span class="badge ${c.smsState[1]}">${esc(c.smsState[0])}</span>`;
+    const statusBadges = (c) => {
+      let h = `<span class="badge ${STATUS[c.status][1]}">${STATUS[c.status][0]}</span>`;
+      if (c.reopened) h += ` <span class="badge react">재활성화</span>`;
+      return h;
+    };
+    const pendingBadge = (c) => c.pending ? `<span class="badge warn">${c.pendingKind === 'proceed' ? '진행 재요청' : '변경 요청'}</span>` : '<span class="badge">없음</span>';
+    const verifyBadge = (c) => `<span class="badge ${c.verifyCls}">${esc(c.verify)}</span>`;
 
-    function node(tag, value, className) {
-      const element = document.createElement(tag);
-      element.textContent = value;
-      if (className) element.className = className;
-      return element;
+    let curTab = 'quick', curStatus = 'new', curCase = null;
+
+    function counts() {
+      const inTab = cases.filter((c) => c.tab === curTab);
+      return { new: inTab.filter((c) => c.status === 'new').length, done: inTab.filter((c) => c.status === 'done').length, dropped: inTab.filter((c) => c.status === 'dropped').length, all: inTab.length };
     }
 
-    function badges(record) {
-      const items = [node('span', statusLabels[record.status], `badge ${record.status}`)];
-      if (record.channel === 'quick') items.push(node('span', '간편견적', 'badge quick'));
-      if (record.id === reopened.id) {
-        items.push(node('span', '변경 요청', 'badge change'), node('span', '↻ 재오픈', 'badge reopened'));
+    function renderList() {
+      const n = counts();
+      const labels = [['new', '신규'], ['done', '처리 완료'], ['dropped', '진행 안 함'], ['all', '전체']];
+      $('status-tabs').innerHTML = labels.map(([k, t]) => `<button type="button" role="tab" class="status-tab" data-status="${k}" aria-selected="${k === curStatus}">${t}<b>${n[k]}</b></button>`).join('');
+      const rows = cases.filter((c) => c.tab === curTab && (curStatus === 'all' || c.status === curStatus)).sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+      $('list-empty').hidden = rows.length > 0;
+      $('list-body').innerHTML = rows.map((c) => `<tr class="row ${c.pending ? 'pending-row' : ''}" data-id="${c.id}">
+        <td>${short(c.firstAt)}</td><td>${short(c.latestAt)}</td>
+        <td><button class="name-btn" type="button" data-id="${c.id}">${esc(mask(c.name))}</button></td>
+        <td>${c.eventDate ? short(c.eventDate) : '날짜 미정'}<br>${esc(c.region)}</td>
+        <td>${esc(menuText(c))}</td><td>${amountHtml(c)}</td><td>${verifyBadge(c)}</td><td>${smsBadge(c)}</td>
+        <td class="stack">${statusBadges(c)}</td><td>${pendingBadge(c)}</td></tr>`).join('');
+      $('list-cards').innerHTML = rows.map((c) => `<article class="mcard ${c.pending ? 'pending-row' : ''}" data-id="${c.id}" tabindex="0" role="button" aria-label="${esc(mask(c.name))} 상세 보기">
+        <div class="head"><strong>${esc(mask(c.name))}</strong><span>${statusBadges(c)} ${c.pending ? pendingBadge(c) : ''}</span></div>
+        <div class="line"><span>접수·변경</span><span>${short(c.firstAt)} → ${short(c.latestAt)}</span></div>
+        <div class="line"><span>행사</span><span>${c.eventDate ? short(c.eventDate) : '날짜 미정'} · ${esc(c.region)}</span></div>
+        <div class="line"><span>메뉴·수량</span><span>${esc(menuText(c))}</span></div>
+        <div class="line"><span>최신 견적</span><span>${amountHtml(c)}</span></div>
+        <div class="line"><span>검증·문자</span><span>${verifyBadge(c)} ${smsBadge(c)}</span></div></article>`).join('');
+    }
+
+    /* 상세 */
+    function detailHtml(c) {
+      const r = latestRev(c);
+      const total = r.amount ? `${won(r.amount)} <span class="tag">예시 금액</span>` : '<em class="calc">서버 계산</em>';
+      const conv = c.tab === 'chat';
+      const logTitle = conv ? '대화 원문 (시간순)' : '입력·변경 기록 (시간순)';
+      let logBody;
+      if (!c.log.length) {
+        logBody = `<p class="none">${conv ? '저장된 대화가 없어요.' : '기록된 입력·변경이 없어요.'} 없는 기록은 만들어 내지 않아요.</p>`;
+      } else if (conv) {
+        logBody = `<div class="bubbles" tabindex="0" aria-label="대화 원문">${c.log.map((m) => `<div class="bub ${m.who === 'cust' ? 'cust' : ''}"><small>${short(m.at)} · ${m.who === 'cust' ? '고객' : '챗봇'}</small>${esc(m.text)}</div>`).join('')}</div>`;
+      } else {
+        logBody = `<ul class="timeline">${c.log.map((m) => `<li><time>${short(m.at)}</time>${esc(m.text)}</li>`).join('')}</ul>`;
       }
-      return items;
+      return `
+      <button class="back" type="button" id="back">← 목록으로</button>
+      <div class="dgrid">
+        <div class="col">
+          <section class="card" aria-labelledby="h-sum">
+            <h3 id="h-sum">최신 견적 요약 <span class="tag">rev${r.rev}</span></h3>
+            <div class="summary-top"><div class="big">${total}</div><div>${esc(menuText(c))}</div></div>
+            <div class="badges">${statusBadges(c)} ${c.pending ? pendingBadge(c) : ''} ${verifyBadge(c)} ${smsBadge(c)}</div>
+            <p class="note">최근 변경 ${short(c.latestAt)} · 최초 접수 ${short(c.firstAt)} · 상담 번호 ${esc(c.id)}</p>
+          </section>
+          <section class="card" aria-labelledby="h-contact">
+            <h3 id="h-contact">연락처·행사 정보</h3>
+            <p class="privacy">이 화면 열람이 기록됩니다. 연락처와 이름은 상세에서만 전체가 보여요.</p>
+            <dl class="kv">
+              <dt>고객명</dt><dd>${esc(c.name)}</dd>
+              <dt>연락처</dt><dd>${esc(c.phone)}</dd>
+              <dt>행사일</dt><dd>${c.eventDate || '날짜 미정'}</dd>
+              <dt>지역</dt><dd>${esc(c.region)}</dd>
+              <dt>행사 장소</dt><dd>${esc(c.place || '입력 없음')}</dd>
+            </dl>
+          </section>
+          <section class="card" aria-labelledby="h-menu">
+            <h3 id="h-menu">메뉴별 수량·단가·금액</h3>
+            <div class="scroll"><table class="menu-table">
+              <thead><tr><th>메뉴</th><th>수량</th><th>단가</th><th>금액</th></tr></thead>
+              <tbody>${c.quote.map((q) => `<tr><td>${esc(q.name)}</td><td>${q.qty}${q.unit}</td><td><em class="calc">서버 계산</em></td><td><em class="calc">서버 계산</em></td></tr>`).join('')}</tbody>
+              <tfoot><tr><td colspan="3">합계</td><td>${total}</td></tr></tfoot>
+            </table></div>
+            <p class="note">단가·금액은 서버 계산 결과만 보여 줘요. 이 예시는 숫자를 만들지 않아요.</p>
+          </section>
+          <section class="card" aria-labelledby="h-rev">
+            <h3 id="h-rev">견적 변경 이력</h3>
+            <ol class="revs">${c.revs.map((v) => `<li><div class="rh"><b>rev${v.rev}</b><span>${esc(v.summary)}</span> <span>${v.amount ? won(v.amount) + ' <span class="tag">예시 금액</span>' : '<em class="calc">서버 계산</em>'}</span></div>
+              <div class="note">${short(v.at)} · ${esc(v.kind)}</div>
+              <ul class="diff">${v.diffs.map(([k, a, b]) => `<li>${esc(k)}: <span class="from">${esc(a)}</span> → <b>${esc(b)}</b></li>`).join('')}</ul></li>`).join('')}</ol>
+          </section>
+        </div>
+        <div class="col">
+          <section class="card" aria-labelledby="h-log">
+            <h3 id="h-log">${logTitle} <span class="tag">${conv ? '대화상담' : '간편견적'}</span></h3>
+            ${logBody}
+          </section>
+          <section class="card" aria-labelledby="h-sms">
+            <h3 id="h-sms">접수·문자 발송 이력</h3>
+            <ul class="timeline">${c.sms.map((s) => `<li><time>${short(s.at)}</time>${esc(s.kind)} · <span class="badge ok">${esc(s.state)}</span></li>`).join('')}</ul>
+            <p class="note">단순 질문·가격 비교·같은 내용 반복은 문자를 보내지 않아요.</p>
+          </section>
+          <section class="card" aria-labelledby="h-act">
+            <h3 id="h-act">처리 기록과 메모</h3>
+            <ul class="timeline" id="act-list">${c.actions.map((a) => `<li><time>${short(a.at)}</time><b>${esc(a.who)}</b> · ${esc(a.what)}</li>`).join('')}</ul>
+            <label for="memo" style="display:block;margin:12px 0 4px;font-weight:700">메모</label>
+            <textarea id="memo" placeholder="[시험] 메모를 입력하세요">${esc(c.memo)}</textarea>
+            <div class="actions">
+              ${c.status === 'new' ? `<button class="btn primary" type="button" id="do-done">${c.pending ? '변경 확인 후 처리 완료' : '처리 완료'}</button><button class="btn" type="button" id="do-drop">진행 안 함</button>` : ''}
+              <button class="btn" type="button" id="do-memo">메모 저장</button>
+            </div>
+            ${c.status === 'new' ? `<label class="sim"><input type="checkbox" id="sim-race">동시 처리 흉내: 처리 버튼을 누르는 순간 고객의 새 변경이 도착했다고 가정</label>` : ''}
+            <div id="act-msg" role="status" aria-live="polite"></div>
+          </section>
+          <section class="card" aria-labelledby="h-board">
+            <h3 id="h-board">행사 보드 연결</h3>
+            <p class="link-slot">${esc(c.board)}</p>
+          </section>
+        </div>
+      </div>`;
     }
 
-    function renderRow(record) {
-      const button = node('button', '', 'row');
-      button.type = 'button';
-      if (selectedId === record.id) button.setAttribute('aria-current', 'true');
-      const header = node('span', '', 'row-top');
-      const labels = node('span', '', 'badges');
-      header.append(node('strong', record.name), node('time', record.received));
-      labels.append(...badges(record));
-      button.append(header, node('span', record.menu, 'row-menu'), node('span', `${record.region} · ${record.date}`, 'row-meta meta'), labels);
-      button.addEventListener('click', () => {
-        selectedId = record.id;
-        rows.querySelector('[aria-current]')?.removeAttribute('aria-current');
-        button.setAttribute('aria-current', 'true');
-        renderDetail(record);
-        if (window.matchMedia('(max-width: 820px)').matches) byId('detail-title').focus();
-      });
-      const item = document.createElement('li');
-      item.append(button);
-      return item;
+    function openDetail(id) {
+      curCase = cases.find((c) => c.id === id);
+      $('list-view').hidden = true;
+      $('detail-view').hidden = false;
+      renderDetail();
+      window.scrollTo(0, 0);
+    }
+    function closeDetail() {
+      curCase = null;
+      $('detail-view').hidden = true;
+      $('list-view').hidden = false;
+      renderList();
+    }
+    function renderDetail(msg) {
+      $('detail-view').innerHTML = detailHtml(curCase);
+      if (msg) showMsg(msg[0], msg[1]);
+    }
+    function showMsg(cls, text) {
+      const box = $('act-msg');
+      if (box) box.innerHTML = `<div class="alert ${cls}">${esc(text)}</div>`;
+    }
+    function pushAction(c, who, what) {
+      c.actions.push({ at: `2026-12-17 ${clock().hm}`, who, what });
     }
 
-    function comparison(headers, values) {
-      const table = document.createElement('table');
-      const headRow = table.createTHead().insertRow();
-      headers.forEach((heading) => {
-        const cell = node('th', heading);
-        cell.scope = 'col';
-        headRow.append(cell);
-      });
-      const body = table.createTBody();
-      values.forEach(([label, before, after]) => {
-        const row = body.insertRow();
-        const heading = node('th', label);
-        heading.scope = 'row';
-        row.append(heading, node('td', before), node('td', after));
-      });
-      return table;
-    }
-
-    function appendMessage(history, [speaker, time, message]) {
-      const bubble = node('div', '', speaker === '챗봇' ? 'message assistant' : 'message');
-      bubble.append(node('span', `${speaker} · ${time}`, 'meta'), node('p', message));
-      history.append(bubble);
-    }
-
-    function renderDetail(record) {
-      if (!record) {
-        detail.innerHTML = '<h2 class="empty" id="detail-title">표시할 상담이 없어요.</h2>';
+    function doDone() {
+      const c = curCase;
+      if ($('sim-race') && $('sim-race').checked) {
+        const q = c.quote[0];
+        const oldQty = q.qty;
+        q.qty += 50;
+        c.revs.push({ rev: latestRev(c).rev + 1, at: `2026-12-17 ${clock().hm}`, kind: '변경 요청', summary: menuText(c), amount: null, diffs: [[`${q.name} 수량`, `${oldQty}${q.unit}`, `${q.qty}${q.unit}`]] });
+        c.pending = true;
+        c.pendingKind = 'change';
+        c.latestAt = `2026-12-17 ${clock().hm}`;
+        c.sms.push({ at: c.latestAt, kind: `변경 안내(rev${latestRev(c).rev})`, state: '발송됨' });
+        c.smsState = ['변경 안내 발송됨', 'ok'];
+        pushAction(c, '시스템', `처리 시도와 동시에 새 변경 요청(rev${latestRev(c).rev}) 도착: 처리 완료 반영 안 함, 변경 요청 표시 유지`);
+        $('sim-race').checked = false;
+        renderDetail(['warn', '방금 새 변경 요청이 들어왔어요. 최신 내용을 확인한 뒤 다시 처리해 주세요']);
         return;
       }
-      detail.replaceChildren(byId('detail-template').content.cloneNode(true));
-      const revisions = record.revisions || [{ title: 'rev 1 · 신규', at: record.received }];
-      byId('detail-title').textContent = record.name;
-      const values = {
-        received: `최근 접수 · ${record.received}`, revision: `최신 · rev ${revisions.length}`, menu: record.menu,
-        schedule: `${record.date} · ${record.time}`, region: record.region, place: record.place || '미정', phone
-      };
-      Object.entries(values).forEach(([key, value]) => {
-        detail.querySelector(`[data-detail="${key}"]`).textContent = value;
-      });
-      detail.querySelector('[data-detail="badges"]').append(...badges(record));
-      revisions.forEach(({ title, at, note, differences }) => {
-        const item = document.createElement('li');
-        const heading = node('div', '', 'revision');
-        heading.append(node('strong', title), node('time', at));
-        item.append(heading);
-        if (note) item.append(node('p', note, 'revision-note'));
-        if (differences) item.append(comparison(['변경 항목', '이전', '변경 후'], differences));
-        byId('timeline').append(item);
-      });
-      document.querySelector('[data-action="event"]').textContent = record.eventDifferences ? '행사와 비교·수정' : '행사 만들기';
-      if (record.eventDifferences) {
-        byId('event-comparison').hidden = false;
-        byId('event-differences').append(comparison(['항목', '연결된 행사', '현재 견적'], record.eventDifferences));
-      }
-      const messages = record.messages || [
-        ['고객', record.received.slice(-5), `[시험] ${record.menu}로 행사 견적을 요청합니다.`],
-        ['챗봇', record.received.slice(-5), '요청을 접수했어요. 예상 견적은 서버 계산 금액입니다.']
-      ];
-      const history = byId('history');
-      messages.forEach((message) => appendMessage(history, message));
-      byId('refresh').textContent = `자동 새로고침 중 · ${record === reopened && refreshed ? '방금 갱신' : '5초 전 갱신'}`;
+      const was = c.pending;
+      c.status = 'done';
+      c.pending = false;
+      c.memo = $('memo').value;
+      pushAction(c, '[시험] 담당자 A', `${was ? '변경 확인 후 ' : ''}처리 완료 (rev${latestRev(c).rev})${was ? ', 변경 요청 표시 끔' : ''}`);
+      renderDetail(['ok', '처리 완료로 바꿨어요. 변경 요청 표시가 꺼졌어요.']);
+    }
+    function doDrop() {
+      const c = curCase;
+      c.status = 'dropped';
+      c.pending = false;
+      c.memo = $('memo').value;
+      pushAction(c, '[시험] 담당자 A', `진행 안 함 (rev${latestRev(c).rev})`);
+      renderDetail(['ok', '진행 안 함으로 바꿨어요.']);
     }
 
-    function renderInbox() {
-      const channelRecords = records.filter((record) => record.channel === channel);
-      const visibleRecords = channelRecords.filter((record) => status === 'all' || record.status === status);
-      if (!visibleRecords.some((record) => record.id === selectedId)) selectedId = visibleRecords[0]?.id;
-      filters.forEach((button) => {
-        const key = button.dataset.status;
-        button.setAttribute('aria-pressed', key === status);
-        button.querySelector('.count').textContent = key === 'all' ? channelRecords.length : channelRecords.filter((record) => record.status === key).length;
-      });
-      rows.replaceChildren(...visibleRecords.map(renderRow));
-      byId('empty-list').hidden = visibleRecords.length > 0;
-      renderDetail(visibleRecords.find((record) => record.id === selectedId));
-    }
-
-    function selectChannel(tab) {
-      channel = tab.dataset.channel;
-      status = 'new';
-      tabs.forEach((button) => {
-        button.setAttribute('aria-selected', button === tab);
-        button.tabIndex = button === tab ? 0 : -1;
-      });
-      byId('inbox').setAttribute('aria-labelledby', tab.id);
-      renderInbox();
-    }
-
-    tabs.forEach((tab, index) => {
-      tab.addEventListener('click', () => selectChannel(tab));
-      tab.addEventListener('keydown', (event) => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        event.preventDefault();
-        const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[1 - index];
-        selectChannel(next);
-        next.focus();
-      });
-    });
-    filters.forEach((button) => {
-      button.addEventListener('click', () => {
-        status = button.dataset.status;
-        renderInbox();
-      });
-    });
-
-    detail.addEventListener('click', (event) => {
-      const action = event.target.closest('[data-action]')?.dataset.action;
-      if (!action) return;
-      const record = records.find((item) => item.id === selectedId);
-      let message;
-      if (action === 'phone') {
-        message = `전화 화면 예시 · ${phone}`;
-      } else if (action === 'event') {
-        message = record.eventDifferences ? '연결된 행사와 비교·수정 화면 예시입니다(행사 자동 수정 안 함).' : '행사 만들기 화면 예시입니다.';
-      } else {
-        record.status = action;
-        status = action;
-        renderInbox();
-        byId('detail-title').focus();
-        message = `상담을 ‘${statusLabels[action]}’ 상태로 표시했어요.`;
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t.closest('#back')) return closeDetail();
+      if (t.closest('#do-done')) return doDone();
+      if (t.closest('#do-drop')) return doDrop();
+      if (t.closest('#do-memo')) { curCase.memo = $('memo').value; return showMsg('ok', '메모를 저장했어요.'); }
+      const mt = t.closest('.main-tab');
+      if (mt) {
+        curTab = mt.dataset.tab;
+        curStatus = 'new';
+        document.querySelectorAll('.main-tab').forEach((b) => { b.setAttribute('aria-selected', b === mt); b.tabIndex = b === mt ? 0 : -1; });
+        return renderList();
       }
-      const feedback = byId('detail-feedback');
-      feedback.hidden = false;
-      feedback.textContent = message;
+      const st = t.closest('.status-tab');
+      if (st) { curStatus = st.dataset.status; return renderList(); }
+      const row = t.closest('[data-id]');
+      if (row && !$('list-view').hidden) openDetail(row.dataset.id);
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.mcard')) { e.preventDefault(); openDetail(e.target.dataset.id); }
     });
 
-    renderInbox();
-    setTimeout(() => {
-      const message = ['고객', '10:25', '배식은 원래대로 정오에 시작해 주세요.'];
-      reopened.messages.push(message);
-      refreshed = true;
-      if (selectedId === reopened.id) {
-        const history = byId('history');
-        appendMessage(history, message);
-        history.scrollTop = history.scrollHeight;
-        byId('refresh').textContent = '자동 새로고침 중 · 방금 갱신';
-      }
-    }, 5000);
+    /* 자동 갱신 흉내: 목록 60초, 상세 10초. 화면에는 마지막 갱신 시각만 바꿈 */
+    let lastRefresh = '10:24:05', broken = false, tick = 0;
+    function paintSync() {
+      $('sync-text').textContent = `마지막 갱신 ${lastRefresh} · 자동 갱신(목록 60초·상세 10초)`;
+    }
+    setInterval(() => {
+      tick++;
+      if (broken) return;
+      const due = curCase ? tick % 10 === 0 : tick % 60 === 0;
+      if (due) { lastRefresh = clock().hms; paintSync(); }
+    }, 1000);
+    $('fake-err').addEventListener('click', () => {
+      if (broken) return;
+      broken = true;
+      $('sync-err').hidden = false;
+      setTimeout(() => {
+        broken = false;
+        $('sync-err').hidden = true;
+        lastRefresh = clock().hms;
+        paintSync();
+      }, 2500);
+    });
+
+    renderList();
   </script>
 </body>
 </html>

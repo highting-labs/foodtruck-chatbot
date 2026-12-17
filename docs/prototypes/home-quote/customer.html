@@ -56,6 +56,17 @@
     .notice { margin-block: 18px 12px; padding: 13px 15px; background: var(--wash); color: var(--navy); border-radius: 13px; }
     .notice strong, .notice span { display: block; }
     .notice span { font-size: 13px; margin-top: 3px; }
+    .notice.warn { background: #fff1db; color: #863e00; margin-block: 0 10px; }
+    .handoff { display: grid; gap: 0; margin: 14px 0 8px; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
+    .handoff > div { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 4px 12px; padding: 9px 12px; background: var(--option); }
+    .handoff > div + div { border-top: 1px solid var(--line); }
+    .handoff dd { margin: 0; font-size: 14px; }
+    .handoff .need { color: #9a281f; font-weight: 800; }
+    .persist { display: flex; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--navy); font-size: 13px; font-weight: 700; }
+    .persist::before { content: "✓"; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--navy); color: white; font-size: 11px; flex: none; }
+    .consult { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 24px; padding: 18px 20px; background: white; border-radius: 18px; box-shadow: var(--shadow); }
+    .consult p { flex: 1 1 200px; color: var(--muted); font-size: 14px; }
+    .consult .button { flex: 1 1 150px; }
     .menu-list, .fields { display: grid; gap: 12px; }
     .fields { margin-top: 18px; }
     .menu-row, .option-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--option); }
@@ -124,6 +135,7 @@
       .card { padding: 18px; }
       .choices { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
       .bubble { max-width: 92%; }
+      .handoff > div { grid-template-columns: 1fr; }
     }
     @media (max-width: 374px) {
       .pair { grid-template-columns: 1fr; }
@@ -146,6 +158,8 @@
       <button class="tab" id="chat-tab" type="button" role="tab" aria-selected="false" aria-controls="chat" tabindex="-1">대화상담</button>
     </div>
 
+    <p class="persist" id="persist" role="status">간편견적과 대화상담을 오가도 입력한 내용은 그대로 유지돼요.</p>
+
     <section class="layout" id="quick" role="tabpanel" aria-labelledby="quick-tab">
       <form class="card" id="quote-form" novalidate autocomplete="off">
         <p class="progress-caption" id="progress-caption">간편견적 · 1/4</p>
@@ -160,6 +174,22 @@
             <strong>담아 둔 메뉴 3개를 불러왔어요</strong>
             <span>아메리카노, 미니붕어빵, 수제 쿠키</span>
           </div>
+          <div class="notice warn" role="status">
+            <strong>판매가 끝난 메뉴 1개는 빠졌어요</strong>
+            <span>담아 둔 메뉴 중 지금 판매하지 않는 메뉴는 넘기지 않았어요.</span>
+          </div>
+          <div class="notice warn" role="status">
+            <strong>메뉴 이름이 바뀌어 다시 골라 주세요</strong>
+            <span>이전 이름의 메뉴 1개는 아래 목록에서 새 이름으로 직접 골라 주세요. 가격은 접수 후 서버가 다시 계산해요.</span>
+          </div>
+          <dl class="handoff" aria-label="홈페이지에서 넘어온 값">
+            <div><dt>메뉴명과 인분</dt><dd>아메리카노 80인분 · 미니붕어빵 80인분 · 수제 쿠키 60인분</dd></div>
+            <div><dt>음료 세트와 구성</dt><dd>간편세트 · 아메리카노/카페라떼/아이스티</dd></div>
+            <div><dt>제공 개수(EA)</dt><dd>미니붕어빵 5개</dd></div>
+            <div><dt>예상 인원</dt><dd class="need">입력 필요</dd></div>
+            <div><dt>수제 쿠키 제공 개수(EA)</dt><dd class="need">입력 필요</dd></div>
+          </dl>
+          <p class="hint">넘어오지 않은 항목은 추정하지 않고 "입력 필요"로 남겨 둬요.</p>
           <div class="menu-list" id="menu-list">
             <div class="menu-row" data-review="false">
               <div class="menu-name">아메리카노</div>
@@ -284,11 +314,11 @@
 
       <section class="card complete" id="change-example" aria-labelledby="changed-title" hidden>
         <div class="seal" aria-hidden="true">✓</div>
-        <h2 id="changed-title" tabindex="-1">견적 요청을 접수했어요</h2>
-        <p class="hint">메뉴, 수량 또는 일정이 바뀌면 이 상담에서 변경할 수 있어요.</p>
+        <h2 id="changed-title" tabindex="-1">같은 상담으로 접수됐어요 (변경 2회차)</h2>
+        <p class="hint">새 상담이 아니라 기존 상담에 최신 내용으로 반영돼요. 이전 내용은 담당자가 이력으로 볼 수 있어요.</p>
         <div class="price"><span>예상 견적</span><strong>서버 계산 금액</strong></div>
-        <button class="button primary" type="button" data-open-chat>대화로 이어서 상담</button>
-        <p class="completion-link"><a href="#quote-form" id="edit-quote">같은 상담 변경하기</a></p>
+        <button class="button primary" type="button" id="edit-quote">내용 바꾸기</button>
+        <button class="button" type="button" data-open-chat>대화로 이어서 상담</button>
       </section>
 
       <aside class="card summary-card" aria-labelledby="summary-title">
@@ -315,6 +345,12 @@
         <input type="text" id="chat-input" aria-label="상담 메시지" placeholder="메시지를 입력하세요" required>
         <button class="button primary" type="submit">보내기</button>
       </form>
+    </section>
+
+    <section class="consult" aria-label="상담 연결">
+      <p>직접 상담이 편하시면 아래로 연락해 주세요.</p>
+      <a class="button" href="#kakao" data-demo>카카오톡 상담</a>
+      <a class="button" href="#tel" data-demo>전화 상담 · 대표번호</a>
     </section>
   </main>
 
@@ -467,6 +503,7 @@
       event.preventDefault();
       showCompletion(byId('change-example'));
     });
+    document.querySelectorAll('[data-demo]').forEach((link) => link.addEventListener('click', (event) => event.preventDefault()));
     byId('edit-quote').addEventListener('click', (event) => {
       event.preventDefault();
       editing = true;
