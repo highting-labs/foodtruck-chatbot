@@ -8,6 +8,7 @@ const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js
 const { lookupStatus, solapiConfigured } = require('../src/notification/solapi.js');
 const { leadFailDigest } = require('../src/notification/ops-alert.js');
 const { sweepOutbox } = require('../src/consult/outbox.js');
+const { outboxOn } = require('../src/consult/switch.js');
 const crypto = require('crypto');
 // 예약 작업 비밀값 비교는 상수 시간(M0 §5-3) — 길이가 달라도 같은 시간이 걸리게 해시끼리 비교
 const sameSecret = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a || '')).digest(), crypto.createHash('sha256').update(String(b)).digest());
@@ -25,7 +26,8 @@ module.exports = async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !sameSecret(req.headers.authorization, `Bearer ${secret}`)) return res.status(401).json({ ok: false });
   // 견적 통합 개편(M0 §5-3, 10장 C-6): 기능 스위치가 켜졌을 때만 밀린 접수 문자(outbox)를 먼저 회수. 결과는 건수만 응답에 붙임
-  const outbox = process.env.HOME_QUOTE_V2 === '1' ? await sweepOutbox().catch(() => ({ ok: false })) : null;
+  // 회수는 입구 스위치와 따로(HOME_QUOTE_OUTBOX) — 홈페이지만 되돌려도 이미 접수된 문자는 계속 회수(C8)
+  const outbox = outboxOn() ? await sweepOutbox().catch(() => ({ ok: false })) : null;
   const done = (status, b) => withDigest(res, status, outbox ? { ...b, outbox } : b);
   if (!solapiConfigured()) return done(200, { ok: true, checked: 0, skipped: 'solapi_not_configured' });
   const due = await dueNotices(50);
