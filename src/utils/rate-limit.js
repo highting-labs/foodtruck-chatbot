@@ -15,6 +15,7 @@ const num = (k, d) => { const v = Number(process.env[k]); return Number.isFinite
 const LIMITS = {
   chat:   { perMin: num('RL_CHAT_PER_MIN', 10), perDay: num('RL_CHAT_PER_DAY', 150), allDay: num('RL_CHAT_ALL_DAY', 2000) },
   notify: { perMin: num('RL_NOTIFY_PER_MIN', 3), perDay: num('RL_NOTIFY_PER_DAY', 20), allDay: num('RL_NOTIFY_ALL_DAY', 300) },
+  start:  { perMin: num('RL_START_PER_MIN', 5), perDay: num('RL_START_PER_DAY', 50), allDay: num('RL_START_ALL_DAY', 3000) },   // 견적 통합 개편 자격 선발급(M0 §1-2)
 };
 
 function clientIp(req) {
