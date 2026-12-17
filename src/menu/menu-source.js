@@ -126,6 +126,14 @@ function findExtra(data, name) {
 async function fetchLive() {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
   try {
+    // 보드 id(qid)·서비스 분류는 공개 뷰가 아니라 열쇠 확인 함수(site_menus_read)로만 줌(#93 보안 유지, 보드 안 C).
+    // 열쇠가 없거나 함수가 아직 없으면(배포 순서) 공개 뷰로 — 이때 id는 null(옛 경로는 id 없이도 동작)
+    const key = process.env.CHAT_LOG_KEY;
+    if (key) {
+      const rr = await fetch(`${SB_URL}/rest/v1/rpc/site_menus_read`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ p_key: key }), signal: ctl.signal }).catch(() => null);
+      const rows = rr && rr.ok ? await rr.json().catch(() => null) : null;
+      if (Array.isArray(rows) && rows.length) return rows;
+    }
     const r = await fetch(`${SB_URL}/rest/v1/site_menus?select=*&order=sort_order`, { headers: { apikey: SB_KEY }, signal: ctl.signal });
     if (!r.ok) throw new Error('메뉴판 응답 ' + r.status);
     const rows = await r.json();
