@@ -16,7 +16,7 @@ function catalogVersion(d = {}) {
     id: r.id ?? null, name: r.name, category: r.category ?? r.cat, unit: r.spec ?? r.unit,
     price: r.unit_price ?? r.price, type: r.type, active: r.active,
   })).sort();
-  const body = { entries, travel: d.travel || {}, travelIds: d.travelIds || {}, fees: d.fees || {}, feeIds: d.feeIds || {} };
+  const body = { entries, travel: d.travel || {}, travelIds: d.travelIds || {}, fees: d.fees || {}, feeIds: d.feeIds || {}, serviceIds: d.serviceIds || {} };
   return createHash('sha256').update(stableJson(body)).digest('hex').slice(0, 16);
 }
 
