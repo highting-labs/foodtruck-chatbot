@@ -529,6 +529,8 @@ async function mainTurn(req, res, turn, store) {
       // 상담 기록에는 검사(validCard)를 통과한 카드만 meta.card로(원본 견적·연락처는 기록하지 않음)
       const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData, quote: store && store.out && store.out.ok ? store.out.quote : null }) : [];
       if (cards.length) meta.card = cards[0];
+      // 새 계약 접수 턴: 답 행에 이번 접수의 client_key·회차를 남김 → 보드 이관 대조(B9)가 revision.client_key로 정확히 짝 지음(시간 창 불필요)
+      if (store && store.out && store.out.ok) meta.case = { client_key: turn.clientKey, rev: store.out.rev, ...(store.out.replay ? { replay: true } : {}) };
       const logP = logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
       const vctx = globalThis[Symbol.for('@vercel/request-context')];
       const ctx = vctx && typeof vctx.get === 'function' ? vctx.get() : null;

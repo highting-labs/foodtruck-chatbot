@@ -110,7 +110,10 @@ test('P1 기록 중복 제거·카드 기록: 보드 p_logs는 비우고 상담 
   assert.equal(rows.filter((r) => r.role === 'user').length, 0, '손님 글은 보드 p_logs 한 곳에만(chat_log_add에는 답만)');
   const logText = JSON.stringify(rows);
   assert.ok(!logText.includes('010-0000-0151') && !logText.includes('01000000151'), '기록에 연락처 원문 없음(가림)');
-  const card = rows.find((r) => r.role === 'assistant').meta.card;
+  const am = rows.find((r) => r.role === 'assistant').meta;
+  assert.deepEqual(am.case, { client_key: board.submits[0].p_client_key, rev: 1 }, '답 행에 접수 client_key·회차(B9 대조용)');
+  assert.equal(am.lead, true);
+  const card = am.card;
   assert.equal(card.type, 'quote');
   assert.deepEqual(card.data.lines[0].choices, SEVEN);
   off();
