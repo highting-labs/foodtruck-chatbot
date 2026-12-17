@@ -335,3 +335,14 @@ test('즉시 발송 후 회수가 같은 키를 선점하면 중계 요청은 1�
   assert.equal(sent.length, 1);
   assert.doesNotMatch(JSON.stringify(sent), /010-0000-01|010000001/);
 });
+
+test('판: /api/menus version = 미리보기 menu_version = snapshot menu_version(같은 함수)', () => {
+  const { menuVersion } = require('../src/consult/quick-input.js');
+  const { menusView } = require('../src/consult/menus-view.js');
+  const { buildSnapshot } = require('../src/consult/snapshot.js');
+  const data = { menus: [{ id: 3, name: '베이직세트(커피음료 7종)', price: 1000, cat: '커피음료', spec: '인' }],
+    travel: { '서울·경기남부': 2000 }, travelIds: { '서울·경기남부': 198 }, fees: { print: 500 }, feeIds: { print: 181 } };
+  const v = menusView(data).version;
+  assert.strictEqual(menuVersion(data), v);
+  assert.strictEqual(buildSnapshot({}, data).menu_version, v);
+});
