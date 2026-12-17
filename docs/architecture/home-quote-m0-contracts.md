@@ -105,10 +105,13 @@
 - 자격·연락처·`pending` 본문을 다루는 고객 경로는 **HTTPS 정규 주소에서만** 동작함
   - 정규 주소: `https://foodtruckhouse.com`. `http://` 또는 `www.`로 들어오면 홈페이지가 **입력 화면을 그리기 전에** 301로 정규 주소로 보냄(경로·쿼리 유지). 그 전에는 start를 부르지 않고 localStorage에 자격·입력을 쓰지 않음
   - localStorage는 출처별이라 http·www에 남은 값은 쓰지 않음(옮기지 않음)
-  - 홈페이지는 HSTS(`max-age` 1년부터 시작, preload는 결정 14 뒤)를 보냄 — 홈페이지 R11과 같음
+  - HSTS 기간·시작 시점은 홈페이지 결정 H-D15를 따름(짧게 시작해 늘리는 안). 결정 전에는 301만 함
   - `www`를 정규 주소로 바꾸는 결정(결정 14)이 나면 허용 출처를 그 하나로 바꾸고 다른 쪽은 301로 보냄. 두 주소를 동시에 정규로 두지 않음
 - 챗봇 API는 HTTPS 정규 출처의 요청만 받음(CORS + 서버의 `Origin` 검사. `Origin`이 있는데 목록 밖이면 403 `origin_denied`). 견적 앱 자체는 Vercel이 HTTPS만 제공
 - 응답 헤더: 자격·snapshot을 담는 응답은 `Cache-Control: no-store`
+- 연락처 원문 노출 최소화(홈페이지 재검토 12-17)
+  - `current`는 연락처를 가려서만 돌려줌(공용 기기·같은 출처 스크립트 대비). 원문은 손님이 다시 입력할 때만 다룸
+  - 변경 접수에서 `contact` 칸이 비어 있으면 서버가 직전 revision 값을 그대로 씀(빈 값으로 덮지 않음, 변경으로 보지 않음). 값을 보내면 그 값으로 비교
 
 - 지금 대화의 7일 봉인(`state-trust`)은 새 계약에서 쓰지 않음
   - 서버가 보드의 최신 rev로 판정하므로 7일·30일이 어긋나던 문제가 사라짐
@@ -140,14 +143,16 @@
 | `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌 — 보드에 묶음 칸이 없어 챗봇이 이름에서 "(Nea)"를 뺀 값으로 만들고 표시용으로만 씀. 가격·검증은 늘 개별 id. 세트는 `pick_count`(M1 확정, 15종+는 null)), `version` | 없음. 가격·최소 수량 숫자 없음 |
 | `POST /api/quote-preview` | 없음 | `input`(2-3). 연락처·동의 칸은 받지 않음(오면 버림) | `lines:[{id, name, status, qty, unit, message}]`, `status: ok/review/consult`, `menu_version`. **금액은 돌려주지 않음** | 없음 |
 | `POST /api/quick-submit` | 늘 sid+token(start로 받음) | `{sid, client_key, expected_rev, via, input, consent?}` | `{status: created/changed/proceeded/noop, sid, rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
-| `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
+| `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}`. **연락처는 가려서**(이름 첫 글자+`*`, 전화 뒤 4자리, 이메일 첫 글자+도메인) | 없음 |
 | `POST /api/consult/revoke` | sid+token | — | `{ok}` | 자격 폐기 |
 | `POST /api/chat` (기존) | 접수가 생길 수 있는 턴은 sid+token | 기존 본문 + `sid` + `expected_rev`(브라우저가 아는 rev, 첫 접수 전 0) | 기존 + 접수가 생기면 `rev`, stale이면 `stale_rev` 표시 | 대화 접수 때 같은 `chat_case_submit`(4-2) |
 
 - `status_for_customer`: 고객에게는 "접수됨 / 확인 중" 정도만 보여 줌. 직원 처리 상태와 메모는 고객에게 주지 않음
 - 금액
   - **연락처 전 금액 비공개 정책 유지(GPT 선행 검수 추가 지적)**: 홈페이지 경로에서는 접수 전 금액을 보여 주지 않음. 이를 화면 숨김이 아니라 **서버 응답 범위로** 지킴 — `quote-preview`는 금액을 돌려주지 않고, 금액은 접수(`quick-submit`) 응답 snapshot에만 있음
-    - 직접 챗봇의 기존 간편견적 화면은 공개된 계산 파일(`quote-calc.js`)로 화면에서 계산하는 지금 방식을 유지함(직접 챗봇의 현재 정책. 새 API를 거치지 않음)
+    - **기존 정책의 실제 동작**(직접 챗봇 대화, `src/chat/quote-tool.js` 연락처 관문): 연락처 전에는 서버가 모델에게 금액을 넘기지 않음(`contact_first`), 손님이 연락처 카드를 건너뛰면 만 원 단위 대략 금액만(`range_only`), 연락처를 받은 뒤에는 전체 금액. 최소 미달은 모자란 금액만(사용자 결정 11-26)
+    - 새 계약은 이 관문을 **홈페이지 대화 탭에도 그대로** 적용함(서버가 모델 입력·답 글에서 금액을 뺌). `meta.card` `quote`·`compare`도 관문을 따름: 연락처 전에는 금액 칸 없이(`price`·`amount`·`subtotal`·`total` 생략, `gated:"ask"`), 건너뛴 경우 `approx`만
+    - 화면 정책 최종 선택은 홈페이지 결정 H-D21(챗봇 권장: 두 탭 모두 기존 관문 그대로 — 이미 운영 중인 사용자 결정이고 서버에서 지켜짐)
   - 응답의 금액은 늘 서버 계산값임. 홈페이지가 보낸 금액 칸은 받지 않음(`claimedSubtotal`도 새 API에서는 없앰)
   - 미리보기와 제출 사이에 가격이 바뀌면 제출 응답의 `price_changed:true`와 새 금액을 보여 줌
 
