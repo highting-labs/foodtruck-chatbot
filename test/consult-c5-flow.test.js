@@ -21,7 +21,7 @@ const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 2
 const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직세트 200잔', region: '강남구', eventDate: '2027-03-05', drinkChoice: SEVEN.join(', ') };
 
 // 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
-function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false } = {}) {
+function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false, noop = false } = {}) {
   const b = { state, rev, quote, info, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
   b.handle = (name, a) => {
     b.calls.push(name);
@@ -37,6 +37,7 @@ function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submit
       const k = b.keys.get(a.p_client_key);
       if (k) return k.fp === a.p_body_fp ? { ok: true, result: k.result, rev: k.rev, case_id: 'case-1', replay: true, notice_key: k.notice } : { error: 'idempotency_conflict' };
       if (a.p_expected_rev !== b.rev) return { error: 'stale', rev: b.rev, latest: b.quote, latest_info: b.info };
+      if (noop) { b.keys.set(a.p_client_key, { fp: a.p_body_fp, result: 'noop', rev: b.rev }); b.logs.push(...(a.p_logs || [])); return { ok: true, result: 'noop', rev: b.rev, case_id: 'case-1' }; }
       const result = b.rev === 0 ? 'new' : 'change';
       b.rev += 1; b.state = 'active'; b.quote = a.p_quote; b.info = a.p_info;
       const notice = `case-1:${b.rev}:${result}`;
@@ -362,5 +363,23 @@ test('접수 턴 답 행 저장 실패: 응답 뒤로 미루지 않고 기다려
   const r3 = await run({ board: board3, headers: H, body: { sid: SID, page: 'home', recover: true, state: r.body.state } });
   assert.equal(board3.logs.length, 0, '자격 없으면 다시 저장 안 함');
   assert.equal(r3.status, 403);
+  off();
+});
+
+test('진행 요청이 noop인 턴(진행 중 상담)에도 답 행(meta.case)이 상담 기록에 남음 — 홈페이지 E2E 810bcc54', async () => {
+  on();
+  const prevQuote = { quote_status: 'ok', menu_version: 'v1', lines: [{ type: 'set', qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', choices: SEVEN }] };
+  const prevInfo = { contact: { name: '[시험]', phone: '01000000170', email: '' }, event: { date: '2027-03-05', start: '11:00', end: '14:00', region: '198', region_label: '서울·경기남부' }, power: { elec: 'yes' } };
+  const board = fakeBoard({ state: 'active', rev: 2, quote: prevQuote, info: prevInfo, noop: true });
+  const body = turn({ expected_rev: 2, messages: [{ role: 'user', content: '베이직 200잔 견적요' }, { role: 'assistant', content: '견적이에요' }, { role: 'user', content: '이대로 진행해 주세요' }] });
+  const r = await run({ board, headers: H, body, script: [text('진행 요청을 담당자에게 전달했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'noop');
+  const rows = board.logs.filter((l) => Array.isArray(l.p_rows)).flatMap((l) => l.p_rows);
+  const am = rows.find((x) => x.role === 'assistant');
+  assert.ok(r.body.reply.trim(), '빈 답을 보내지 않음(모델의 "전달했어요" 문장이 보정으로 빠져도 서버 문장)');
+  assert.ok(am, '답 행 있음');
+  assert.equal(am.content, r.body.reply, '기록된 답 = 손님이 본 답');
+  assert.equal(am.meta.case.client_key, body.client_key);
   off();
 });

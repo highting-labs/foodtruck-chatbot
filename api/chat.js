@@ -53,6 +53,12 @@ const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛
 const maskReply = (t) => maskFreeText(t.replace(/(?<!\d)0\d{1,2}[-.\s]?\d{3,4}[-.\s]?(\d{4})(?!\d)/g, '***-****-$1'));
 const REPLAY_REPLY = '앞서 보내 주신 내용은 이미 접수돼 있어요. 담당자가 확인 후 연락드릴게요.';
 const REPLAY_STATUS = { new: 'created', change: 'changed', proceed: 'proceeded', noop: 'noop' };
+const CASE_REPLY = {
+  created: { ko: '접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request has been received. Our staff will contact you.' },
+  changed: { ko: '바뀐 내용으로 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your changes have been received. Our staff will contact you.' },
+  proceeded: { ko: '진행 요청을 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request to proceed has been received. Our staff will contact you.' },
+  noop: { ko: '요청하신 내용은 이미 접수돼 있어요. 담당자가 확인하고 연락드릴게요.', en: 'Your request is already received. Our staff will contact you.' },
+};
 const { publicView, maskFreeText } = require('../src/consult/snapshot.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
@@ -537,6 +543,9 @@ async function mainTurn(req, res, turn, store) {
       const { lstate } = finished;
       reply = finished.reply;
       if (cmpHold) reply = english ? CMP_HOLD_EN : CMP_HOLD_KO;   // 확인 질문만 — 이전 금액·접수 안내를 같이 내보내지 않음
+      // 새 계약 턴에서 서버가 접수(진행 요청 등)를 했는데 모델 답이 비었거나 보정으로 모두 빠진 경우(모델 submit_lead가 아니라 '전달했어요' 문장이 지워짐):
+      // 빈 답을 보내면 손님 화면에 아무 글이 없고 상담 기록 답 행(meta.case)도 남지 않음(홈페이지 E2E 1b4f0dab·810bcc54) → 접수 결과에 맞는 서버 문장
+      if (store && store.out && store.out.ok && !String(reply || '').trim()) reply = CASE_REPLY[store.out.status]?.[english ? 'en' : 'ko'] || CASE_REPLY.noop[english ? 'en' : 'ko'];
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게
