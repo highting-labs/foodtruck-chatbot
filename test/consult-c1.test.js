@@ -19,13 +19,16 @@ function mockBoard() {
   const calls = [];
   const fn = async (name, a) => {
     calls.push({ name, a });
-    if (name === 'chat_resume_issue') { resume.set(a.p_token_hash, { sid: a.p_sid, state: 'draft', revoked: false }); return { ok: true, data: [{ ok: true }] }; }
+    if (name === 'chat_resume_issue') {
+      if ([...resume.values()].some((r) => r.sid === a.p_sid && r.state === 'active')) return { ok: true, data: [{ ok: false, error: 'exists', expires_at: null }] };
+      resume.set(a.p_token_hash, { sid: a.p_sid, state: 'draft', revoked: false }); return { ok: true, data: [{ ok: true, error: null, expires_at: '2026-12-18T00:00:00Z' }] };
+    }
     if (name === 'chat_resume_check') {
       const r = resume.get(a.p_token_hash);
       const valid = !!r && !r.revoked && r.sid === a.p_sid;
       return { ok: true, data: [{ valid, state: valid ? r.state : null, case_id: valid && r.state === 'active' ? r.sid : null }] };
     }
-    if (name === 'chat_resume_revoke') { const r = resume.get(a.p_token_hash); if (r && r.sid === a.p_sid) r.revoked = true; return { ok: true, data: [{ ok: true }] }; }
+    if (name === 'chat_resume_revoke') { const r = resume.get(a.p_token_hash); if (r && r.sid === a.p_sid) r.revoked = true; return { ok: true, data: true }; }
     if (name === 'chat_case_current') { const c = cases.get(a.p_case_id); return { ok: true, data: c ? [c] : [] }; }
     return { ok: false };
   };
@@ -154,4 +157,10 @@ test('메서드·OPTIONS: GET start는 405, OPTIONS는 204 + CORS', async () => 
     assert.strictEqual(o.headers['access-control-allow-origin'], 'https://foodtruckhouse.com');
     assert.match(o.headers['access-control-allow-headers'], /X-Consult-Token/);
   } finally { rpc.setRpc(prev); }
+});
+
+test('보드가 발급을 거절하면(error exists) 자격을 주지 않음', async () => {
+  const prev = rpc.setRpc(async () => ({ ok: true, data: [{ ok: false, error: 'exists', expires_at: null }] }));
+  try { const r = await call(start, { method: 'POST', headers: ORIGIN }); assert.strictEqual(r.status, 503); assert.strictEqual(r.body.token, undefined); }
+  finally { rpc.setRpc(prev); }
 });

@@ -24,7 +24,8 @@ const one = (d) => (Array.isArray(d) ? d[0] : d) || null;
 /** draft 자격 발급(상담 행 없음, 24시간) → { ok } */
 async function resumeIssue({ sid, tokenHash }) {
   const r = await rpc('chat_resume_issue', { p_sid: sid, p_token_hash: tokenHash });
-  return { ok: r.ok && !!one(r.data) };
+  const d = one(r.data);
+  return { ok: r.ok && !!d && d.ok === true, error: d && d.error };   // 보드 시험 DB 확인: [{ok, error('exists' 등), expires_at}]
 }
 /** 자격 확인(통과 시 last_used_at 갱신, active만 30일 연장 — 보드가 처리) → { ok, valid, state, caseId } */
 async function resumeCheck({ sid, tokenHash }) {
@@ -33,7 +34,7 @@ async function resumeCheck({ sid, tokenHash }) {
   const d = one(r.data) || {};
   return { ok: true, valid: d.valid === true, state: d.state || null, caseId: d.case_id || null };
 }
-/** 자격 폐기(draft·active 모두) → { ok } */
+/** 자격 폐기(draft·active 모두) → { ok }. 보드는 boolean을 돌려줌(시험 DB 확인) */
 async function resumeRevoke({ sid, tokenHash }) {
   const r = await rpc('chat_resume_revoke', { p_sid: sid, p_token_hash: tokenHash });
   return { ok: r.ok };
