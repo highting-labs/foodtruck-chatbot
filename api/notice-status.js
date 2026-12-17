@@ -6,7 +6,7 @@
 // DB·솔라피 조회 실패는 502로 돌려 Vercel 로그에 실패로 남김(0건 성공으로 숨기지 않음 — GPT 검수 P0-3). 응답에는 건수만
 const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js');
 const { lookupStatus, solapiConfigured } = require('../src/notification/solapi.js');
-const { leadFailDigest } = require('../src/notification/ops-alert.js');
+const { leadFailDigest, outboxStaleAlert } = require('../src/notification/ops-alert.js');
 const { sweepOutbox } = require('../src/consult/outbox.js');
 const { outboxOn } = require('../src/consult/switch.js');
 const crypto = require('crypto');
@@ -27,7 +27,9 @@ module.exports = async function handler(req, res) {
   if (!secret || !sameSecret(req.headers.authorization, `Bearer ${secret}`)) return res.status(401).json({ ok: false });
   // 견적 통합 개편(M0 §5-3, 10장 C-6): 기능 스위치가 켜졌을 때만 밀린 접수 문자(outbox)를 먼저 회수. 결과는 건수만 응답에 붙임
   // 회수는 입구 스위치와 따로(HOME_QUOTE_OUTBOX) — 홈페이지만 되돌려도 이미 접수된 문자는 계속 회수(C8)
-  const outbox = outboxOn() ? await sweepOutbox().catch(() => ({ ok: false })) : null;
+  let outbox = outboxOn() ? await sweepOutbox().catch(() => ({ ok: false })) : null;
+  // 회수 뒤에도 남은 지연(10분 넘은 대기·리스 끝난 선점·보류)은 개발자 장애 경보(C8, 보드 chat_outbox_stale_claim — 1시간 1통). 건수·결과만 응답에
+  if (outbox) { const a = await outboxStaleAlert().catch(() => ({ ok: false })); outbox = { ...outbox, stale_alert: a.ok ? { count: a.count, state: a.state, ...(a.record ? { record: a.record } : {}) } : { error: 'stale_failed' } }; }
   const done = (status, b) => withDigest(res, status, outbox ? { ...b, outbox } : b);
   if (!solapiConfigured()) return done(200, { ok: true, checked: 0, skipped: 'solapi_not_configured' });
   const due = await dueNotices(50);
