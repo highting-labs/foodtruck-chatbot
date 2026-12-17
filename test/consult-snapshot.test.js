@@ -236,3 +236,11 @@ test('연락처 가림은 누락·잘못된 값의 끝자리를 통째로 드러
   assert.equal(maskFreeText('01000000105로, +82 (0)10.0000.0106 또는 desk+test@example.test. 2027-03-05'),
     '[연락처 가림]로, [연락처 가림] 또는 [연락처 가림]. 2027-03-05');
 });
+
+test('고객 응답 투영: 고른 음료 구성(choices)은 관문과 무관하게 그대로, 금액만 관문 적용', () => {
+  const { publicView } = require('../src/consult/snapshot.js');
+  const quote = { quote_status: 'ok', subtotal: 1000, lines: [{ qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', choices: ['아메리카노', '카페라떼'], price: 5, amount: 1000 }] };
+  for (const v of [publicView(quote, {}, { gate: 'ask' }), publicView(quote, {}, { gate: 'open' })]) {
+    assert.deepStrictEqual(v.lines[0].choices, ['아메리카노', '카페라떼']);
+  }
+});
