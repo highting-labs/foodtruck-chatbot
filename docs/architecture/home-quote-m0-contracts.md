@@ -120,7 +120,7 @@
 ### 2-2. 엔드포인트
 | 메서드·경로 | 자격 | 입력 | 출력 | 쓰기·문자 |
 |---|---|---|---|---|
-| `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, ea_options?, set?:{drink_count, drinks:[...]}}]`, `version` | 없음. 가격·최소 수량 숫자 없음 |
+| `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌. 세트는 `pick_count`, 15종+는 null), `version` | 없음. 가격·최소 수량 숫자 없음 |
 | `POST /api/quote-preview` | 없음 | `input`(2-3) | `lines:[{id, name, status, qty, unit, message}]`, `calc:{subtotal, rows}`, `status: ok/review/consult`, `menu_version` | 없음 |
 | `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_key, expected_rev?, via, input}` | `{status: created/changed/duplicate, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
 | `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
@@ -135,8 +135,8 @@
 ### 2-3. `input` (간편견적·메뉴 담기 공통 입력)
 ```json
 {
-  "items": [ { "id": 208, "name": "표시 이름(참고)", "qty": 300, "ea": 3 } ],
-  "drinkSet": { "id": 12, "drinks": ["음료 이름"] },
+  "items": [ { "id": 208, "name": "표시 이름(참고)", "qty": 300 },
+             { "id": 12, "name": "세트 이름(참고)", "qty": 200, "choices": ["음료 정규명"] } ],
   "event": { "date": "2027-03-05", "start": "11:00", "end": "14:00",
              "region": "출장비 지역 키", "loc": "확정|미정|허가필요", "address": "정확한 장소" },
   "power": { "elec": "yes|no|unknown", "gas": "yes|no|unknown" },
@@ -182,8 +182,8 @@
 |---|---|---|---|---|
 | `items[].name` | 메뉴판 이름 정확 일치 | `items[].id` + `name`(참고) | 예 | 2-4 규칙 |
 | `items[].qty` | 정수 1~100000, 분류 최소(기본 50) | `items[].qty` | 예 | 최소값은 서버 메뉴 데이터 기준. 시안의 50은 예시일 뿐 |
-| (메뉴 이름 속 "(3ea)") | 이름의 일부 | `items[].ea` | 예 | EA별로 메뉴 행이 따로인지 보드 확인(7장). 따로면 id가 EA를 뜻하고, `ea`는 검증용 |
-| (세트 이름 속 "음료 2종") | 이름의 일부, 음료 선택은 안 보냄 | `drinkSet{id, drinks[]}` | 예 | 음료 선택 개수가 세트 규칙과 맞는지 서버가 검사. 음료 이름은 가격에 영향 없음 |
+| (메뉴 이름 속 "(3ea)") | 이름의 일부 | `items[].id`가 EA까지 뜻함 | 예 | 보드 확인: EA마다 `quote_menus` 행이 따로 있음(예: 군고구마 1ea/2ea는 다른 id). EA를 바꾸면 id가 바뀜. 수량은 그 id의 단위(spec)로 셈. 별도 `ea` 칸 없음 |
+| (세트 이름 속 "음료 2종") | 이름의 일부, 음료 선택은 안 보냄 | 세트 줄 `items[]{id, qty, choices[]}` | 예 | 세트도 id 하나. 고른 음료는 `choices`(정규명). 개수 규칙은 지금 챗봇 기존 규칙으로 검사하고, M1에서 보드 `quote_menus.pick_count`(15종+는 null)로 옮김. 보드 이름 글자 파싱은 하지 않음. 음료 이름은 가격에 영향 없음 |
 | `region` | 출장비 표의 키 | `event.region` | 예 | |
 | `loc` | 확정/미정/허가필요 | `event.loc` | 예 | |
 | `address` | 200자 | `event.address` | 예 | |
@@ -210,8 +210,8 @@
 |---|---|---|
 | `basket[].qid` | `items[].id` | v1 이름 배열이면 `id:null` → `legacy_matched`/`not_found` |
 | `basket[].qty` | `items[].qty` | **비워 둠**(추정 안 함). 손님이 입력해야 제출할 수 있음 |
-| `basket[].ea` | `items[].ea` | 메뉴 기본 EA 선택지에서 손님이 고름 |
-| `drinkSet.qid`·`drinks` | `drinkSet` | 세트를 고를 때 음료 선택을 받음 |
+| (EA 선택) | `items[].id` | 손님이 EA를 바꾸면 같은 `group`의 다른 id로 바꿈 |
+| `drinkSet.qid`·`drinks` | 세트 줄 `items[]{id, choices}` | 세트를 고를 때 음료 선택을 받음 |
 | `people` | `people` | 계산에 안 씀 |
 | `from` | `from` | `direct` |
 
@@ -221,6 +221,7 @@
 - 옵션이 상한을 넘는 경우
 - 10줄 초과
 - 같은 메뉴 id 중복(합칠지 막을지 → 막음, 400)
+- 세트 `choices` 개수가 규칙과 다름 → 400
 - 서버 검증 실패 때 입력 유지
 - 연락처만 바뀐 경우, 요청사항만 바뀐 경우 → 변경으로 접수
 
@@ -352,9 +353,9 @@
 | 2 | 보드 | `chat_case_submit` 판정 순서·`unique(case_id, client_key)`·`latest_fp`·payload_hash unique 철회 | 4-1·4-2 — **보드 v0.4 반영됨** |
 | 3 | 보드 | `chat_case_outbox`·claim/done RPC, `staff_notices` 분리 유지 | 4-3·5 — **보드 v0.4 반영됨(보드 안 채택)** |
 | 4 | 보드 | `via` 어휘 | 1-3 — **닫음(보드 어휘 채택)** |
-| 5 | 보드 | EA별 메뉴 행이 따로인지, 세트의 음료 개수 규칙이 어디 있는지 | 3-1 |
+| 5 | 보드 | EA·세트 메뉴 id | 3-1 — **닫음**: id가 EA까지 뜻함, 세트 음료는 `choices`, 개수 규칙은 M1에 `pick_count` 추가 |
 | 6 | 보드 | R2 직원 처리 CAS와 고객 변경 행 잠금 순서 | 4-2 — **보드 v0.4 §3-2(state_ver CAS + 행 잠금)로 닫음** |
-| 7 | 보드 | 오래된 pending 회수 주기(cron)와 운영 알림 | 5-1 |
+| 7 | 보드 | 오래된 pending 회수 | 5-1 — **닫음**: claim RPC가 pending·만료 claimed를 함께 회수. 다음 접수 때 + Vercel cron. pg_cron(D1)을 켜면 10분 넘은 건 경보만(DB에서 문자 안 보냄). **cron 주기는 사용자 결정** |
 | 8 | 보드 | 이관 T0·증분·대조 SQL, 롤백 역동기화, 보존 삭제 연쇄 | 6 — 보드 v0.4 §7 반영. 보존 실행 방식은 보드 D1(사용자 결정) |
 | 9 | 홈페이지 | localStorage `{sid, token, at, pending}` 저장·30일 정리·`storage` 이벤트 | 1-4 |
 | 10 | 홈페이지 | 409 `stale_rev` 화면(바뀐 내용 보여 주고 다시 확인) | 2-1 |
