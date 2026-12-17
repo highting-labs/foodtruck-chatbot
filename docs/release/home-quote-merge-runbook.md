@@ -45,6 +45,15 @@
 9. `migrate_v1` → fix1 ~ fix3 (이관 실행은 별도 승인)
 - 챗봇 스위치(새 API)는 1번 fix6 적용 뒤에만 켠다.
 
+## 4-1. 세 저장소 병합 순서(보드 #295 · 챗봇 #347 · 홈페이지 #173 공동)
+1. 보드 운영 DB 마이그레이션(4장 1~9) — 보드 세션 `docs/chat-case-m1-release.md`
+2. 보드 #295 병합(`feat/chat-case-m1-integration` → main)
+3. 챗봇 #347 → dev → main(운영 자동 배포, 스위치 꺼짐 — 기존 동작 유지)
+4. 홈페이지 #148 → #173 → #174 → dev → main(카페24 자동 반영, `quote_mode` 기본 board라 화면 그대로)
+5. 운영 스위치 켜기(별도 승인): 챗봇 `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS=https://foodtruckhouse.com` → 홈페이지 `quote_mode` 전환
+- 되돌리기: 홈페이지 `quote_mode=board`(즉시) → 챗봇 `HOME_QUOTE_V2` 제거(밀린 문자 회수만 남길 때 `HOME_QUOTE_OUTBOX=on`) → 코드 롤백(6장) → DB `*_down.sql` 역순
+- 운영에서 홈페이지는 브라우저가 챗봇을 직접 부름(CORS). 홈페이지 중계(fth-api.php)는 미리보기·E2E 전용이라 운영에서는 꺼 둠
+
 ## 5. 실행 명령(사용자 "병합해" 이후)
 ```sh
 # 0) 고정 SHA 확인
