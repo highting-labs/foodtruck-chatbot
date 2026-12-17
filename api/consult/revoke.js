@@ -12,5 +12,7 @@ module.exports = async function handler(req, res) {
   if (!c.valid) return fail(res, 403, 'resume_invalid');
   const r = await resumeRevoke(cred);
   if (!r.ok) return fail(res, 503, 'store_unavailable');
+  // 확인과 폐기 사이에 다른 탭이 먼저 폐기했거나 만료됨 → 자격 없음과 같은 응답(다시 시도해도 같음)
+  if (!r.revoked) return fail(res, 403, 'resume_invalid');
   return send(res, 200, { ok: true });
 };
