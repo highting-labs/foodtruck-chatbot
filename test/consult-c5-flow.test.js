@@ -233,7 +233,7 @@ test('멱등 보완: 같은 회차 noop 재전송도 모델 전에 replay, 조�
   // 최신이 rev 2로 넘어간 뒤 rev 1 요청 재전송: 보드가 그 회차 견적을 주면 그 견적으로, latest_rev 알림
   const q1 = board.quote, i1 = board.info;
   board.rev = 2;
-  board.handle = (n, a) => (n === 'chat_case_replay' ? { found: true, match: true, result: 'new', rev: 1, quote: q1, info: i1, notice_state: 'accepted' } : h0(n, a));
+  board.handle = (n, a) => (n === 'chat_case_replay' ? { found: true, match: true, result: 'new', rev: 1, quote: q1, info: i1, notice_state: 'done', notice_result: 'accepted' } : h0(n, a));
   const old = await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
   assert.deepEqual([old.status, old.body.rev, old.body.latest_rev, old.body.notice_state, old.body.snapshot.lines[0].choices], [200, 1, 2, 'accepted', SEVEN]);
   board.handle = h0;

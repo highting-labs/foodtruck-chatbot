@@ -65,7 +65,8 @@ async function caseReplay({ caseId, sid, tokenHash, clientKey, bodyFp }) {
   if (d && (d.error === 'auth' || d.error === 'bad_request')) return { ok: true, error: d.error };
   if (!d || typeof d.found !== 'boolean') return { ok: false };
   return { ok: true, found: d.found, match: d.match === true, result: d.result, rev: Number.isInteger(d.rev) ? d.rev : null,
-    ...(d.quote && typeof d.quote === 'object' ? { quote: d.quote, info: d.info || null } : {}), ...(typeof d.notice_state === 'string' ? { notice_state: d.notice_state } : {}) };
+    ...(d.quote && typeof d.quote === 'object' ? { quote: d.quote, info: d.info || null } : {}), // 보드: notice_state = 처리 단계(pending/claimed/done/held), notice_result = 마지막 발송 결과(accepted/failed/unknown/lease_expired)
+    ...(d.notice_state === 'held' ? { notice_state: 'held' } : typeof d.notice_result === 'string' ? { notice_state: ['accepted', 'failed'].includes(d.notice_result) ? d.notice_result : 'unknown' } : {}) };
 }
 
 /** 밀린 문자 회수: pending·lease 만료 claimed를 잡음(보드 §6-2, 10장 C-6) → rows [{notice_key, case_id, rev, kind, claim_token, source, quote, info}] */
