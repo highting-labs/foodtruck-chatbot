@@ -7,6 +7,10 @@
 const { dueNotices, updateNotices } = require('../src/integrations/notice-log.js');
 const { lookupStatus, solapiConfigured } = require('../src/notification/solapi.js');
 const { leadFailDigest } = require('../src/notification/ops-alert.js');
+const { sweepOutbox } = require('../src/consult/outbox.js');
+const crypto = require('crypto');
+// 예약 작업 비밀값 비교는 상수 시간(M0 §5-3) — 길이가 달라도 같은 시간이 걸리게 해시끼리 비교
+const sameSecret = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a || '')).digest(), crypto.createHash('sha256').update(String(b)).digest());
 
 const MAX_CHECKS = 48;
 
@@ -19,13 +23,16 @@ async function withDigest(res, status, body) {
 
 module.exports = async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ ok: false });
-  if (!solapiConfigured()) return withDigest(res, 200, { ok: true, checked: 0, skipped: 'solapi_not_configured' });
+  if (!secret || !sameSecret(req.headers.authorization, `Bearer ${secret}`)) return res.status(401).json({ ok: false });
+  // 견적 통합 개편(M0 §5-3, 10장 C-6): 기능 스위치가 켜졌을 때만 밀린 접수 문자(outbox)를 먼저 회수. 결과는 건수만 응답에 붙임
+  const outbox = process.env.HOME_QUOTE_V2 === '1' ? await sweepOutbox().catch(() => ({ ok: false })) : null;
+  const done = (status, b) => withDigest(res, status, outbox ? { ...b, outbox } : b);
+  if (!solapiConfigured()) return done(200, { ok: true, checked: 0, skipped: 'solapi_not_configured' });
   const due = await dueNotices(50);
-  if (!due.ok || !Array.isArray(due.data)) return withDigest(res, 502, { ok: false, error: 'due_failed' });
-  if (!due.data.length) return withDigest(res, 200, { ok: true, checked: 0 });
+  if (!due.ok || !Array.isArray(due.data)) return done(502, { ok: false, error: 'due_failed' });
+  if (!due.data.length) return done(200, { ok: true, checked: 0 });
   const found = await lookupStatus(due.data.map((d) => d.message_id));
-  if (!found.ok) return withDigest(res, 502, { ok: false, error: 'lookup_failed', checked: 0 });
+  if (!found.ok) return done(502, { ok: false, error: 'lookup_failed', checked: 0 });
   const rows = due.data.map((d) => {
     const r = found.list[d.message_id];
     const tries = (Number(d.check_count) || 0) + 1;
@@ -35,7 +42,7 @@ module.exports = async function handler(req, res) {
     return { notice_key: d.notice_key, final_state: 'pending', status_code: (r && r.code) || null };
   });
   const up = await updateNotices(rows);
-  if (!up.ok) return withDigest(res, 502, { ok: false, error: 'update_failed', checked: rows.length });
+  if (!up.ok) return done(502, { ok: false, error: 'update_failed', checked: rows.length });
   const count = (s) => rows.filter((x) => x.final_state === s).length;
-  return withDigest(res, 200, { ok: true, checked: rows.length, delivered: count('delivered'), failed: count('failed'), pending: count('pending'), unknown: count('unknown') });
+  return done(200, { ok: true, checked: rows.length, delivered: count('delivered'), failed: count('failed'), pending: count('pending'), unknown: count('unknown') });
 };

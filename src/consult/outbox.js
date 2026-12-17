@@ -1,0 +1,39 @@
+// src/consult/outbox.js — 접수 문자 의도(outbox) 발송·회수(M0 §4-3·§5-3, 10장 C-6, GPT GO 완료 기준 B3/C6)
+// - 정상 접수는 접수 요청 안에서 바로 보내고, 기존 /api/notice-status 5분 작업이 남은 것(pending·lease 만료)을 회수함
+// - 실제 발송은 기존 sendStaffNotice(staff_notices 선점 → 중계 → 결과 기록) 그대로. 키는 outbox notice_key(case_id:rev:kind)
+// - 본문은 notice_key가 가리키는 회차(row.quote·row.info)로 만듦 — 최신 회차가 아님
+// - 결과 → 정산: accepted → accepted / 명확한 실패(failed) → failed(보드가 3회 안이면 pending) / 그 밖(unknown·held·보류) → unknown(자동 재발송 없음)
+const { outboxClaim, outboxSettle } = require('./board-rpc.js');
+const staff = require('../notification/staff-notice.js');
+
+function noticeFor(row) {
+  const info = row.info || {}, ev = info.event || {}, q = row.quote || {};
+  const items = (q.lines || []).filter((l) => !l.type || l.type === 'menu').map((l) => ({ name: l.name, servings: l.qty, unit: l.unit }));
+  const n = staff.buildNotice({
+    kind: row.kind, source: row.source === 'quick' ? 'quick' : 'chat', sessionId: row.case_id,
+    eventDate: ev.date_tbd ? '' : ev.date, time: ev.start && ev.end ? `${ev.start}~${ev.end}` : ev.start,
+    region: ev.region_label || ev.region, items, subtotal: q.subtotal,
+  });
+  return { ...n, eventKey: row.notice_key };   // staff_notices 키를 outbox 키에 묶음(같은 접수 회차 = 같은 키)
+}
+
+const resultOf = (s) => (s === 'accepted' ? 'accepted' : s === 'failed' ? 'failed' : 'unknown');
+
+/** 회수 한 번. send는 시험용 주입(기본 sendStaffNotice) → { ok, claimed, accepted, failed, unknown, stale } */
+async function sweepOutbox({ limit = 20, send = staff.sendStaffNotice } = {}) {
+  const c = await outboxClaim({ limit });
+  const out = { ok: c.ok, claimed: 0, accepted: 0, failed: 0, unknown: 0, stale: 0 };
+  if (!c.ok) return out;
+  for (const row of c.data) {
+    out.claimed++;
+    let r;
+    try { r = await send(noticeFor(row)); } catch (e) { r = { state: 'unknown', reason: 'send_threw' }; }
+    const result = resultOf(r && r.state);
+    const s = await outboxSettle({ noticeKey: row.notice_key, claimToken: row.claim_token, result, reason: r && r.reason });
+    if (!s.applied) out.stale++;   // 세대가 바뀜(다른 실행이 다시 잡음) — 보드가 무시함
+    out[result]++;
+  }
+  return out;
+}
+
+module.exports = { sweepOutbox, noticeFor, resultOf };
