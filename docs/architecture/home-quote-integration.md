@@ -1,5 +1,7 @@
 # 홈페이지·챗봇 견적 통합 개편 — 아키텍처·데이터 계약 초안·개발 계획
 
+> **대체됨(12-17)**: 최종 계획은 `home-quote-integration-plan.md`, 요구사항은 `home-quote-integration-requirements.md`. 이 문서는 협의 경과 기록으로만 둠.
+
 - 상태: 설계 초안(12-16). 12-18 상용화와 분리, 운영 반영 없음
 - 근거: 사용자 지시(12-16), 홈페이지·보드 저장소 읽기 조사(12-16), 보드 세션 협의 답(12-16)
 - 프로토타입: `docs/prototypes/home-quote/customer.html`(고객), `manager.html`(매니저)
