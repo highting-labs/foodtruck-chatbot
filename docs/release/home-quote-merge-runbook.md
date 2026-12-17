@@ -47,7 +47,7 @@
 
 ## 4-1. 세 저장소 병합 순서(보드 #295 · 챗봇 #347 · 홈페이지 #173 공동)
 1. 보드 운영 DB 마이그레이션(4장 1~9) — 보드 세션 `docs/chat-case-m1-release.md`
-2. 보드 #295 병합(`feat/chat-case-m1-integration` → main)
+2. 보드 #295 병합(`feat/chat-case-m1-integration` → main) — 병합 즉시 보드 Vercel 운영 자동 배포. 새 화면은 `chatcase_v2` 스위치(기본 꺼짐) 뒤라 직원 화면 그대로. 되돌리기는 Vercel Instant Rollback
 3. 챗봇 #347 → dev → main(운영 자동 배포, 스위치 꺼짐 — 기존 동작 유지)
 4. 홈페이지 #148 → #173 → #174 → dev → main(카페24 자동 반영, `quote_mode` 기본 board라 화면 그대로)
 5. 운영 스위치 켜기(별도 승인): 챗봇 `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS=https://foodtruckhouse.com` → 홈페이지 `quote_mode` 전환
