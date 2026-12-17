@@ -11,7 +11,8 @@
   - 보드 주도분(R2, R5, R10, R12 보드 부분): 보드 세션 문서
   - 홈페이지 주도분(R6, R7, R9 화면, R11): 홈페이지 세션 문서
   - 7장에 묶고, M0가 끝날 때 하나의 통합 계약으로 확정함
-- 보드 M0 계약: `foodtruck-board` draft PR #278 `docs/chat-case-contract.md` **v1.0(커밋 66a8b3a, 최종)**. 표·RPC 이름은 그 문서를 따름. 이 문서와 다르면 아래 "보드 계약과 맞춤" 항목대로 맞춘 것이 기준임
+- **통합 검수 기준(12-17 고정):** 챗봇 이 문서, 보드 PR #278 `0f2b11f`(GPT 요청본 `0626453`은 [시험] 이관 2줄만 추가), 홈페이지 PR #163 `69d83f0`(→ `9d70b42`는 06 M19 한 줄). Codex 통합 검수 결과 반영은 **10장**이며, 10장이 앞 장과 다르면 10장이 기준임
+- 보드 M0 계약: `foodtruck-board` draft PR #278 `docs/chat-case-contract.md` v1.0 이후 판. 표·RPC 이름은 그 문서를 따름. 이 문서와 다르면 아래 "보드 계약과 맞춤" 항목대로 맞춘 것이 기준임
 - **금지 유지:** 운영 코드 변경, main 병합, 운영 DB 변경, 실제 문자 발송, 공개 배포
 
 ## 목차
@@ -61,7 +62,7 @@
   - 주소(URL)에 넣지 않음. 서버 로그·오류 기록에 남기지 않음
 - 검증
   - `token_hash`가 같고 `revoked_at`이 없고 `expires_at`이 지나지 않았으면 통과
-  - 통과할 때마다 `last_used_at`을 갱신하고 `expires_at`을 30일 뒤로 늘림
+  - 통과할 때마다 `last_used_at`을 갱신하고, **active 자격만** `expires_at`을 30일 뒤로 늘림(draft는 발급 24시간 고정, 늘리지 않음 — 10장 C-2)
 - 폐기
   - "새로 시작"을 누르면 `POST /api/consult/revoke`로 폐기하고 브라우저 값을 지움
   - 직원이 상담을 이관·삭제할 때도 폐기함
@@ -171,7 +172,6 @@
   "options": { "bannerLeft": false, "bannerRight": false, "xbanner": 0, "stickerBundles": 0, "sector": 0, "monitor": 0 },
   "contact": { "name": "상호·담당자", "phone": "010-0000-0000" },
   "request": { "inquiry": "요청사항", "offMenu": "메뉴판 밖 요청", "note": "더 전할 말" },
-  "consent": { "version": "동의 문구 버전", "at": "2027-01-10T10:00:00+09:00" },
   "people": "손님이 고른 인원 칩 원문(계산에 안 씀)",
   "from": "basket|case|coffee|snack|set|direct"
 }
@@ -197,7 +197,7 @@
 ### 2-3-2. 보드 v1.0(690c9be) 출력 칸에 맞춰 챗봇이 보내는 것
 - revision마다 `info`(보드 §5-1a)
   - contact: 이름·전화·이메일
-  - event: 날짜·`date_tbd`(미정)·시작·종료·지역·`region_label`(접수 당시 `/api/menus` regions의 label)·주소·전기·실내외
+  - event: 날짜·`date_tbd`(미정)·시작·종료·지역·`region_label`(접수 당시 `/api/menus` regions의 label)·주소. 전기·가스는 `power`(보드 §5-1a). 실내외는 구조화 값·지문에 넣지 않음(요청사항 글로만)
   - request: 요청사항(+ 전할 말)
   - 엑셀 오른쪽 칸과 상세 화면에 씀
 - 대화 카드: `chat_logs.meta.card = {type, v, data}`(보드 §4-2a)
@@ -330,7 +330,7 @@
 
 ### 4-2. 판정 순서 (`chat_case_submit` 안, 한 거래)
 ```
-요청 도착(sid, token, client_key, expected_rev?, snapshot, hash)
+요청 도착(sid, token, client_key, expected_rev(필수), snapshot, hash)
  ├ 1. 자격 검사(1-2) ─ 실패 → 403
  ├ 2. 상담 행 생성(on conflict do nothing) 뒤 잠금(SELECT … FOR UPDATE). 동시 최초 접수도 상담 하나
  ├ 3. 같은 client_key 기록이 있음 → body_fp 같으면 저장된 결과 반환, 다르면 idempotency_conflict ── 끝
@@ -366,7 +366,7 @@
 ```
 [커밋된 outbox pending] → chat_outbox_claim(pending→claimed, lease 2분, attempts+1)
    → 같은 notice_key로 기존 staff_notice_claim → Lightsail 중계 POST(기존 구조 그대로) → SOLAPI → staff_notice_settle
-   → chat_outbox_done(notice_key)
+   → 결과 정산(보드 RPC, claim 세대 확인 — 10장 C-6): accepted→done / 명확한 실패→상한 안에서 pending / 불명→held
    ├ 2xx + 메시지 id        → sent(provider_id 기록)
    ├ 명확한 실패(failed) → 상한 3회 안에서 재발송(보드 계약). 설정 오류(번호·키)는 운영 알림
    ├ 연결 전 실패(중계 접속 불가) → 보낸 적 없음이 확실 → 재시도(상한 3회에 포함)
@@ -377,7 +377,7 @@
 - 초기에는 유효 변경마다 문자 1회. 묶음 발송은 쓰지 않음(계획서 §6-3의 "5분 묶음 제안"은 철회)
 - 링크
   - 홈페이지 매니저 상세(`?chat=<sid>`, 계획서 C8)로 연결함
-  - 홈페이지 H1이 운영에 반영되기 전에는 지금 보드 링크를 유지할지, 링크를 뺄지 사용자 결정이 필요함
+  - **사용자 결정(12-17): 통합 개편 전까지 보드 링크 유지.** H-D19 승인과 C4 v2 상세 확인 뒤 한 번에 전환. 롤백 때는 보드 링크를 먼저 복구
 - 기존 Lightsail 중계와 SOLAPI는 그대로 다시 씀. 중계 서버 코드·환경변수는 바꾸지 않음
 - 외부 발송이 정확히 한 번(exactly-once)이라고 하지 않음
   - 보장하는 것: 같은 `notice_key`로 두 번 claim되지 않음, `unknown`은 자동으로 다시 보내지 않음
@@ -393,7 +393,7 @@
 | 커밋 뒤 응답 유실 | 서버에는 접수됨 | 재전송하면 3단계에서 같은 결과를 반환함 |
 | 커밋 뒤 문자 단계 전에 함수 종료 | outbox `pending` 남음 | 회수: ① 다음 접수 요청이 오래된 pending(1분 이상)을 함께 claim, ② **예약 작업 5분마다(5-3)**, ③ 매니저 화면 "문자 확인 필요" |
 | claim 뒤 종료(sending 고착) | lease 2분이 지나면 회수 대상이 됨. 단, 중계에 보냈는지 모르면 `unknown`으로 옮김 | 4-3의 재조정 |
-| 원문 `chat_logs` 기록 실패 | 접수는 유효(원문은 감사용) | 기존 재시도·운영 알림 유지. 접수 기준은 case 거래 |
+| 원문 `chat_logs` 기록 실패 | 접수 원문 줄(`p_logs`, 거래 안)이 실패하면 거래 전체 롤백 → 접수 안 됨. 거래 밖 일반 대화 줄만 실패해도 접수 유효 | `p_logs`는 5-1 첫 줄과 같이 재전송. 일반 대화 줄은 기존 재시도·운영 알림 |
 
 ### 5-3. 밀린 문자 회수 예약 작업 (12-17 사용자 지시: 초기 5분, 비교 후 확정)
 - 요구: 5분마다 오래된 `pending`·lease 만료 `claimed`를 회수함
@@ -469,7 +469,7 @@
   - 새 표는 지우지 않음(최신 기록 유지)
   - 롤백 동안 들어온 접수는 원문 `chat_logs`에 남음 → 다시 켤 때 증분 이관으로 case에 넣음
   - 직원 상태 역동기화는 보드 SQL로 함(`chat_status`)
-  - 롤백 기간의 문자는 옛 경로(`staff_notices`)만 씀. 다시 켤 때 그 키를 outbox `legacy`로 옮김
+  - 롤백 기간의 문자는 옛 경로(`staff_notices`)만 씀. 다시 켤 때 새 outbox를 만들지 않고, 증분 이관이 그 접수 줄을 기존 발송 기록과 연결함(10장 C-7. outbox `legacy` 상태는 두지 않음)
 - 보존·삭제
   - 서버
     - 1년 보존(보드 v1.0, 사용자 D1 확정): 운영 pg_cron 매일 04:00 KST, 상담 단위로 `latest_at` 1년 기준 삭제(staff_notices 포함). 기존 `chat_logs_purge` 트리거는 살아 있는 상담의 세션을 건너뛰게 고친 뒤, cron 검증 후 없앰. 접수 없는 대화 원문은 지금처럼 `created_at` 1년
@@ -548,3 +548,90 @@
 | P1-2(선행) | 챗봇(주)·보드 | 대화도 expected_rev → p_expected_rev, stale 시 재확인 | 4-2·8장 18 | 반영 |
 | P1-3(선행) | 챗봇·홈페이지(주) | HTTPS 정규 출처만, http·www 301 선행, Origin 검사, 가림 범위(저장·모델·로그·오류·재시도·응답), 동의 시각 서버 기록·버전 검증, 처방침 문구는 E5 관문 | 1-1·1-5·2-3-3·8장 19 | 반영(HSTS·301은 홈페이지) |
 | R13 | 챗봇(주) | 문서 우선순위 지정, 요구사항에 최신 결정 표시, p_via 의미 고정(kind 기준 필터), 액션 의미·stats·엑셀 범위 | 머리말·요구사항 문서·계획 §5 | 반영 |
+
+## 10. Codex 통합 독립 검수 반영 (12-17, 기준: 챗봇 1bb2b5e·보드 0f2b11f·홈페이지 69d83f0, 판정 NO-GO·P1 11건)
+- 결과 원문: 챗봇 작업 기록(세션 보관). 아래는 계약으로 확정하는 내용이며 앞 장과 다르면 이 장이 기준임
+- 담당: (챗) 챗봇, (보) 보드, (홈) 홈페이지. 보드·홈페이지 몫은 각 계약 문서에 같은 문장으로 반영 요청함
+
+### C-1. 탭 간 첫 상담 경쟁 (Codex 1)
+- (홈) 자격 선택과 첫 `pending` 예약은 **탭 간 잠금**(Web Locks API `navigator.locks.request('fth_consult_v1')`, 없으면 localStorage 소유 표식+재조회) 안에서 저장소를 다시 읽고 처리함
+  - 잠금 안에서 이미 sid가 있으면 그 sid를 씀(start를 부르지 않음). 없을 때만 start → 저장 → 잠금 해제
+  - 늦게 온 start 응답은 저장소에 sid가 이미 있으면 버림(덮어쓰지 않음)
+- 전송·재시도는 예약한 자격과 요청 본문만 씀
+- 편집의 기준 `rev`는 **화면에 실제로 표시한 snapshot의 rev에 고정**. 다른 탭이 rev를 올리면 화면 rev를 바꾸지 않고 "다른 창에서 바뀜 — 최신 불러오기" 안내만 띄움 → 제출하면 409 `stale_rev`로 막힘
+
+### C-2. draft 경계와 거절된 첫 접수 (Codex 2)
+- draft는 발급 24시간 뒤 만료, 연장 없음. 첫 접수가 **커밋될 때만** active(30일)
+- `GET /api/consult/current?sid=…`(토큰은 헤더): 유효 draft면 `{rev:0, snapshot:null, status_for_customer:'draft'}`
+- `POST /api/consult/revoke` 본문 `{sid}`(토큰은 헤더). draft·active 모두 폐기
+- (보) **거절된 첫 접수는 상담·revision·outbox·submits를 남기지 않음**: `stale_rev`·`reprice`·`idempotency_conflict`·검사 실패는 예외(raise)로 거래를 되돌리거나, 상담 행 생성을 판정 뒤로 미룸. "상담 행만 커밋"되는 경로 없음
+
+### C-3. 대화 턴의 멱등·회차 (Codex 3)
+- 접수가 생길 수 있는 `/api/chat` 턴은 `sid`, `client_key`, `expected_rev`가 필수(누락 400 `invalid`)
+- 처리 순서: 자격 확인 → **같은 `client_key`의 커밋 결과 먼저 확인**(있으면 `body_fp` 비교 후 그대로 반환. 응답 유실 뒤 재전송은 stale이 되지 않음) → 화면 `expected_rev`와 턴 시작 `base_rev`가 같은지 확인 → 보드 행 잠금 안에서 `p_expected_rev` 재비교 → 409 `stale_rev`
+- 대화의 `body_fp` = 손님 원요청(메시지 글·sid·expected_rev·화면 상태)만. **모델 출력·서버 시각은 제외**
+- (홈) 대화 탭도 간편견적과 같은 `pending{client_key, body, sentAt}` 재시도 규칙(같은 키·같은 본문만, 10분 넘으면 손님 확인)
+
+### C-4. 요청 필드 계약 (Codex 4)
+- `quick-submit`·접수 가능한 `/api/chat` 최상위: `sid`, `client_key`, `expected_rev`, `via`, `contact_mode`(`keep`|`replace`), `consent?:{version}`, `proceed?:true`, `input`
+  - `consent`는 최상위에만(입력 예시의 `consent`는 없앰). `at`은 서버 시각
+  - 첫 접수는 `replace` 필수. `keep`에 `input.contact`가 오면 400
+- (보) 챗봇 → 보드 RPC 인자: `p_info`(§5-1a 형식), `p_consent{version, at(서버)}`, `p_proceed`, `p_expected_rev`, `p_logs`
+- (보) 동의 버전만 새로 받은 `noop`도 `chat_case_submits`(감사 기록)에 동의를 남김. revision은 만들지 않음
+- 전기·가스는 `power{elec, gas}`. 실내외는 구조화 값·지문 제외(2-3-2 수정)
+
+### C-5. 고객용 응답 투영 (Codex 5)
+- 모든 고객용 응답(성공·멱등 재응답·`stale_rev.latest`·`current`·오류)은 **공통 허용 필드 투영**으로 만듦: `sid, rev, status, quote_status, lines(qid·name·qty·unit·status·message[·price·amount]), subtotal?, vat?, total?, approx?, contact_masked, event, request, status_for_customer`
+  - 연락처 원문, 내부 `info`, `diff`, 직원 상태·메모, `notice` 세부는 넣지 않음
+- `quick-submit`은 접수 `status`와 별도로 `quote_status: ok|review|consult`. `consult`면 금액 칸 없음
+- 금액 관문(H-D21): 관문이 전체 공개를 허용하기 전에는 답 글·응답 JSON·저장 카드의 중첩 줄(`price`·`amount`)·`subtotal`·`vat`·`total` 모두 뺌. 건너뜀이면 `approx`만
+- 동의 전 가림은 대화 이력뿐 아니라 구조화 자유 입력(`request.inquiry`·`offMenu`·`note`)에도 적용
+- 카드 `meta.card` v1 보강(Codex P2): `photo.images[].src`·`menu.src`·`banner.examples[].src`는 절대 HTTPS URL. `gated`·`approx`는 `data` 최상위
+
+### C-6. 발송 정산 상태 전이 (Codex 6)
+- (보) 정산은 **현재 claim 세대**(claim 때 받은 `claim_token`/attempts)만 할 수 있음. 늦게 온 만료 작업자의 정산은 무시
+- 전이: `accepted` → `done` / 명확한 실패 → 상한 3회 안이면 `pending`(다음 회수 대상), 넘으면 `held`+운영 알림 / 발송 여부 불명 → `held`(자동 재발송 없음, SOLAPI 조회로 재조정)
+- 발송 본문은 `notice_key`(`case_id:rev:kind`)의 해당 revision snapshot으로 만듦(최신이 아님)
+- 회수는 기존 `/api/notice-status` 5분 작업에서 이 규칙으로
+- 접수 원문 줄 `p_logs`는 거래 안 필수(실패 시 롤백, 5-1 수정)
+
+### C-7. 롤백 뒤 복원 (Codex 7)
+- (보) 증분 이관은 **기존 case에도** 미반영 접수 줄을 원문 고유 ID(`chat_logs.id`)로 대조해 한 번씩 반영함(이미 있는 case를 건너뛰지 않음)
+- 옛 경로로 이미 보낸 문자는 기존 `staff_notices`와 연결하고 새 outbox를 만들지 않음
+- 홈페이지 접수 경로만 롤백할 때: 커밋된 outbox는 계속 회수(발송기는 그대로)
+- 발송기까지 롤백할 때: 진행 중 claim과 남은 pending을 대조한 뒤 한 발송기(옛 경로)에 넘김
+- 직원 링크는 H-D19 승인 + C4 v2 상세 확인까지 보드 주소. 롤백 때 보드 주소 먼저 복구(4-3 수정)
+
+### C-8. 메뉴 id 없는 줄 (Codex 8)
+- 요청 줄에 `src: "v2"|"v1_legacy"`를 둠
+  - `v2`인데 `id:null` → `not_found`(이름 매칭 후보로 보내지 않음, 손님이 메뉴 다시 선택)
+  - `v1_legacy`인 `id:null` 줄만 정확히 하나 일치하는 이름을 `legacy_matched`로 허용
+- id 있는 줄은 선택 당시 분류 `cat`을 함께 보냄 → `id_mismatch`(다른 분류) 판정에 씀
+
+### C-9. 엑셀 회차 고정 (Codex 9)
+- (보) 엑셀 RPC는 요청 회차와 최신 회차의 `quote`(금액 포함)·`info`를 대조함. 사이 회차가 모두 `proceed`이고 원본이 같을 때만 최신으로 응답, 그 밖은 409 `stale`. `fp`만으로 비교하지 않음
+- (보·홈) 가져오기 대상 줄이 정규명으로 보드 품목에 유일하게 대응하지 않으면(`qid:null`·이름 겹침) 금액 파일 생성을 차단
+- (챗) snapshot에 `menu_version`(가격 버전)을 남김
+
+### C-10. 증분 조회 (Codex 10) — 보드·홈페이지
+- 증분 응답에 삭제 표식(또는 캐시 무효화 신호), 늦은 커밋을 놓치지 않는 커서 범위(커밋 순서 기준), 범위를 벗어나거나 주기 재동기화 때 **열린 모든 목록 페이지** 재조회
+
+### C-11. 직원 확인(ack) (Codex 11) — 보드·홈페이지
+- `ack`는 직원이 본 `p_expected_rev`와 현재 `rev`가 잠금 안에서 같을 때만 `change_pending`을 끔. 다르면 409 `conflict`, 배지 유지
+
+### C-12. P2 정리
+- 통계 → 목록 이동 때 `p_include_migrated` 전달(보·홈)
+- 엑셀 M19는 `info.event.region_label`+`address`(홈 `9d70b42`에서 반영)
+- `price_changed`: 제출 요청에 미리보기 때 받은 `menu_version`을 넣음 → 서버가 현재 버전과 다르면 `price_changed:true`(미리보기는 금액이 없으므로 버전으로만 비교)
+- 기준 해시 표기는 이 문서 머리말로 통일
+
+### C-13. 시험 추가(8장에 더함)
+21. 두 탭 동시 첫 입력: 상담 1, 늦은 start 응답 무시
+22. 거절된 첫 접수(stale·reprice·검사 실패): 상담·revision·outbox 0
+23. 대화 턴 응답 유실 뒤 같은 키 재전송: 첫 결과 그대로, stale 아님
+24. 고객 응답 전수 검사: 연락처 원문·info·diff 0, 관문 전 금액 칸 0(중첩 줄·vat 포함)
+25. 정산 세대: 만료 작업자의 늦은 정산 무시, 실패 → pending(3회 상한) → held
+26. 롤백 중 기존 case 변경 → 다시 켤 때 1회 반영, 문자 중복 0
+27. `v2` id:null → not_found, `v1_legacy`만 이름 매칭
+28. 엑셀: A→B→A 사이 가격 변경 → 409, `qid:null` 줄 → 생성 차단
+29. 증분: 삭제·늦은 커밋·뒤쪽 페이지 복구 / ack 경쟁 409
