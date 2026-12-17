@@ -21,6 +21,14 @@
 - **스위치를 켜기 전 조건**: 운영 보드 DB에 `site_menus_read` 함수(보드 id·서비스 2행)가 들어가 있어야 함. 챗봇은 함수가 없으면 공개 뷰로 읽어 옛 경로는 그대로지만, 새 API의 메뉴 id가 비게 됨(`/api/menus`·간편 접수 불가).
 - 메뉴 읽기: `CHAT_LOG_KEY`로 `rpc/site_menus_read`를 먼저 부르고, 없으면 공개 `site_menus` 뷰로 읽음(공개 뷰는 #93 보안 상태 유지 — 8칸, invoker, id 없음).
 
+### 2-1. 병합 승인과 운영 배포 승인 분리 — 저장소별 현황(12-17 사용자 지시: 자동 배포 설정은 지금 바꾸지 않음)
+| 저장소 | main 병합 시 | 분리 방법(택1, 각각 사용자 승인) | 지금 판단 |
+|---|---|---|---|
+| 보드 `foodtruck-board` | Vercel Git 연동이 운영 자동 배포 | (가) `vercel.json`의 `git.deploymentEnabled.main=false`를 #295에 포함 → 병합 커밋부터 자동 배포 안 됨, 승인 뒤 수동 배포·Promote / (나) Vercel 설정 변경 | **분리 안 됨(현재)** — 새 화면은 `chatcase_v2` 꺼짐이라 병합=배포여도 직원 화면 그대로. 운영 DB를 먼저 적용해야 함 |
+| 챗봇 `foodtruck-chatbot` | 같은 구조(Vercel Git 연동 운영 자동 배포, Actions에는 시험만) | 보드와 같은 (가)·(나). (가)는 앞으로의 모든 main push가 자동 배포되지 않게 바뀌므로 평소 운영 방식 변경 | **분리 안 됨(현재)** — `HOME_QUOTE_V2` 없음이라 병합=배포여도 기존 동작 그대로(회귀 시험 근거). 되돌리기는 `vercel promote` |
+| 홈페이지 `foodtruckhouse-rhymix` | self-hosted 실행기가 SFTP로 운영 적용(`deploy.yml`) | 저장소 변수 `DEPLOY_ON_PUSH=false`(#173에 워크플로 변경 포함, 변수 설정은 승인 항목) → main push는 계획만, 적용은 수동 실행 | 변수 설정 승인 시 분리 가능 |
+- 결론: 보드·챗봇은 **"병합 = 운영 배포"를 최종 승인 항목에 명시**하고, 기능 노출은 스위치(보드 `chatcase_v2`, 챗봇 `HOME_QUOTE_V2`, 홈페이지 `quote_mode`)로 따로 승인한다. 분리를 원하면 (가)를 각 통합 PR에 넣는 것을 사용자가 결정.
+
 ## 3. 환경변수
 | 이름 | 운영 지금 | 켤 때 | 비고 |
 |---|---|---|---|
@@ -75,6 +83,8 @@ gh pr merge <릴리스PR> -R highting-labs/foodtruck-chatbot --merge
 - git: `dev`·`main`은 머지 커밋으로만 들어가므로 `git revert -m 1 <머지커밋>` PR로 되돌릴 수 있다(force push 안 함).
 
 ## 7. 사용자 승인이 남은 항목(병합 지시와 별개)
+- **병합 = 운영 배포(분리 안 됨)**: 보드 #295 main 병합과 챗봇 dev→main 병합은 즉시 운영 자동 배포(2-1). 분리하려면 2-1의 (가)·(나) 중 선택 승인
+- 홈페이지 저장소 변수 `DEPLOY_ON_PUSH=false` 설정(병합·배포 분리)
 - 운영 스위치 켜기: `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS` 운영 환경변수 추가와 재배포
 - 운영 보드 DB 마이그레이션 실행(보드 세션 순서)
 - 홈페이지 E2E용 미리보기 보호 우회 값 사용(홈페이지 시험 서버에만)
