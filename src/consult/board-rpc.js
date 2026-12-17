@@ -34,10 +34,12 @@ async function resumeCheck({ sid, tokenHash }) {
   const d = one(r.data) || {};
   return { ok: true, valid: d.valid === true, state: d.state || null, caseId: d.case_id || null };
 }
-/** 자격 폐기(draft·active 모두) → { ok }. 보드는 boolean을 돌려줌(시험 DB 확인) */
+/** 자격 폐기(draft·active 모두) → { ok(호출 성공), revoked(DB가 폐기함) }. 보드는 boolean을 돌려줌(시험 DB 확인) */
 async function resumeRevoke({ sid, tokenHash }) {
   const r = await rpc('chat_resume_revoke', { p_sid: sid, p_token_hash: tokenHash });
-  return { ok: r.ok };
+  const d = one(r.data);
+  // HTTP 성공만으로 폐기됐다고 보지 않음 — DB 결과가 true(또는 [{ok:true}])일 때만 revoked(GPT C1 검수)
+  return { ok: r.ok, revoked: r.ok && (d === true || !!(d && d.ok === true)) };
 }
 /** 상담 최신 회차(내부 원본 — 고객에게 그대로 주지 않음) → { ok, data: { rev, quote, info, status_for_customer } } */
 async function caseCurrent({ caseId }) {
