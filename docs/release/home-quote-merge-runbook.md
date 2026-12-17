@@ -16,7 +16,7 @@
 ## 2. 기능 스위치와 운영 배포 통제
 - `dev` 병합은 미리보기 배포만 만든다. **`main` 병합 = Vercel 운영 자동 배포**다(Git 연동 기본값).
 - 운영에는 `HOME_QUOTE_V2`가 없다 → 새 API(`/api/consult/*`, `/api/menus`, `/api/quote-preview`, `/api/quick-submit`)는 404, `/api/chat`의 sid 계약도 꺼짐, outbox 회수도 꺼짐(`HOME_QUOTE_OUTBOX` 없음 → V2를 따름).
-  - 스위치가 꺼진 상태에서는 새 보드 RPC를 부르지 않는다 → 보드 DB 마이그레이션 전에 챗봇이 운영에 올라가도 기존 동작 그대로.
+  - 스위치가 꺼진 상태에서는 새 보드 RPC를 부르지 않는다(메뉴 읽기 `site_menus_read` 포함 — 꺼짐이면 공개 뷰만, GPT 최종 P1-5 수정 c5d5d9e) → 보드 DB 마이그레이션 전에 챗봇이 운영에 올라가도 기존 동작 그대로.
   - 기존 회귀 시험(스위치 꺼짐) 전부 통과가 근거.
 - 운영에서 새 기능을 여는 것은 **병합과 별도 승인**: 스위치 켜기 = 아래 환경변수 추가 + 재배포.
 - **스위치를 켜기 전 조건**: 운영 보드 DB에 `site_menus_read` 함수(보드 id·서비스 2행)가 들어가 있어야 함. 챗봇은 함수가 없으면 공개 뷰로 읽어 옛 경로는 그대로지만, 새 API의 메뉴 id가 비게 됨(`/api/menus`·간편 접수 불가).
@@ -43,7 +43,7 @@
 
 ## 4. 운영 DB(보드 Supabase) — 보드 세션 확정 순서(보드 통합 PR #295)
 보드가 가장 먼저 적용한다. 되돌리기는 각 `*_down.sql`을 역순으로(시험 DB에서 거래 안 실행·롤백 확인, 기존 표 유지).
-1. `chat_case_v1` → fix1 ~ fix6 (fix6: site_menus 뷰 원복 검사·`site_menus_read`·서비스 87·88)
+1. `chat_case_v1` → fix1 ~ fix7 (fix6: site_menus 뷰 원복 검사·`site_menus_read`·서비스 87·88 / fix7: 메뉴·가격 판 `site_menus_version()`·`site_menus_read` version 칸·접수 reprice·verify_state 응답, GPT 최종 P1-1·P1-3)
 2. `outbox_v1` → fix1
 3. **챗봇** `docs/integrations/ops-alerts-outbox-stale.sql` (되돌리기 `ops-alerts-outbox-stale.rollback.sql`, 해당 행이 있으면 멈춤)
 4. `outbox_stale_v1`
@@ -60,7 +60,7 @@
 3. 챗봇 #347 → dev → main(운영 자동 배포, 스위치 꺼짐 — 기존 동작 유지)
 4. 홈페이지 #148 → #173 → #174 → dev → main(카페24 자동 반영, `quote_mode` 기본 board라 화면 그대로)
 5. 운영 스위치 켜기(별도 승인): 챗봇 `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS=https://foodtruckhouse.com` → 홈페이지 `quote_mode` 전환
-- 되돌리기: 홈페이지 `quote_mode=board`(즉시) → 챗봇 `HOME_QUOTE_V2` 제거(밀린 문자 회수만 남길 때 `HOME_QUOTE_OUTBOX=on`) → 코드 롤백(6장) → DB `*_down.sql` 역순
+- 되돌리기(서비스 전환 뒤 운영): 홈페이지 `quote_mode=board`(즉시) → 챗봇 `HOME_QUOTE_V2` 제거(밀린 문자 회수만 남길 때 `HOME_QUOTE_OUTBOX=on`) → 코드 롤백(6장) → DB는 **표를 지우지 않음**: 보드 `db/chat_case_rollback_v1.sql`(발송 멈춤 `chat_case_outbox_stop` → 역동기화). 운영 상담이 있으면 파괴적 `*_down.sql`은 첫 블록에서 멈춤(보드 P1-4)
 - 운영에서 홈페이지는 브라우저가 챗봇을 직접 부름(CORS). 홈페이지 중계(fth-api.php)는 미리보기·E2E 전용이라 운영에서는 꺼 둠
 
 ## 5. 실행 명령(사용자 "병합해" 이후)
@@ -80,7 +80,10 @@ gh pr merge <릴리스PR> -R highting-labs/foodtruck-chatbot --merge
 - 코드 롤백(운영): 병합 직전 운영 배포 `dpl_4JVS1ZT9YDafBMyxrb4zNrvZjken`(main `8031cc8`, 12-16 18:27, Ready 확인)
   `vercel promote dpl_4JVS1ZT9YDafBMyxrb4zNrvZjken --scope wjddn123kr-s-projects`
 - 기능만 끄기: `HOME_QUOTE_V2` 제거 후 재배포(코드 롤백 없이 옛 경로). 회수만 남기기: `HOME_QUOTE_OUTBOX=on`.
-- DB: 보드 세션의 백업·롤백 SQL 순서를 따른다. 챗봇 항목은 4장의 rollback SQL.
+- DB(GPT 최종 P1-4, 보드 릴리스 문서 2장·7장): 두 경우를 나눈다.
+  - 최초 설치 실패(운영 상담 0건): 각 `*_down.sql` 역순. 표를 지우는 down 4개는 `is_test=false` 상담이 있으면 시작부터 멈춤
+  - 서비스 전환 뒤 운영 롤백: 새 표·상담·회차·문자 키를 지우지 않음. 발송 멈춤(`chat_case_outbox_stop`, 발송 중이면 거절·남은 대기는 held) → 역동기화(`chat_status`) → 다시 켤 때 forward_sync로 같은 상담이 이어짐
+  - 챗봇 항목은 4장의 rollback SQL(해당 행이 있으면 멈춤).
 - git: `dev`·`main`은 머지 커밋으로만 들어가므로 `git revert -m 1 <머지커밋>` PR로 되돌릴 수 있다(force push 안 함).
 
 ## 7. 사용자 승인이 남은 항목(병합 지시와 별개)
