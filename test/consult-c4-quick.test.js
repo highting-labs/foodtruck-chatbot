@@ -251,8 +251,10 @@ test('submit: 같은 client_key 재전송은 보드 확정 금액, 다른 본문
   assert.equal(retry.status, 200);
   assert.equal(retry.body.rev, 1);
   assert.deepEqual(retry.body.snapshot, first.body.snapshot);
-  assert.equal(board.submissions()[0].p_body_fp, board.submissions()[1].p_body_fp);
-  assert.equal(board.submissions()[0].p_fp, board.submissions()[1].p_fp);
+  assert.equal(retry.body.replay, true);
+  assert.equal(board.submissions().length, 1);   // 재전송은 접수 전에 보드 replay로 처음 결과를 돌려줌(GPT 최종 P1-2)
+  const replayCall = board.calls.find(({ name }) => name === 'chat_case_replay');
+  assert.equal(replayCall.a.p_body_fp, board.submissions()[0].p_body_fp);
   const different = body();
   different.input.event.end = '15:45';
   assert.equal((await call(submit, different)).body.code, 'idempotency_conflict');
@@ -303,7 +305,8 @@ test('호출 한도: 미리보기는 IP, 제출은 IP가 달라도 같은 sid로
   for (let i = 1; i <= 5; i++) assert.equal((await call(submit, body(), fromIp(`192.0.2.${i}`))).status, 200);
   const r = await call(submit, body(), fromIp('192.0.2.6'));
   assert.deepEqual([r.status, r.body.code, r.body.retry_after], [429, 'rate_limited', 60]);
-  assert.equal(board.submissions().length, 5);
+  assert.equal(board.submissions().length, 1);   // 같은 요청 재전송 4건은 보드 replay로(접수 0)
+  assert.equal(board.calls.filter(({ name }) => name === 'chat_case_replay').length, 4);
 });
 
 test('문자 발송 실패가 접수를 되돌리거나 outbox를 정산하지 않음', async (t) => {
@@ -403,4 +406,97 @@ test('간편견적 지문 = 대화 접수가 같은 견적으로 다시 계산�
   const { optionsOf } = require('../src/consult/chat-submit.js');
   const lines = (a.p_quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type));
   assert.equal(semanticFp({ items: lines, options: optionsOf(a.p_quote) }, a.p_info), a.p_fp);
+});
+
+test('재전송 순서(GPT 최종 P1-2): 커밋 뒤 메뉴가 판매 종료되고 가격이 바뀌고 날짜가 지나도 같은 요청은 메뉴·날짜 검증 전에 처음 결과', async () => {
+  const dated = body({ input: input({ contact: { name: '시험 담당', phone: PHONE }, event: { date: '2099-01-10', start: '11:15', end: '14:45', region: '198', loc: '확정', address: '시험 장소' } }) });
+  const first = await call(submit, dated);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.status, 'created');
+  // 메뉴 판매 종료 + 가격 변경
+  catalog = { ...catalog, version: 'menu-v9', menus: catalog.menus.map((m) => (m.id === 1 ? { ...m, active: false, price: 9999 } : m)) };
+  // 같은 요청 재전송은 그대로 처음 결과(회차·견적), 접수 호출 없음
+  const retry = await call(submit, dated);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.replay, true);
+  assert.equal(retry.body.status, 'created');
+  assert.equal(retry.body.rev, 1);
+  assert.deepEqual(retry.body.snapshot, first.body.snapshot);
+  assert.equal(retry.body.price_changed, undefined);
+  // 날짜가 지난 뒤(서버 시계를 행사일 뒤로) 재전송도 같음
+  const RealDate = Date, LATER = new RealDate('2099-02-01T00:00:00Z').getTime();
+  global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [LATER])); } static now() { return LATER; } };
+  try {
+    const late = await call(submit, dated);
+    assert.equal(late.status, 200);
+    assert.equal(late.body.rev, 1);
+    // 대조: 같은 시점의 새 요청(다른 키)은 지난 날짜로 검증에서 거절됨
+    const fresh = await call(submit, { ...dated, client_key: 'test-key-0099', expected_rev: 1, contact_mode: 'keep', consent: undefined,
+      input: input({ event: dated.input.event }) });
+    assert.equal(fresh.status, 400);
+  } finally { global.Date = RealDate; }
+  assert.equal(board.submissions().length, 1);
+  // 같은 키에 다른 본문은 검증 전에 충돌
+  const other = structuredClone(dated); other.input.items[0].qty = 300;
+  assert.equal((await call(submit, other)).body.code, 'idempotency_conflict');
+});
+
+test('가격 판 재검증(GPT 최종 P1-1): reprice면 메뉴를 다시 읽어 새 가격으로 같은 client_key 재제출, 두 번째도 reprice면 409 price_changed', async () => {
+  const inner = board.fn;
+  let reprices = 1, seenVersions = [];
+  rpc.setRpc(async (name, a) => {
+    if (name === 'chat_case_submit') {
+      seenVersions.push([a.p_menu_version, a.p_price_version, a.p_quote.lines?.[0]?.price]);
+      if (reprices > 0) { reprices--; return { ok: true, data: { error: 'reprice', version: 'menu-v2' } }; }   // 거절은 기록을 남기지 않음(보드 계약)
+    }
+    return inner(name, a);
+  });
+  let loads = 0;
+  preview.setMenuSource(async (opts) => {
+    loads++;
+    return opts?.fresh ? { ...catalog, version: 'menu-v2', menus: catalog.menus.map((m) => ({ ...m, price: m.price + 100 })) } : catalog;
+  });
+  const r = await call(submit, body());
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, 'created');
+  assert.equal(loads, 2);   // 처음 + 거절 뒤 새로 읽음(캐시 건너뜀)
+  assert.deepEqual(seenVersions.map((v) => v.slice(0, 2)), [['menu-v1', 'menu-v1'], ['menu-v2', 'menu-v2']]);
+  assert.equal(seenVersions[1][2], 4421);   // 새 가격으로 다시 계산
+  assert.equal(board.submissions().length, 1);
+  assert.equal(board.submissions()[0].p_client_key, 'test-key-0001');
+  // 두 번 연속 판이 바뀌면 손님에게 확인 요청
+  reprices = 2; seenVersions = [];
+  const again = await call(submit, body({ client_key: 'test-key-0002', expected_rev: 1, contact_mode: 'keep', consent: undefined, input: input({ request: { note: '변경' } }) }));
+  assert.deepEqual([again.status, again.body.code], [409, 'price_changed']);
+  assert.equal(seenVersions.length, 2);
+});
+
+test('판(version)이 없는 메뉴(공개 뷰·사본)로는 새 경로 접수를 하지 않음(GPT 최종 P1-1)', async () => {
+  preview.setMenuSource(async () => { const { version, ...rest } = catalog; return rest; });
+  const r = await call(submit, body());
+  assert.deepEqual([r.status, r.body.code], [503, 'menu_unavailable']);
+  assert.equal(board.submissions().length, 0);
+});
+
+test('보드 금액 판정(GPT 최종 P1-3): mismatch면 고객 응답에 금액 없음·문자는 견적 확인 필요, verified면 금액', async (t) => {
+  const original = staff.sendStaffNotice, mode = process.env.STAFF_NOTIFY;
+  t.after(() => { staff.sendStaffNotice = original; process.env.STAFF_NOTIFY = mode; });
+  process.env.STAFF_NOTIFY = 'sms';
+  const sent = [];
+  staff.sendStaffNotice = async (n) => { sent.push(n); return { state: 'accepted' }; };
+  const inner = board.fn;
+  let verdict = { verify_state: 'mismatch', verify_reason: ['line_amount'] };
+  rpc.setRpc(async (name, a) => {
+    const r = await inner(name, a);
+    return name === 'chat_case_submit' && r.data?.ok ? { ...r, data: { ...r.data, ...verdict } } : r;
+  });
+  const bad = await call(submit, body());
+  assert.equal(bad.status, 200);
+  assert.doesNotMatch(JSON.stringify(bad.body.snapshot), /"(price|amount|subtotal|vat|total)"/);
+  assert.match(sent[0].text, /견적 확인 필요/);
+  verdict = { verify_state: 'verified', verify_reason: [] };
+  const good = await call(submit, body({ client_key: 'test-key-0002', expected_rev: 1, contact_mode: 'keep', consent: undefined, input: input({ request: { note: '변경' } }) }));
+  assert.equal(good.body.status, 'changed');
+  assert.match(JSON.stringify(good.body.snapshot), /"subtotal"/);
+  assert.doesNotMatch(sent[1].text, /견적 확인 필요/);
 });

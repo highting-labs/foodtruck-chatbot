@@ -546,6 +546,8 @@ async function mainTurn(req, res, turn, store) {
       // 새 계약 턴에서 서버가 접수(진행 요청 등)를 했는데 모델 답이 비었거나 보정으로 모두 빠진 경우(모델 submit_lead가 아니라 '전달했어요' 문장이 지워짐):
       // 빈 답을 보내면 손님 화면에 아무 글이 없고 상담 기록 답 행(meta.case)도 남지 않음(홈페이지 E2E 1b4f0dab·810bcc54) → 접수 결과에 맞는 서버 문장
       if (store && store.out && store.out.ok && !String(reply || '').trim()) reply = CASE_REPLY[store.out.status]?.[english ? 'en' : 'ko'] || CASE_REPLY.noop[english ? 'en' : 'ko'];
+      // 판이 바뀌어 서버가 새 가격으로 다시 계산해 접수한 턴(GPT 최종 P1-1): 모델 답의 금액은 옛 가격일 수 있으니 카드 금액을 보라고 덧붙임
+      if (store && store.out && store.out.ok && store.out.repriced) reply = String(reply || '').trim() + (english ? '\n\nThe menu prices were just updated, so we re-calculated and submitted with the latest prices. Please check the amounts in the quote card.' : '\n\n메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산해 접수했어요. 금액은 견적 카드에서 확인해 주세요.');
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게

@@ -66,7 +66,8 @@ const statusOf = (q) => (['ok', 'review', 'consult'].includes(q && q.quote_statu
 function quoteCard(q, { gate = 'ask', preview = true } = {}) {
   if (!q || !Array.isArray(q.lines) || !q.lines.length) return null;
   const st = statusOf(q);
-  if (st === 'consult' && gate === 'open') gate = 'consult';
+  const mismatch = (q.verify || q.verify_state) === 'mismatch';   // 보드 재검증 불일치: 금액 없이(GPT 최종 P1-3)
+  if ((st === 'consult' || mismatch) && gate === 'open') gate = 'consult';
   const open = gate === 'open';
   const data = { lines: gateLines(q.lines, open), preview: preview !== false };
   if (st) data.quote_status = st;
@@ -78,7 +79,7 @@ function quoteCard(q, { gate = 'ask', preview = true } = {}) {
   // C2 snapshot은 verify_state를 씀 → 카드 data.verify로(같은 값)
   const verify = q.verify || q.verify_state;
   if (verify) data.verify = text(verify, 20);
-  return card('quote', st === 'consult' ? data : gateTop(data, gate, num(q.subtotal)));
+  return card('quote', st === 'consult' || mismatch ? data : gateTop(data, gate, num(q.subtotal)));
 }
 
 /** 비교 견적 카드. 접수 snapshot을 바꾸지 않음. options = [{label, lines, subtotal}] */

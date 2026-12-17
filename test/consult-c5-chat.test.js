@@ -94,7 +94,7 @@ const { submitChatCase, pickedDrinks } = require('../src/consult/chat-submit.js'
 const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
 const SEVEN = CLASSIC_DRINKS.slice(0, 7);
 const CALC = { status: 'ok', subtotal: 3000, items: [{ name: '베이직세트(커피음료 7종)', servings: 3, unitPrice: 1000, amount: 3000 }] };
-const MENU = { menus: [{ id: 3, name: '베이직세트(커피음료 7종)', price: 1000, cat: '커피음료', spec: '잔' }] };
+const MENU = { version: 'menu-test-v1', menus: [{ id: 3, name: '베이직세트(커피음료 7종)', price: 1000, cat: '커피음료', spec: '잔' }] };
 const cred = { sid: SID, tokenHash: hashToken(TOKEN) };
 const turnOf = (extra) => ({ cred, sid: SID, clientKey: 'ck-c5-sub-0001', expectedRev: 0, via: 'home_chat', contactMode: 'replace', consent: { version: CONSENT_VERSION }, proceed: false,
   contact: { name: '[시험]', phone: '010-0000-0130' }, state: 'draft', caseId: null, ...extra });
@@ -174,4 +174,56 @@ test('카드: 접수 견적이면 고른 음료(choices)를 줄에 싣고 관문
   assert.ok(!/"(price|amount|subtotal)"/.test(JSON.stringify(ask)));
   const { validCard } = require('../src/consult/card.js');
   assert.strictEqual(validCard({ ...ask[0], data: { ...ask[0].data, lines: [{ ...ask[0].data.lines[0], choices: [1] }] } }), null, '문자열 아닌 음료는 거절');
+});
+
+test('대화 접수 판 재검증(GPT 최종 P1-1): reprice면 메뉴 다시 읽고 마지막 계산을 새 가격으로 다시 해 같은 키로 재제출, 두 번째도 reprice면 409, 판 없으면 503', async () => {
+  const cs = require('../src/consult/chat-submit.js');
+  const saved = { ...cs.deps };
+  const NEW_MENU = { version: 'menu-test-v2', menus: [{ id: 3, name: '베이직세트(커피음료 7종)', price: 1100, cat: '커피음료', spec: '잔' }] };
+  let reloads = 0, recalcInput = null;
+  cs.deps.reload = async () => { reloads++; return NEW_MENU; };
+  cs.deps.recalc = async (input) => { recalcInput = input; return { status: 'ok', subtotal: 3300, items: [{ name: '베이직세트(커피음료 7종)', servings: 3, unitPrice: 1100, amount: 3300 }] }; };
+  let reprices = 1;
+  const b = board((name) => {
+    if (name !== 'chat_case_submit') return { ok: false };
+    if (reprices > 0) { reprices--; return { ok: true, data: { error: 'reprice', version: 'menu-test-v2' } }; }
+    return { ok: true, data: { ok: true, result: 'new', case_id: SID, rev: 1, notice_key: `${SID}:1:new`, verify_state: 'verified', verify_reason: [] } };
+  });
+  try {
+    const calc = { ...CALC, _input: { items: [{ name: '베이직세트(커피음료 7종)', servings: 3 }] } };
+    const out = await submitChatCase({ turn: turnOf(), input: {}, calcs: [calc], menuData: MENU, messages: MSGS });
+    assert.deepStrictEqual([out.ok, out.status, out.repriced], [true, 'created', true]);
+    const subs = b.calls.filter((c) => c.name === 'chat_case_submit').map((c) => c.args);
+    assert.strictEqual(subs.length, 2);
+    assert.deepStrictEqual(subs.map((a) => [a.p_menu_version, a.p_client_key]), [['menu-test-v1', 'ck-c5-sub-0001'], ['menu-test-v2', 'ck-c5-sub-0001']]);
+    assert.strictEqual(subs[1].p_quote.subtotal, 3300);   // 새 가격으로 다시 계산한 견적
+    assert.strictEqual(reloads, 1);
+    assert.deepStrictEqual(recalcInput.userTexts, [MSGS[0].content]);
+    assert.strictEqual(cs.caseFields(out).price_changed, true);
+    reprices = 2;
+    const twice = await submitChatCase({ turn: turnOf({ clientKey: 'ck-c5-sub-0002' }), input: {}, calcs: [calc], menuData: MENU, messages: MSGS });
+    assert.deepStrictEqual(twice, { error: { status: 409, code: 'price_changed' } });
+    const n = b.calls.length;
+    const noVersion = await submitChatCase({ turn: turnOf({ clientKey: 'ck-c5-sub-0003' }), input: {}, calcs: [calc], menuData: { menus: MENU.menus }, messages: MSGS });
+    assert.deepStrictEqual(noVersion, { error: { status: 503, code: 'menu_unavailable' } });
+    assert.strictEqual(b.calls.length, n);   // 보드 접수 안 함
+  } finally { b.done(); Object.assign(cs.deps, saved); }
+});
+
+test('대화 접수 금액 판정(GPT 최종 P1-3): 보드 mismatch면 응답·카드에 금액 없음, 문자는 견적 확인 필요', async (t) => {
+  const staff = require('../src/notification/staff-notice.js');
+  const original = staff.sendStaffNotice, mode = process.env.STAFF_NOTIFY;
+  t.after(() => { staff.sendStaffNotice = original; process.env.STAFF_NOTIFY = mode; });
+  process.env.STAFF_NOTIFY = 'sms';
+  const sent = [];
+  staff.sendStaffNotice = async (n) => { sent.push(n); return { state: 'accepted' }; };
+  const b = board((name) => (name === 'chat_case_submit' ? { ok: true, data: { ok: true, result: 'new', case_id: SID, rev: 1, notice_key: `${SID}:1:new`, verify_state: 'mismatch', verify_reason: ['total'] } } : { ok: false }));
+  try {
+    const out = await submitChatCase({ turn: turnOf(), input: {}, calcs: [CALC], menuData: MENU, messages: MSGS });
+    assert.strictEqual(out.quote.verify_state, 'mismatch');
+    assert.doesNotMatch(JSON.stringify(out.snapshot), /"(price|amount|subtotal|vat|total)"/);
+    const { quoteCard } = require('../src/consult/card.js');
+    assert.doesNotMatch(JSON.stringify(quoteCard(out.quote, { gate: 'open', preview: false })), /"(price|amount|subtotal|vat|total)"/);
+    assert.match(sent[0].text, /견적 확인 필요/);
+  } finally { b.done(); }
 });

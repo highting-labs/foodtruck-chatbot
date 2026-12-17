@@ -17,6 +17,14 @@ const { proceedIntent } = require('../chat/lead-marks.js');
 const { CLASSIC_DRINKS } = require('../knowledge/knowledge.js');
 const { EMAIL_SRC } = require('../inquiry/contact.js');
 const EMAIL = new RegExp(`^${EMAIL_SRC}$`);
+// 판이 바뀌어 보드가 거절(reprice)했을 때 메뉴를 다시 읽고 마지막 계산을 새 가격으로 다시 함(GPT 최종 P1-1). 시험에서 바꿔 끼울 수 있게 묶음
+const deps = {
+  reload: () => require('../menu/menu-source.js').getMenuData({ fresh: true }),
+  recalc: (input) => require('../quote/quote-engine.js').calculateQuote(input),
+};
+const VERDICTS = ['verified', 'unverified', 'mismatch'];
+const verdictOf = (d) => ({ verify_state: VERDICTS.includes(d && d.verify_state) ? d.verify_state : 'unverified',
+  verify_reason: Array.isArray(d && d.verify_reason) ? d.verify_reason : [] });
 
 const RESULT = new Map([['new', 'created'], ['change', 'changed'], ['proceed', 'proceeded'], ['noop', 'noop']]);
 const NOTICE_STATES = ['accepted', 'failed', 'unknown', 'held', 'off'];
@@ -139,27 +147,47 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
     if (!contact || !(contact.phone || contact.email) || (turn.state !== 'active' && !turn.consent)) return { need: 'contact' };
 
     const userTexts = (messages || []).filter((m) => m && m.role === 'user').map((m) => String(m.content || ''));
-    const quote = chatQuote(calcs, menuData, input.drinkChoice, previous && previous.quote, userTexts);
     const info = chatInfo(input, contact, previous && previous.info);
     const lastUser = [...(messages || [])].reverse().find((m) => m && m.role === 'user');
     const proceed = turn.proceed || proceedIntent(lastUser ? String(lastUser.content) : '');
-    // body_fp는 입구에서 가림·모델 처리 전에 고정한 값(turn.bodyFp). 손님 글은 보드 p_logs로만(회차 log_ids 연결) — 같은 턴 logChat은 손님 줄을 빼고 답만 남김(중복 제거, 보드 합의)
-    const r = await caseSubmit({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp || turnFp(turn, messages, state), expectedRev: turn.expectedRev,
-      kind: 'chat', via: turn.via, quote, info, fp: semanticFp({ items: (quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type)), options: optionsOf(quote) }, info),
-      consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed,
-      logs: [{ role: 'user', content: maskFreeText(String((lastUser && lastUser.content) || '').trim()) || '(내용 없음)', meta: { rk: turn.clientKey } }] });
-    if (!r.ok) return { error: { status: 503, code: 'store_unavailable' } };
-    const d = r.data;
+    let quote, d, repriced = false;
+    for (let attempt = 0; ; attempt++) {
+      // 보드 판(version)이 없는 메뉴(공개 뷰·사본)로는 새 경로 접수를 하지 않음(GPT 최종 P1-1)
+      if (!menuData || typeof menuData.version !== 'string' || !menuData.version) return { error: { status: 503, code: 'menu_unavailable' } };
+      quote = chatQuote(calcs, menuData, input.drinkChoice, previous && previous.quote, userTexts);
+      // body_fp는 입구에서 가림·모델 처리 전에 고정한 값(turn.bodyFp). 손님 글은 보드 p_logs로만(회차 log_ids 연결) — 같은 턴 logChat은 손님 줄을 빼고 답만 남김(중복 제거, 보드 합의)
+      const r = await caseSubmit({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp || turnFp(turn, messages, state), expectedRev: turn.expectedRev,
+        kind: 'chat', via: turn.via, quote, info, fp: semanticFp({ items: (quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type)), options: optionsOf(quote) }, info),
+        consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed,
+        logs: [{ role: 'user', content: maskFreeText(String((lastUser && lastUser.content) || '').trim()) || '(내용 없음)', meta: { rk: turn.clientKey } }] });
+      if (!r.ok) return { error: { status: 503, code: 'store_unavailable' } };
+      d = r.data;
+      if (!d || d.error !== 'reprice') break;
+      if (attempt >= 1) return { error: { status: 409, code: 'price_changed' } };
+      // 새 판으로 다시 읽고 이번 턴 마지막 계산을 같은 조건으로 다시(서버 계산만 — 모델을 다시 부르지 않음). 다시 계산이 안 되면 손님에게 확인 요청
+      menuData = await deps.reload();
+      const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
+      if (last) {
+        const again = last._input ? await deps.recalc({ ...last._input, userTexts }) : null;
+        if (!again || again.status !== 'ok') return { error: { status: 409, code: 'price_changed' } };
+        calcs = [Object.assign({}, again, { _input: last._input })];
+      }
+      repriced = true;
+    }
     if (!d || !d.ok) return { error: boardError(d) };
     if (!RESULT.has(d.result) || !Number.isInteger(d.rev)) return { error: { status: 503, code: 'store_unavailable' } };
+    // 보드가 확정한 금액 판정을 응답·카드·문자에 그대로(GPT 최종 P1-3)
+    const verdict = verdictOf(d);
+    quote = { ...quote, ...verdict };
 
     let committed = { quote, info };
     if (d.replay || d.result === 'noop' || d.result === 'proceed') {
       const cur = await caseCurrent({ caseId });
       committed = cur.ok && cur.data && cur.data.rev === d.rev ? cur.data : null;
+      if (committed && !d.replay && committed.quote) committed = { ...committed, quote: { ...committed.quote, ...verdict } };
     }
     const notice_state = await immediateNotice(d, committed);
-    return { ok: true, replay: !!d.replay, status: RESULT.get(d.result), rev: d.rev, quote_status: committed ? committed.quote.quote_status ?? null : null,
+    return { ok: true, replay: !!d.replay, ...(repriced ? { repriced: true } : {}), status: RESULT.get(d.result), rev: d.rev, quote_status: committed ? committed.quote.quote_status ?? null : null,
       notice_state, snapshot: committed ? publicView(committed.quote, committed.info, { gate: 'open' }) : null, quote: committed ? committed.quote : null };
   } catch {
     return { error: { status: 503, code: 'store_unavailable' } };
@@ -204,11 +232,11 @@ function coordinator(store) {
 /** 응답 칸(홈페이지 계약). 원본 견적·연락처는 넣지 않음(가린 투영만) */
 function caseFields(out) {
   if (!out) return {};
-  if (out.ok) return { rev: out.rev, status: out.status, ...(out.replay ? { replay: true } : {}), quote_status: out.quote_status, notice_state: out.notice_state,
+  if (out.ok) return { rev: out.rev, status: out.status, ...(out.replay ? { replay: true } : {}), ...(out.repriced ? { price_changed: true } : {}), quote_status: out.quote_status, notice_state: out.notice_state,
     ...(out.snapshot ? { snapshot: out.snapshot, contact_masked: out.snapshot.contact_masked } : {}) };
   if (out.need) return { need_contact: true };
   if (out.held) return { held: true };
   return {};
 }
 
-module.exports = { caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
+module.exports = { deps, caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };

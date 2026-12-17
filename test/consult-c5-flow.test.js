@@ -20,6 +20,7 @@ const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + ++tid, 
 const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2027-03-05', startTime: '11:00', powerAvailable: true };
 const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직세트 200잔', region: '강남구', eventDate: '2027-03-05', drinkChoice: SEVEN.join(', ') };
 
+const MENU_ROWS = require('../src/menu/menu-snapshot.json').rows.map((r, i) => ({ ...r, id: r.id ?? 5000 + i, version: 'menu-test-v1' }));
 // 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
 function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false, noop = false } = {}) {
   const b = { state, rev, quote, info, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
@@ -46,6 +47,7 @@ function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submit
       return { ok: true, result, rev: b.rev, case_id: 'case-1', notice_key: notice };
     }
     if (name === 'chat_log_add') { if (logFail) return null; b.logs.push(a); return { ok: true }; }
+    if (name === 'site_menus_read') return MENU_ROWS;   // 보드 판(version)이 붙은 메뉴(GPT 최종 P1-1)
     return null;
   };
   return b;
@@ -275,7 +277,7 @@ test('동시 접수: 같은 턴에 접수 호출 두 개가 동시에 와도 보
     const body = consentTurn({ client_key: 'ck-flow-concurrent' });
     const t = readTurn({ method: 'POST', headers: { origin: ORIGIN, ...H }, body }).turn;
     Object.assign(t, { state: 'draft', caseId: null, bodyFp: 'fp-concurrent' });
-    const store = { turn: t, calcs: [], menuData: {}, messages: body.messages, out: null };
+    const store = { turn: t, calcs: [], menuData: { version: 'menu-test-v1' }, messages: body.messages, out: null };
     store.submit = coordinator(store);
     const p = Promise.all([store.submit(LEAD, {}), store.submit(LEAD, {})]);
     await new Promise((r) => setImmediate(r)); release();

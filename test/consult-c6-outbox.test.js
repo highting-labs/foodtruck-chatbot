@@ -106,7 +106,7 @@ test('회수 뒤 밀린·보류 건수를 붙임(보드 chat_outbox_stale), 이�
 });
 
 test('문자 본문: 커피 세트·음료·일반 메뉴를 모두 넣고 출장비·옵션 줄은 뺌(GPT #341 P1)', () => {
-  const r = row(1, { quote: { quote_status: 'ok', subtotal: 2000, lines: [
+  const r = row(1, { quote: { quote_status: 'ok', amount_state: 'final', verify_state: 'verified', subtotal: 2000, lines: [
     { qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', type: 'set' },
     { qid: 90, name: '아이스티', qty: 50, unit: '잔', type: 'drink' },
     { qid: 207, name: '미니붕어빵(4ea)', qty: 100, unit: '인분', type: 'menu' },
@@ -119,9 +119,18 @@ test('문자 본문: 커피 세트·음료·일반 메뉴를 모두 넣고 출�
 });
 
 test('review·consult·부분 합계면 확정 금액처럼 쓰지 않고 견적 확인 필요', () => {
-  for (const q of [{ quote_status: 'review' }, { quote_status: 'consult' }, { quote_status: 'ok', amount_state: 'partial' }, {}]) {
+  for (const q of [{ quote_status: 'review' }, { quote_status: 'consult' }, { quote_status: 'ok', amount_state: 'partial' }, {},
+    // 보드 재검증 전·불일치(GPT 최종 P1-3): ok·final이어도 verified가 아니면 금액 없이
+    { quote_status: 'ok', amount_state: 'final' }, { quote_status: 'ok', amount_state: 'final', verify_state: 'unverified' },
+    { quote_status: 'ok', amount_state: 'final', verify_state: 'mismatch' }]) {
     const n = noticeFor(row(1, { quote: { ...q, subtotal: 2000, lines: [{ name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', type: 'set' }] } }));
     assert.match(n.text, /※ 견적 확인 필요\n\n보드 상담 바로가기/);
     assert.strictEqual(n.vars['#{금액}'], '확인 필요');
   }
+});
+
+test('보드 verified 회차만 문자에 금액(GPT 최종 P1-3)', () => {
+  const n = noticeFor(row(1, { quote: { quote_status: 'ok', amount_state: 'final', verify_state: 'verified', subtotal: 2000, lines: [{ name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', type: 'set' }] } }));
+  assert.doesNotMatch(n.text, /견적 확인 필요/);
+  assert.notStrictEqual(n.vars['#{금액}'], '확인 필요');
 });

@@ -19,7 +19,7 @@ const EMAIL = new RegExp(`^${EMAIL_SRC}$`);
 
 let loadMenus = getMenuData;
 function setMenuSource(fn) { loadMenus = fn || getMenuData; }
-const getQuickMenuData = () => loadMenus();
+const getQuickMenuData = (opts) => loadMenus(opts);
 
 function readBody(body) {
   if (typeof body === 'string') {

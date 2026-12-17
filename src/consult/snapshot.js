@@ -266,7 +266,8 @@ function publicView(snapshot, info, { gate = 'ask' } = {}) {
     return consult || subtotal == null ? {} : { approx: `대략 ${roughAmount({ subtotal })[0] / 10000}만 원(확정 전)` };
   }
   const open = gate === 'open';
-  const showMoney = open && !consult;
+  // 보드 재검증이 금액 불일치(mismatch)로 본 회차는 확정 금액처럼 보이지 않게 금액 칸을 내보내지 않음(GPT 최종 P1-3)
+  const showMoney = open && !consult && quote.verify_state !== 'mismatch';
   const { contact, event, request } = buildInfo(info || {});
   const safeText = (fields) => Object.fromEntries(Object.entries(fields).map(([key, value]) =>
     [key, typeof value === 'string' ? maskFreeText(value) : value]));

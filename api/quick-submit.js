@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const { guard, send, fail, readCredential } = require('../src/consult/http.js');
 const { resumeCheck, caseCurrent, caseSubmit, caseReplay } = require('../src/consult/board-rpc.js');
 const { buildInfo, semanticFp, publicView, maskFreeText } = require('../src/consult/snapshot.js');
+const { stableJson } = require('../src/consult/catalog.js');
 const { noticeFor } = require('../src/consult/outbox.js');
 const staff = require('../src/notification/staff-notice.js');
 const { checkRate, LIMITS } = require('../src/utils/rate-limit.js');
@@ -95,35 +96,62 @@ async function handler(req, res) {
     if (!sidRate.ok) return fail(res, 429, 'rate_limited', { retry_after: 60 });
 
     const caseId = resume.caseId || sid;
-    const data = await getQuickMenuData();
-    const parsed = readQuickInput(raw, data, received.getTime());
-    if (parsed.fields.length) return invalid(res, parsed.fields);
+    // 요청 지문은 화면이 보낸 원래 요청으로 고정(GPT 최종 P1-2): 메뉴·가격·날짜 해석이 바뀌어도 같은 요청이면 같은 지문
+    const bodyFp = createHash('sha256').update(stableJson({ sid, expected_rev, via, contact_mode, consent: consent?.version ?? null, proceed, input: body.input })).digest('hex');
+    // 이미 커밋된 같은 요청(응답 유실 뒤 재전송)은 메뉴·날짜 검증보다 먼저 처음 결과를 돌려줌 — 그 사이 메뉴·가격·날짜가 바뀌어도 400이 아님
+    if (resume.state === 'active') {
+      const rp = await caseReplay({ ...cred, caseId, clientKey: client_key, bodyFp });
+      if (!rp.ok) return unavailable(res);
+      if (rp.error === 'auth') return fail(res, 403, 'resume_invalid');
+      if (rp.error) return invalid(res, []);
+      if (rp.found && !rp.match) return fail(res, 409, 'idempotency_conflict');
+      if (rp.found) {
+        if (!RESULT.has(rp.result) || !Number.isInteger(rp.rev)) return unavailable(res);
+        let saved = rp.quote ? { quote: rp.quote, info: rp.info } : null, latestRev = null;
+        const current = await caseCurrent({ caseId });
+        if (current.ok && current.data) { latestRev = current.data.rev; if (!saved && current.data.rev === rp.rev) saved = current.data; }
+        const price_changed = typeof menu_version === 'string' && saved?.quote?.menu_version != null && menu_version !== saved.quote.menu_version;
+        return send(res, 200, { ok: true, status: RESULT.get(rp.result), sid, rev: rp.rev,
+          quote_status: saved?.quote?.quote_status ?? null, snapshot: project(saved?.quote, saved?.info), notice_state: rp.notice_state || 'unknown',
+          replay: true, ...(latestRev != null && latestRev !== rp.rev ? { latest_rev: latestRev } : {}), ...(price_changed ? { price_changed: true } : {}) });
+      }
+    }
     let previous = null;
     if (resume.state === 'active') {
       const current = await caseCurrent({ caseId });
       if (!current.ok || !current.data) return unavailable(res);
       previous = current.data;
     }
-    const info = buildInfo({ ...parsed.input, event: { ...parsed.input.event, region_label: parsed.regionLabel },
-      contact: contact || previous?.info?.contact });
-    if (contact_mode === 'keep' && !info.contact.phone) return invalid(res, [{ field: 'contact_mode', reason: 'replace_required' }]);
-
-    const normalized = { sid, expected_rev, via, contact_mode, consent: consent?.version ?? null, proceed,
-      input: contact ? { ...parsed.input, contact } : parsed.input };
-    const bodyFp = createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
-    const items = parsed.picks.map(({ line, row, choices }, i) => {
-      const mismatchedCategory = line.status === 'id_mismatch' && row;
-      return { id: mismatchedCategory ? null : line.id, name: line.name, qty: line.qty,
-        cat: mismatchedCategory ? parsed.input.items[i].cat : row?.cat ?? row?.category ?? parsed.input.items[i].cat, choices };
-    });
-    const quote = quickSnapshot(parsed, data, calculateQuick(parsed, data, received.getTime()));
-    const r = await caseSubmit({ ...cred, caseId, clientKey: client_key, bodyFp, expectedRev: expected_rev, via, quote, info,
-      fp: semanticFp({ items, options: parsed.input.options }, info), consent: consent ? { version: consent.version, at: received.toISOString() } : null,
-      proceed, logs: logsFor(parsed, client_key) });
-    if (!r.ok) return unavailable(res);
-    const result = r.data;
+    // 보드 판(version)으로 계산 → 접수. 그 사이 보드 메뉴·가격이 바뀌어 reprice면 메뉴를 다시 읽어 한 번만 다시 계산·제출(GPT 최종 P1-1)
+    let data = await getQuickMenuData(), parsed, info, quote, result;
+    for (let attempt = 0; ; attempt++) {
+      if (typeof data.version !== 'string' || !data.version) return fail(res, 503, 'menu_unavailable');   // 공개 뷰·사본(판 없음)으로는 새 경로 접수 안 함
+      parsed = readQuickInput(raw, data, received.getTime());
+      if (parsed.fields.length) return invalid(res, parsed.fields);
+      info = buildInfo({ ...parsed.input, event: { ...parsed.input.event, region_label: parsed.regionLabel },
+        contact: contact || previous?.info?.contact });
+      if (contact_mode === 'keep' && !info.contact.phone) return invalid(res, [{ field: 'contact_mode', reason: 'replace_required' }]);
+      const items = parsed.picks.map(({ line, row, choices }, i) => {
+        const mismatchedCategory = line.status === 'id_mismatch' && row;
+        return { id: mismatchedCategory ? null : line.id, name: line.name, qty: line.qty,
+          cat: mismatchedCategory ? parsed.input.items[i].cat : row?.cat ?? row?.category ?? parsed.input.items[i].cat, choices };
+      });
+      quote = quickSnapshot(parsed, data, calculateQuick(parsed, data, received.getTime()));
+      const r = await caseSubmit({ ...cred, caseId, clientKey: client_key, bodyFp, expectedRev: expected_rev, via, quote, info,
+        fp: semanticFp({ items, options: parsed.input.options }, info), consent: consent ? { version: consent.version, at: received.toISOString() } : null,
+        proceed, logs: logsFor(parsed, client_key) });
+      if (!r.ok) return unavailable(res);
+      result = r.data;
+      if (result?.error !== 'reprice') break;
+      if (attempt >= 1) return fail(res, 409, 'price_changed');   // 다시 계산해도 판이 또 바뀜 — 손님에게 새로 확인 요청
+      data = await getQuickMenuData({ fresh: true });
+    }
     if (!result?.ok) return submissionError(res, result);
     if (!RESULT.has(result.result) || !Number.isInteger(result.rev)) return unavailable(res);
+    // 보드가 확정한 금액 판정(verified/unverified/mismatch)을 응답·카드·문자에 그대로(GPT 최종 P1-3). 칸이 없으면 확정으로 보지 않음
+    const verdict = { verify_state: ['verified', 'unverified', 'mismatch'].includes(result.verify_state) ? result.verify_state : 'unverified',
+      verify_reason: Array.isArray(result.verify_reason) ? result.verify_reason : [] };
+    quote = { ...quote, ...verdict };
 
     let committed = { quote, info }, replayNotice = null;
     if (result.replay) {
@@ -138,10 +166,10 @@ async function handler(req, res) {
         if (rp.ok && rp.found && rp.match && rp.rev === result.rev && rp.quote) { committed = { quote: rp.quote, info: rp.info }; replayNotice = rp.notice_state || null; }
       }
     } else if (result.result === 'noop' || result.result === 'proceed') {
-      committed = previous?.rev === expected_rev ? previous : null;
+      committed = previous?.rev === expected_rev ? { ...previous, quote: previous.quote && { ...previous.quote, ...verdict } } : null;
     }
     const notice_state = replayNotice || await immediateNotice(result, committed);
-    const comparedVersion = result.replay ? committed?.quote?.menu_version : quote.menu_version;
+    const comparedVersion = result.replay ? committed?.quote?.menu_version : quote.menu_version;   // 화면이 본 판과 접수한 판이 다르면 알림
     const price_changed = typeof menu_version === 'string' && comparedVersion != null && menu_version !== comparedVersion;
     return send(res, 200, { ok: true, status: RESULT.get(result.result), sid, rev: result.rev,
       quote_status: committed?.quote?.quote_status ?? null, snapshot: project(committed?.quote, committed?.info), notice_state,
