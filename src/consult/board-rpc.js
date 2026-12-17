@@ -60,4 +60,13 @@ async function outboxSettle({ noticeKey, claimToken, result, reason }) {
   return { ok: r.ok, applied: r.ok && (d === true || !!(d && d.applied === true)) };
 }
 
-module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, outboxClaim, outboxSettle };
+/** 밀린 문자 경보용 집계(보드 B3) → { ok, pendingOld, claimedOld, held } */
+async function outboxStale() {
+  const r = await rpc('chat_outbox_stale', {});
+  const d = one(r.data);
+  if (!r.ok || !d) return { ok: false };
+  const n = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  return { ok: true, pendingOld: n(d.pending_old), claimedOld: n(d.claimed_old), held: n(d.held) };
+}
+
+module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, outboxClaim, outboxSettle, outboxStale };

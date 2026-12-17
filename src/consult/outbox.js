@@ -3,7 +3,7 @@
 // - 실제 발송은 기존 sendStaffNotice(staff_notices 선점 → 중계 → 결과 기록) 그대로. 키는 outbox notice_key(case_id:rev:kind)
 // - 본문은 notice_key가 가리키는 회차(row.quote·row.info)로 만듦 — 최신 회차가 아님
 // - 결과 → 정산: accepted → accepted / 명확한 실패(failed) → failed(보드가 3회 안이면 pending) / 그 밖(unknown·held·보류) → unknown(자동 재발송 없음)
-const { outboxClaim, outboxSettle } = require('./board-rpc.js');
+const { outboxClaim, outboxSettle, outboxStale } = require('./board-rpc.js');
 const staff = require('../notification/staff-notice.js');
 
 function noticeFor(row) {
@@ -33,6 +33,9 @@ async function sweepOutbox({ limit = 20, send = staff.sendStaffNotice } = {}) {
     if (!s.applied) out.stale++;   // 세대가 바뀜(다른 실행이 다시 잡음) — 보드가 무시함
     out[result]++;
   }
+  // 회수 뒤에도 오래 남은 것·보류(held) 건수 — 응답(Vercel 로그)에 건수만. 개발자 문자 경보 연결은 보드 ops_alerts 종류 추가 뒤(C8)
+  const st = await outboxStale().catch(() => ({ ok: false }));
+  if (st.ok) out.stale_rows = { pending_old: st.pendingOld, claimed_old: st.claimedOld, held: st.held };
   return out;
 }
 

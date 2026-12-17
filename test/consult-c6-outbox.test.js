@@ -97,3 +97,10 @@ test('보드 정산 응답이 boolean이어도 반영 여부를 맞게 읽음(�
     finally { rpc.setRpc(prev); }
   }
 });
+
+test('회수 뒤 밀린·보류 건수를 붙임(보드 chat_outbox_stale), 이상한 값은 0', async () => {
+  const prev = rpc.setRpc(async (name) => (name === 'chat_outbox_claim' ? { ok: true, data: [] }
+    : name === 'chat_outbox_stale' ? { ok: true, data: [{ pending_old: 2, claimed_old: -1, held: 'x' }] } : { ok: false }));
+  try { assert.deepStrictEqual((await sweepOutbox()).stale_rows, { pending_old: 2, claimed_old: 0, held: 0 }); }
+  finally { rpc.setRpc(prev); }
+});
