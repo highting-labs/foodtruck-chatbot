@@ -122,7 +122,7 @@
 |---|---|---|---|---|
 | `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌 — 보드에 묶음 칸이 없어 챗봇이 이름에서 "(Nea)"를 뺀 값으로 만들고 표시용으로만 씀. 가격·검증은 늘 개별 id. 세트는 `pick_count`(M1 확정, 15종+는 null)), `version` | 없음. 가격·최소 수량 숫자 없음 |
 | `POST /api/quote-preview` | 없음 | `input`(2-3) | `lines:[{id, name, status, qty, unit, message}]`, `calc:{subtotal, rows}`, `status: ok/review/consult`, `menu_version` | 없음 |
-| `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_key, expected_rev?, via, input}` | `{status: created/changed/duplicate, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
+| `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_key, expected_rev?, via, input}` | `{status: created/changed/proceeded/noop, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
 | `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
 | `POST /api/consult/revoke` | sid+token | — | `{ok}` | 자격 폐기 |
 | `POST /api/chat` (기존) | 이어갈 때 sid+token | 기존 본문 + `sid` | 기존 + 접수가 생기면 `rev`, 첫 접수면 `token` | 대화 접수 때 같은 `chat_case_submit` |
@@ -142,7 +142,8 @@
   "power": { "elec": "yes|no|unknown", "gas": "yes|no|unknown" },
   "options": { "bannerLeft": false, "bannerRight": false, "xbanner": 0, "stickerBundles": 0, "sector": 0, "monitor": 0 },
   "contact": { "name": "상호·담당자", "phone": "010-0000-0000" },
-  "request": { "inquiry": "요청사항", "offMenu": "메뉴판 밖 요청" },
+  "request": { "inquiry": "요청사항", "offMenu": "메뉴판 밖 요청", "note": "더 전할 말" },
+  "consent": { "version": "동의 문구 버전", "at": "2027-01-10T10:00:00+09:00" },
   "people": "손님이 고른 인원 칩 원문(계산에 안 씀)",
   "from": "basket|case|coffee|snack|set|direct"
 }
@@ -153,6 +154,17 @@
   - 가스: `yes` / `no` / `unknown`(화면 문구 "미정"). 계산에는 쓰지 않고 담당자 확인용
   - 지금 간편견적은 본 제출에 날짜가 없고 접수 뒤 "추가 정보(extra)"에서만 받음 → 새 계약에서 본 입력으로 옮김
   - 미정 → 날짜 확정으로 바뀌면 유효 변경(fp에 포함)
+
+### 2-3-1. 홈페이지 M0(02 §7) 질문에 대한 답 (12-17)
+| # | 질문 | 계약 |
+|---|---|---|
+| 1 | 더 전할 말 | `request.note`(1000자) 추가, 의미 지문에 포함 |
+| 2 | 개인정보 동의 | `consent{version, at}`를 revision에 저장, 지문에는 넣지 않음. 홈페이지 새 화면은 필수 체크. **직접 접속 챗봇 화면에도 같은 필수 동의를 두는 것을 권장**(지금 간편견적에는 동의 칸이 없음 → 사용자 결정 C-D1) |
+| 3 | `/api/menus` 내용 | `unit`(보드 `spec`), `group`(표시용 EA 묶음), `pick_count`(M1 보드 칸 전까지는 챗봇 기존 규칙: 실속 2·간편 4·베이직 7·클래식 15종+는 null). 가격·최소 수량 숫자 없음. 최소 수량은 미리보기 `below_min` 문구로만 |
+| 4 | 출장 지역 목록 | `/api/menus` 응답에 `regions:[{key, label}]` 추가. 보드 `quote_menus`의 출장비 행 이름에서 만듦(금액 없음). `index.html`의 하드코딩 10개도 C6에서 이것으로 바꿈 |
+| 5 | 스냅샷 옵션·요금 줄 | snapshot `lines`의 모든 줄(메뉴·출장비·기타비용·현수막 서비스 포함)에 `qid`와 `quote_menus` 정규명을 넣음. 지금 `menu-source` `build()`는 출장비·기타비용 행의 id를 버리므로 C3에서 보존함. 보드에 행이 없는 계산 줄이 남으면 `qid:null` + `type`(`service` 등)으로 표시하고 보드 import `_unknown` 0 기준은 보드와 맞춤 |
+| 6 | 부가세 반올림 | snapshot `vat = Math.round(subtotal × 0.1)`(원 단위 반올림), `total = subtotal + vat`. 지금 `quote-calc.js`는 반올림 없이 곱하기만 함(메뉴 단가가 10원 단위라 실제 차이는 거의 없음) → C2에서 snapshot 쪽만 반올림 값을 씀. 엑셀 H29도 `ROUND(H28*0.1,0)` 권장 |
+| 7 | 진행 재요청 status | `proceeded`. 나머지는 `created` / `changed` / `noop`(같은 내용·진행 재요청 무효) |
 
 ### 2-4. 줄별 판정 `lines[].status`
 | status | 뜻 | 계산 | 화면 |
@@ -244,7 +256,7 @@
  ├ 2. 상담 행 생성(on conflict do nothing) 뒤 잠금(SELECT … FOR UPDATE). 동시 최초 접수도 상담 하나
  ├ 3. 같은 client_key 기록이 있음 → body_fp 같으면 저장된 결과 반환, 다르면 idempotency_conflict ── 끝
  ├ 4. expected_rev가 있고 현재 rev와 다름 → 409 stale_rev(최신 snapshot 동봉)   ── 끝
- ├ 5. fp == latest_fp → duplicate/noop(rev 그대로, 문자 없음)                  ── 끝
+ ├ 5. fp == latest_fp → noop(rev 그대로, 문자 없음)                  ── 끝
  │    (단, 완료·진행 안 함 상태의 진행 재요청은 내용이 같아도 rev+1(직전 견적을 복사한 proceed 회차) + 재활성화 + outbox kind=proceed — 보드 v1.0 §2-4)
  │    (신규·변경 요청 상태의 진행 재요청과 is_test 상담의 재요청은 noop. 변경과 재요청이 함께 오면 change 하나)
  ├ 5-1. 메뉴·가격 버전이 지금과 다르면 reprice → 챗봇이 다시 계산해 같은 거래로 재제출
