@@ -1,5 +1,6 @@
 // 홈페이지 간편견적 입력과 메뉴 줄 판정(M0 §2-3·§2-4). 금액은 서버 메뉴판과 공용 계산기에서만 온다.
 const { catalogVersion } = require('./catalog.js');
+const { checkChoices } = require('./set-choices.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { calc, phoneProblem } = require('../quote/quote-calc.js');
 const { FRESH_MS } = require('../quote/quick-verify.js');
@@ -13,7 +14,6 @@ const int = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
 const catOf = (m) => m.cat ?? m.category;
 const validId = (id) => Number.isSafeInteger(id) && id > 0;
 const FEE_CATS = ['출장비', '기타비용', '부대', '서비스'];
-const CHOICES = new Map([['실속세트(커피음료 2종)', 2], ['간편세트(커피음료 4종)', 4], ['베이직세트(커피음료 7종)', 7]]);
 const REVIEW = new Set(['inactive', 'id_mismatch', 'not_found', 'below_min']);
 const EMAIL = new RegExp(`^${EMAIL_SRC}$`);
 
@@ -129,8 +129,8 @@ function readQuickInput(raw, data, now = Date.now()) {
       else if (row.active === false) status = 'inactive';
       else {
         const min = Math.max(50, row.min || 0, data.cats?.find((c) => c.cat === catOf(row))?.min || 0);
-        const pickCount = row.pick_count === undefined ? CHOICES.get(row.name) : row.pick_count;
-        if (Number.isSafeInteger(pickCount) && choices.length !== pickCount) add(`${field}.choices`, 'pick_count');
+        const bad = checkChoices(row, choices);   // 커피세트 음료 정책(12-17): 중복·목록 밖·개수 불일치·기본 구성 세트에 선택
+        if (bad) add(`${field}.choices`, bad);
         if (qty < min) { status = 'below_min'; message = `최소 수량은 ${min}입니다.`; }
         else if (!idLookup) status = 'legacy_matched';
         else status = name && name !== text(row.name) ? 'renamed' : 'ok';
