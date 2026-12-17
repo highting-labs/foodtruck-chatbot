@@ -72,3 +72,25 @@ test('API: 스위치 켜짐 → 200, 사본 메뉴로도 동작, 가격 없음',
   assert.ok(out.body.menus.length > 0 && out.body.regions.length > 0);
   assert.ok(out.body.menus.every((m) => !('price' in m)));
 });
+
+test('pick_count: 보드 구조화 값(숫자·명시적 null) 우선, 없으면 이름 규칙', () => {
+  const v = menusView({ menus: [
+    { id: 1, name: '실속세트(커피음료 2종)', cat: '커피음료', pick_count: 3 },
+    { id: 4, name: '클래식세트(커피음료 15종+)', cat: '커피음료', pick_count: null },
+    { id: 2, name: '간편세트(커피음료 4종)', cat: '커피음료' },
+    { id: 3, name: '베이직세트(커피음료 7종)', cat: '커피음료', pick_count: 'x' },
+  ] });
+  assert.deepStrictEqual(v.menus.map((m) => m.pick_count), [3, null, 4, 7]);
+});
+
+test('로더: 최소 주문 금액 맞춤 행 id를 feeIds.minFill로 보존', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [
+    { id: 211, category: '기타비용', name: '최소 주문 금액 맞춤', spec: '식', unit_price: 1, type: 'fee' },
+    { id: 198, category: '출장비', name: '서울·경기남부', spec: '대', unit_price: 2 },
+  ] }));
+  delete require.cache[require.resolve('../src/menu/menu-source.js')];
+  const d = await require('../src/menu/menu-source.js').getMenuData();
+  assert.strictEqual(d.feeIds.minFill, 211);
+  assert.strictEqual(d.travelIds['서울·경기남부'], 198);
+  delete require.cache[require.resolve('../src/menu/menu-source.js')];
+});
