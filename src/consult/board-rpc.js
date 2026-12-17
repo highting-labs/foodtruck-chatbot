@@ -45,4 +45,17 @@ async function caseCurrent({ caseId }) {
   return { ok: r.ok, data: r.ok ? one(r.data) : null };
 }
 
-module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent };
+/** 밀린 문자 회수: pending·lease 만료 claimed를 잡음(보드 §6-2, 10장 C-6) → rows [{notice_key, case_id, rev, kind, claim_token, source, quote, info}] */
+async function outboxClaim({ limit = 20 } = {}) {
+  const r = await rpc('chat_outbox_claim', { p_limit: limit });
+  return { ok: r.ok && Array.isArray(r.data), data: Array.isArray(r.data) ? r.data : [] };
+}
+/** 발송 결과 정산 — 지금 claim 세대(claim_token)만 받음. result: accepted | failed | unknown → 보드가 done / pending(3회 안)·held / held로 전이 */
+async function outboxSettle({ noticeKey, claimToken, result, reason }) {
+  const r = await rpc('chat_outbox_settle', { p_notice_key: noticeKey, p_claim_token: claimToken, p_result: result, p_reason: reason || null });
+  const d = one(r.data);
+  // 보드 시험 DB 확인: boolean을 돌려줌. 행 모양 [{applied}]도 받음
+  return { ok: r.ok, applied: r.ok && (d === true || !!(d && d.applied === true)) };
+}
+
+module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, outboxClaim, outboxSettle };
