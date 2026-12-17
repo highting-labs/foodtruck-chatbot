@@ -5,9 +5,11 @@ const { guard, send, fail, readCredential } = require('../../src/consult/http.js
 const { resumeCheck, caseCurrent } = require('../../src/consult/board-rpc.js');
 
 let projector = null;
+// 투영 모듈(C2)이 아직 없거나 투영이 실패하면 null — 500 대신 503으로 답하고 원본을 내보내지 않음(GPT C1 검수)
 function project(row) {
-  const fn = projector || require('../../src/consult/snapshot.js').publicView;
-  return fn(row.quote, row.info, { gate: 'open' });
+  let fn = projector;
+  if (!fn) { try { fn = require('../../src/consult/snapshot.js').publicView; } catch (e) { return null; } }
+  try { return fn(row.quote, row.info, { gate: 'open' }) || null; } catch (e) { return null; }
 }
 
 async function handler(req, res) {
@@ -20,7 +22,9 @@ async function handler(req, res) {
   if (c.state === 'draft') return send(res, 200, { ok: true, sid: cred.sid, rev: 0, snapshot: null, status_for_customer: 'draft' });
   const cur = await caseCurrent({ caseId: c.caseId || cred.sid });
   if (!cur.ok || !cur.data) return fail(res, 503, 'store_unavailable');
-  return send(res, 200, { ok: true, sid: cred.sid, rev: cur.data.rev, snapshot: project(cur.data), status_for_customer: cur.data.status_for_customer || 'received' });
+  const snapshot = project(cur.data);
+  if (!snapshot) return fail(res, 503, 'store_unavailable');
+  return send(res, 200, { ok: true, sid: cred.sid, rev: cur.data.rev, snapshot, status_for_customer: cur.data.status_for_customer || 'received' });
 }
 handler.setProjector = (fn) => { projector = fn; };
 module.exports = handler;

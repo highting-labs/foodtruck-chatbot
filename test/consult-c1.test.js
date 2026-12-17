@@ -164,3 +164,28 @@ test('보드가 발급을 거절하면(error exists) 자격을 주지 않음', a
   try { const r = await call(start, { method: 'POST', headers: ORIGIN }); assert.strictEqual(r.status, 503); assert.strictEqual(r.body.token, undefined); }
   finally { rpc.setRpc(prev); }
 });
+
+test('current: 투영 모듈이 없거나 실패하면 500이 아니라 503, 원본 안 나감(GPT C1 검수)', async () => {
+  const b = mockBoard(); const prev = rpc.setRpc(b.fn);
+  current.setProjector(() => { throw new Error('snapshot 모듈 없음'); });
+  try {
+    const s = (await call(start, { method: 'POST', headers: ORIGIN })).body;
+    b.resume.get(hashToken(s.token)).state = 'active';
+    b.cases.set(s.sid, { rev: 1, quote: { total: 880000 }, info: { contact: { phone: '010-0000-0102' } }, status_for_customer: 'received' });
+    const r = await call(current, { headers: { 'x-consult-token': s.token }, query: { sid: s.sid } });
+    assert.strictEqual(r.status, 503); assert.strictEqual(r.body.code, 'store_unavailable');
+    assert.ok(!JSON.stringify(r.body).includes('010-0000-0102'));
+  } finally { rpc.setRpc(prev); current.setProjector(null); }
+});
+
+test('revoke: DB가 폐기 안 했다고 답하면(false·[{ok:false}]) 성공으로 치지 않음(GPT C1 검수)', async () => {
+  for (const data of [false, [{ ok: false }]]) {
+    const b = mockBoard();
+    const prev = rpc.setRpc(async (name, a) => (name === 'chat_resume_revoke' ? { ok: true, data } : b.fn(name, a)));
+    try {
+      const s = (await call(start, { method: 'POST', headers: ORIGIN })).body;
+      const r = await call(revoke, { method: 'POST', headers: { ...ORIGIN, 'x-consult-token': s.token }, body: { sid: s.sid } });
+      assert.strictEqual(r.status, 403); assert.strictEqual(r.body.code, 'resume_invalid');
+    } finally { rpc.setRpc(prev); }
+  }
+});
