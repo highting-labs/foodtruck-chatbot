@@ -75,3 +75,41 @@ test('현수막 카드·저장 전 검사', () => {
   assert.ok(c.validCard(k));
   for (const bad of [null, { type: 'x', v: 1, data: {} }, { type: 'quote', v: 2, data: {} }, { type: 'quote', v: 1 }]) assert.strictEqual(c.validCard(bad), null);
 });
+
+test('consult 견적은 관문이 열려도 금액 없음(C2 투영과 같게)', () => {
+  const k = c.quoteCard({ ...q, quote_status: 'consult' }, { gate: 'open' });
+  for (const n of MONEY) assert.ok(!JSON.stringify(k).includes(n), n);
+  assert.strictEqual(k.data.quote_status, 'consult');
+  assert.ok(c.validCard(k));
+});
+
+test('비교 카드: 옵션마다 상태 반영(consult 옵션만 금액 없음), range approx는 options[i]', () => {
+  const opts = [{ label: 'A안', lines: q.lines, subtotal: 950000, quote_status: 'ok' }, { label: 'B안', lines: q.lines, subtotal: 800000, quote_status: 'consult' }];
+  const k = c.compareCard(opts, { gate: 'open' });
+  assert.strictEqual(k.data.options[0].subtotal, 950000);
+  assert.ok(!JSON.stringify(k.data.options[1]).match(/800000|"price"|"amount"/));
+  const r = c.compareCard(opts, { gate: 'range' });
+  assert.match(r.data.options[0].approx, /만 원/); assert.ok(!('approx' in r.data));
+  assert.ok(c.validCard(k) && c.validCard(r));
+});
+
+test('verify_state(C2) → data.verify', () => {
+  assert.strictEqual(c.quoteCard({ ...q, verify_state: 'verified' }, { gate: 'open' }).data.verify, 'verified');
+});
+
+test('validCard: 손으로 만든 잘못된 카드는 거절(중첩 URL·관문 닫힌 금액·모르는 칸·byte 크기)', () => {
+  const good = c.quoteCard(q, { gate: 'ask' });
+  assert.ok(c.validCard(good));
+  const bad = [
+    { type: 'photo', v: 1, data: { images: [{ src: 'https://evil.example/a.jpg' }] } },
+    { type: 'photo', v: 1, data: { images: [{ src: '/images/cases/wrap-01-chat.jpg' }] } },   // 상대 경로는 저장 안 함(절대 HTTPS만)
+    { type: 'quote', v: 1, data: { lines: [{ name: 'x', qty: 1, price: 4000 }], gated: 'ask' } },
+    { type: 'quote', v: 1, data: { lines: [{ name: 'x' }], subtotal: 1, approx: '대략 1만 원(확정 전)' } },
+    { type: 'quote', v: 1, data: { lines: [{ name: 'x', html: '<b>' }] } },
+    { type: 'quote', v: 1, data: { lines: [], quote_status: 'consult', total: 5 } },
+    { type: 'menu', v: 1, data: { board: 'snack', src: 'https://evil.example/menu-snack-chat.jpg' } },
+    { type: 'compare', v: 1, data: { options: [{ label: 'a', lines: [{ name: 'x', price: 1 }] }, { label: 'b', lines: [] }], gated: 'ask' } },
+    { type: 'quote', v: 1, data: { lines: Array.from({ length: 40 }, () => ({ name: '가'.repeat(80), qty: 1 })) } },   // 글자 수는 작아도 UTF-8 8KB 넘음
+  ];
+  bad.forEach((b, i) => assert.strictEqual(c.validCard(b), null, String(i)));
+});

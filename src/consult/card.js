@@ -59,25 +59,36 @@ function gateTop(data, gate, subtotal) {
 }
 
 /** 견적 카드. q = snapshot 모양 {lines, subtotal, vat, total, verify?}. preview:true면 접수 견적이 아님 */
+// 견적 상태: C2 snapshot quote_status(ok|review|consult). consult는 관문이 열려도 금액 없음(C2 publicView와 같게, GPT #343)
+const statusOf = (q) => (['ok', 'review', 'consult'].includes(q && q.quote_status) ? q.quote_status : null);
 function quoteCard(q, { gate = 'ask', preview = true } = {}) {
   if (!q || !Array.isArray(q.lines) || !q.lines.length) return null;
+  const st = statusOf(q);
+  if (st === 'consult' && gate === 'open') gate = 'consult';
   const open = gate === 'open';
   const data = { lines: gateLines(q.lines, open), preview: preview !== false };
+  if (st) data.quote_status = st;
   if (open) {
     data.subtotal = num(q.subtotal);
     data.vat = Number.isFinite(q.vat) ? q.vat : Number.isFinite(q.subtotal) ? Math.round(q.subtotal * 0.1) : null;
     data.total = Number.isFinite(q.total) ? q.total : data.subtotal != null && data.vat != null ? data.subtotal + data.vat : null;
   }
-  if (q.verify) data.verify = text(q.verify, 20);
-  return card('quote', gateTop(data, gate, num(q.subtotal)));
+  // C2 snapshot은 verify_state를 씀 → 카드 data.verify로(같은 값)
+  const verify = q.verify || q.verify_state;
+  if (verify) data.verify = text(verify, 20);
+  return card('quote', st === 'consult' ? data : gateTop(data, gate, num(q.subtotal)));
 }
 
 /** 비교 견적 카드. 접수 snapshot을 바꾸지 않음. options = [{label, lines, subtotal}] */
 function compareCard(options, { gate = 'ask' } = {}) {
   const open = gate === 'open';
   const opts = (Array.isArray(options) ? options : []).filter((o) => o && Array.isArray(o.lines) && o.lines.length).slice(0, 4).map((o) => {
-    const x = { label: text(o.label, 30), lines: gateLines(o.lines, open) };
+    const consult = statusOf(o) === 'consult';   // 옵션마다 상태를 따로 봄
+    const x = { label: text(o.label, 30), lines: gateLines(o.lines, open && !consult) };
+    if (statusOf(o)) x.quote_status = statusOf(o);
+    if (consult) return x;
     if (open) x.subtotal = num(o.subtotal);
+    // range의 대략 금액은 옵션마다 options[i].approx(홈페이지 렌더러와 맞춘 위치)
     else if (gate === 'range' && Number.isFinite(o.subtotal) && o.subtotal > 0) x.approx = `대략 ${roughAmount({ subtotal: o.subtotal })[0] / 10000}만 원(확정 전)`;
     return x;
   });
@@ -87,12 +98,43 @@ function compareCard(options, { gate = 'ask' } = {}) {
   return card('compare', data);
 }
 
-/** 저장 전 검사: v1 모양이 아니면 null(기록은 카드 없이 남김) */
+/** 저장 전 검사(신뢰 경계): 타입별 허용 칸만, 이미지 URL은 absSrc를 다시 통과, 관문이 닫힌 카드에 금액 칸 없음, UTF-8 8KB 이하.
+ * 하나라도 어긋나면 null(기록은 카드 없이 남김) — 생성기 밖에서 만든 값도 여기서 걸러짐(GPT #343) */
+const MONEY_KEYS = ['price', 'amount', 'subtotal', 'vat', 'total'];
+const ALLOWED = {
+  photo: ['images'], menu: ['board', 'label', 'src'], banner: ['examples', 'picked'],
+  quote: ['lines', 'preview', 'quote_status', 'subtotal', 'vat', 'total', 'verify', 'gated', 'approx'],
+  compare: ['options', 'gated'],
+};
+const LINE_KEYS = ['qid', 'name', 'qty', 'unit', 'price', 'amount'];
+const OPTION_KEYS = ['label', 'lines', 'quote_status', 'subtotal', 'approx'];
+const only = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
+const urlOk = (u) => typeof u === 'string' && absSrc(u) === u;
+const hasMoney = (o) => MONEY_KEYS.some((k) => o && o[k] !== undefined);
+function linesOk(lines, moneyAllowed) {
+  return Array.isArray(lines) && lines.length <= 40 && lines.every((l) => only(l, LINE_KEYS) && (moneyAllowed || !hasMoney(l))
+    && ['price', 'amount', 'qty'].every((k) => l[k] == null || Number.isFinite(l[k])));
+}
 function validCard(c) {
-  if (!c || typeof c !== 'object' || !TYPES.includes(c.type) || c.v !== V || !c.data || typeof c.data !== 'object') return null;
-  const s = JSON.stringify(c);
-  if (s.length > 8000) return null;
-  return c;
+  if (!only(c, ['type', 'v', 'data']) || !TYPES.includes(c.type) || c.v !== V || !only(c.data, ALLOWED[c.type])) return null;
+  const d = c.data;
+  if (d.gated !== undefined && d.gated !== 'ask') return null;
+  if (d.approx !== undefined && typeof d.approx !== 'string') return null;
+  let ok;
+  if (c.type === 'photo') ok = Array.isArray(d.images) && d.images.length > 0 && d.images.every((i) => only(i, ['src', 'alt']) && urlOk(i.src));
+  else if (c.type === 'menu') ok = Object.prototype.hasOwnProperty.call(MENU_BOARDS, d.board) && urlOk(d.src);
+  else if (c.type === 'banner') ok = Array.isArray(d.examples) && d.examples.length > 0 && d.examples.every((e) => only(e, ['src']) && urlOk(e.src))
+    && (d.picked === undefined || only(d.picked, ['left', 'right']));
+  else if (c.type === 'quote') {
+    const money = !d.gated && d.approx === undefined && d.quote_status !== 'consult';
+    ok = linesOk(d.lines, money) && (money || !hasMoney(d));
+  } else {
+    const money = !d.gated;
+    ok = Array.isArray(d.options) && d.options.length >= 2 && d.options.every((o) => only(o, OPTION_KEYS)
+      && linesOk(o.lines, money && o.quote_status !== 'consult' && o.approx === undefined) && ((money && o.quote_status !== 'consult') || !hasMoney(o)));
+  }
+  if (!ok) return null;
+  return Buffer.byteLength(JSON.stringify(c), 'utf8') <= 8000 ? c : null;
 }
 
 module.exports = { V, MENU_BOARDS, absSrc, photoCard, menuCard, bannerCard, quoteCard, compareCard, validCard };
