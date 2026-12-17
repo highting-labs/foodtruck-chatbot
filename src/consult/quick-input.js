@@ -1,5 +1,5 @@
 // 홈페이지 간편견적 입력과 메뉴 줄 판정(M0 §2-3·§2-4). 금액은 서버 메뉴판과 공용 계산기에서만 온다.
-const { createHash } = require('node:crypto');
+const { catalogVersion } = require('./catalog.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { calc, phoneProblem } = require('../quote/quote-calc.js');
 const { FRESH_MS } = require('../quote/quick-verify.js');
@@ -167,10 +167,8 @@ function toQuickCalc({ input, regionLabel, picks }) {
 }
 
 function menuVersion(data) {
-  // C3 /api/menus의 판과 같은 입력·형식을 사용한다.
-  const rows = (data.menus || []).map((m) => [m.id, m.name, m.price]).concat(
-    Object.entries(data.travel || {}).map(([k, v]) => ['t', k, v]), Object.entries(data.fees || {}).map(([k, v]) => ['f', k, v]));
-  return data.version ?? data.menu_version ?? createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
+  // GET /api/menus·snapshot과 같은 함수 하나(src/consult/catalog.js) — 통합 미리보기 연결 시험에서 판이 어긋난 것을 고침
+  return data.version ?? data.menu_version ?? catalogVersion(data);
 }
 
 function calculateQuick(parsed, data, now = Date.now()) {
