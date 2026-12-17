@@ -18,22 +18,8 @@ const unique = (rows, match) => {
   return hits.length === 1 ? hits[0] : null;
 };
 
-function sortedKeys(value) {
-  if (Array.isArray(value)) return value.map(sortedKeys);
-  if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortedKeys(value[key])]));
-}
-
-const stableJson = (value) => JSON.stringify(sortedKeys(value));
+const { catalogVersion, stableJson } = require('./catalog.js');   // 판 계산은 /api/menus와 같은 함수(GPT #342 P1)
 const sha256 = (value) => createHash('sha256').update(stableJson(value)).digest('hex');
-
-function catalogVersion({ menus, rows, travel, fees }) {
-  const entries = [...list(rows), ...list(menus)].map((row) => stableJson({
-    id: idOf(row), name: row.name, category: category(row), unit: row.spec ?? row.unit,
-    price: row.unit_price ?? row.price, type: row.type, active: row.active,
-  })).sort();
-  return sha256({ entries, travel, fees });
-}
 
 function menuMatch(item, rows) {
   const suppliedId = item.id ?? item.qid;
@@ -78,12 +64,15 @@ function feeQuantity(amount, unitPrice) {
 // opts.items = M0 입력 줄, opts.options = M0 옵션. rows는 ID를 포함해 호출자가 읽어 둔 보드 행이다.
 function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
   const rows = list(menuData.rows);
+  // 실제 로더(getMenuData)에는 rows가 없고 menus[].id·travelIds·feeIds가 있음 — 둘 다 받음(GPT #342 P1)
   const menus = [
     ...rows.filter((row) => MENU_TYPES.includes(row.type) && !['출장비', '기타비용', '부대', '서비스'].includes(category(row))),
     ...list(menuData.menus).filter((row) => !rows.some((raw) => raw.name === row.name && category(raw) === category(row))),
   ];
   const lines = [];
   function add(type, row, name, qty, unit, price, amount, choices = [], status) {
+    // 검토 대상 줄(판매 종료·id 불일치·없음·최소 미달)은 계산 결과에 금액이 있어도 확정 금액으로 내보내지 않음(GPT #342 P1)
+    if (REVIEW.has(status)) { price = null; amount = null; }
     const spec = clean(row?.spec ?? row?.unit);
     lines.push({
       no: lines.length + 1, type, qid: idOf(row), name: row?.name || name, spec, unit: spec || unit,
@@ -100,8 +89,10 @@ function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
       clean(entry.row?.name ?? entry.item.name) === name);
     const pick = index >= 0 ? requested.splice(index, 1)[0] : null;
     const row = opts.items ? pick?.row : unique(menus, (entry) => clean(entry.name) === name && entry.active !== false);
-    const status = REVIEW.has(pick?.item.status) ? pick.item.status : pick?.status ?? item.status
-      ?? (opts.items ? 'not_found' : undefined);
+    // 검토 사유는 어디서 왔든 우선(입력 줄 → 메뉴 대조 → 계산 결과 → 계산 전체가 최소 미달)
+    const belowAll = /^below_min/.test(String(calcResult.status || '')) ? 'below_min' : null;
+    const status = [pick?.item.status, pick?.status, item.status, belowAll].find((s) => REVIEW.has(s))
+      ?? pick?.status ?? item.status ?? (opts.items ? 'not_found' : undefined);
     add(menuType(row, name, item.unit), row, name, qty, item.unit || '인분',
       item.unitPrice ?? item.price, item.amount, choicesOf(pick?.item.choices ?? item.choices), status);
   }
@@ -117,10 +108,18 @@ function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
     add(type, row, name, qty, unit, amount === 0 ? 0 : qty > 0 && Number.isFinite(amount) ? amount / qty : null,
       amount, choices);
   }
-  if (costs.최소주문맞춤 > 0) addCost('etc', null, '최소 주문 금액 맞춤', 1, '회', costs.최소주문맞춤);
+  // 최소 주문 금액 맞춤: 보드 기타비용 행(시험 DB id 211, 단위 식). 엑셀 export 차단은 보드 몫이라 type으로 구분(min_fill)
+  const idRow = (id, name, spec) => (Number.isSafeInteger(id) && id > 0 ? { id, name, spec } : null);
+  if (costs.최소주문맞춤 > 0) {
+    const note = menuData.feeNotes?.minFill;
+    const row = unique(rows, (r) => category(r) === '기타비용' && /최소\s*주문\s*금액\s*맞춤/.test(r.name) && r.active !== false)
+      || idRow(menuData.feeIds?.minFill, note?.name || '최소 주문 금액 맞춤', note?.spec || '식');
+    addCost('min_fill', row, '최소 주문 금액 맞춤', 1, '식', costs.최소주문맞춤);
+  }
   if (costs.출장비 > 0 || calcResult.travelPending || (calcResult.regionGroup && costs.출장비 === 0)) {
     const region = calcResult.travelEstimated ? '서울·경기남부' : calcResult.regionGroup || '출장비';
-    const row = unique(rows, (r) => category(r) === '출장비' && r.name === region && r.active !== false);
+    const row = unique(rows, (r) => category(r) === '출장비' && r.name === region && r.active !== false)
+      || idRow(menuData.travelIds?.[region], region, '대');
     addCost('travel', row, region, trucks, '대', calcResult.travelPending ? null : costs.출장비);
   }
 
@@ -129,7 +128,10 @@ function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
     monitor: optsQty.monitor, booth: 1 };
   const feeRow = (key, pattern) => {
     const matches = rows.filter((r) => category(r) === '기타비용' && r.active !== false && pattern.test(r.name));
-    return matches.length === 1 ? matches[0] : matches.length === 0 ? menuData.feeNotes?.[key] : null;
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
+    const note = menuData.feeNotes?.[key];
+    const id = menuData.feeIds?.[key];
+    return Number.isSafeInteger(id) && id > 0 ? { ...(note || {}), id } : note;
   };
   const feePrice = (key, row) => row?.unit_price ?? menuData.fees?.[key];
   for (const [cost, key, pattern, name, unit] of FEES) {
@@ -166,14 +168,20 @@ function buildSnapshot(calcResult = {}, menuData = {}, opts = {}) {
   const vat = subtotal == null ? null : Math.round(subtotal * 0.1);
   const menu_version = opts.menuVersion ?? opts.menu_version ?? menuData.version ?? menuData.menu_version
     ?? catalogVersion(menuData);
-  const review = calcResult.travelPending || calcResult.travelEstimated || list(calcResult.extraMenus).length > 0
+  // 부분 합계(출장비 미정·추정, 메뉴판 밖 메뉴·옵션, 우유 확인, 엔진 partial)나 검토 줄이 있으면 review — 호출자가 ok로 덮어쓸 수 없음(GPT #342 P1)
+  const review = calcResult.status === 'partial' || !!calcResult.travelPending || !!calcResult.travelEstimated
+    || list(calcResult.extraMenus).length > 0 || list(calcResult.unknownExtras).length > 0 || list(calcResult.milkCheck).length > 0
     || lines.some((line) => REVIEW.has(line.status) || line.price_state === 'tbd');
-  const quote_status = opts.quoteStatus ?? (subtotal == null ? 'consult' : review ? 'review' : 'ok');
+  const computed = review ? 'review' : subtotal == null ? 'consult' : 'ok';
+  // opts.quoteStatus는 더 보수적인 값(review·consult)으로 낮출 때만 받음
+  const quote_status = computed === 'ok' && ['review', 'consult'].includes(opts.quoteStatus) ? opts.quoteStatus : computed;
+  const amount_state = quote_status === 'ok' ? 'final' : review ? 'partial' : subtotal == null ? 'tbd' : 'partial';
+  // verify_state 기본 unverified. verified는 완전한 확정 견적(ok·final)에 호출자가 서버 재계산 일치를 확인했다고 넘길 때만
+  const verify_state = opts.verifyState === 'verified' && quote_status === 'ok' && amount_state === 'final' ? 'verified' : 'unverified';
   return {
     pricing_version: opts.pricingVersion ?? menuData.pricing_version ?? menu_version,
     menu_version, lines, subtotal, supply: subtotal, vat, total: subtotal == null ? null : subtotal + vat,
-    quote_status, amount_state: subtotal == null ? 'tbd' : quote_status !== 'ok' || review ? 'partial' : 'final',
-    verify_state: opts.verifyState ?? 'unverified',
+    quote_status, amount_state, verify_state,
   };
 }
 
@@ -236,7 +244,7 @@ function maskContact(contact = {}) {
   const email = clean(contact?.email);
   return {
     name: name ? name + '*' : '',
-    phone: prefix ? `${prefix}-****-${phone.slice(-4)}` : '',
+    phone: prefix ? `***-****-${phone.slice(-4)}` : '',   // 사용자 합의: 뒤 4자리만(GPT #342 P2)
     email: EMAIL.test(email) ? email[0] + '*' + email.slice(email.indexOf('@')) : '',
   };
 }

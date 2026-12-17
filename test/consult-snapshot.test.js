@@ -6,36 +6,35 @@ const {
   buildSnapshot, buildInfo, semanticFp, maskContact, publicView, maskFreeText,
 } = require('../src/consult/snapshot.js');
 
-const basic = { id: 901, name: '베이직세트(커피음료 7종)', category: '커피음료', type: 'menu', spec: '잔', unit_price: 4351 };
-const travel = { id: 198, name: '서울·경기남부', category: '출장비', spec: '대', unit_price: 73105 };
-const print = { id: 181, name: '출력물 추가', category: '기타비용', spec: '장', unit_price: 197 };
+const basic = { id: 3, name: '베이직세트(커피음료 7종)', category: '커피음료', type: 'menu', spec: '잔', unit_price: 4001 };
+const travel = { id: 198, name: '서울·경기남부', category: '출장비', spec: '대', unit_price: 2005 };
+const print = { id: 181, name: '출력물 추가', category: '기타비용', spec: '장', unit_price: 1000 };
 const banner = { id: 87, name: '현수막 서비스', category: '서비스', spec: '', unit_price: 0 };
 
 test('커피 200잔 베이직세트 강남구 견적을 엔진 공급가로 기록하고 ask 금액 칸을 제거한다', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [basic, travel, print, banner] }));
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [basic, travel, print] }));
   const menuData = await getMenuData();
+  assert.equal(menuData.rows, undefined);
   const result = await calculateQuote({ items: [{ name: '베이직세트', servings: 200 }], region: '강남구' });
   assert.equal(result.status, 'ok');
   assert.equal(result.subtotal % 10, 5);
   const choices = ['아메리카노', '카페라떼'];
-  const snapshot = buildSnapshot(result, { ...menuData, rows: [basic, travel, print, banner] }, {
-    menuVersion: 'test-v1',
+  const snapshot = buildSnapshot(result, menuData, {
     items: [{ id: basic.id, name: '옛 이름', cat: basic.category, qty: 200, choices, src: 'v2' }],
   });
   assert.equal(snapshot.subtotal, result.subtotal);
   assert.equal(snapshot.supply, result.subtotal);
   assert.equal(snapshot.vat, Math.round(result.subtotal * 0.1));
   assert.equal(snapshot.total, result.subtotal + snapshot.vat);
-  assert.equal(snapshot.menu_version, 'test-v1');
   assert.equal(snapshot.lines.reduce((total, line) => total + line.amount, 0), result.subtotal);
   const [item, travelLine, service] = snapshot.lines;
   assert.deepEqual([item.qid, item.name, item.qty, item.unit, item.price, item.amount, item.type, item.choices],
     [basic.id, basic.name, 200, basic.spec, result.items[0].unitPrice, result.items[0].amount, 'set', choices]);
   assert.equal(item.unit_price, item.price);
   assert.deepEqual([travelLine.qid, travelLine.name, travelLine.amount], [travel.id, travel.name, result.costs.출장비]);
-  assert.deepEqual([service.qid, service.amount, service.price_state], [87, 0, 'zero']);
+  assert.deepEqual([service.qid, service.type, service.amount, service.price_state], [null, 'service', 0, 'zero']);
 
-  assert.ok(buildSnapshot(result, menuData).lines.every((line) => line.qid === null));
+  assert.deepEqual(buildSnapshot(result, menuData).lines.map((line) => line.qid), [3, 198, null]);
   const ask = publicView(snapshot, buildInfo(), { gate: 'ask' });
   assert.equal(ask.gated, 'ask');
   assert.equal(ask.lines.length, snapshot.lines.length);
@@ -43,32 +42,30 @@ test('커피 200잔 베이직세트 강남구 견적을 엔진 공급가로 기�
 });
 
 test('비용 줄은 보드 정규 행을 사용하고 X배너와 유료 현수막은 출력물 한 줄로 합친다', () => {
-  const fees = [
-    { id: 85, name: '출장비', category: '부대', spec: '대' },
-    { id: 86, name: '시간추가', category: '부대', spec: '대' },
-    { id: 179, name: '자가발전기 대여', category: '기타비용', spec: '대', unit_price: 11 },
-    { id: 180, name: '시간추가', category: '기타비용', spec: '시간', unit_price: 13 },
-    { id: 182, name: '스티커 추가', category: '기타비용', spec: '회', unit_price: 17 },
-    { id: 183, name: '모니터(영상재생) 추가', category: '기타비용', spec: '대', unit_price: 19 },
-    { id: 184, name: '섹터이동', category: '기타비용', spec: '구역', unit_price: 23 },
-    { id: 185, name: '실내부스 pop up 등', category: '기타비용', spec: '회', unit_price: 29 },
-  ];
-  const costs = { 출장비: travel.unit_price, 최소주문맞춤: 7, 자가발전기: 11, 추가시간: 26, X배너: 394, 스티커: 34, 모니터: 38, 섹터이동: 46, 실내부스: 29, 좌우현수막: 197 };
+  const data = {
+    travel: { [travel.name]: travel.unit_price }, travelIds: { [travel.name]: 198 },
+    fees: { gen: 1000, overHour: 2000, print: 1000, sticker: 3000, monitor: 2000, sector: 3000, booth: 2000 },
+    feeIds: { gen: 179, overHour: 180, print: 181, sticker: 182, monitor: 183, sector: 184, booth: 185, minFill: 211 },
+    feeNotes: { print: { name: '출력물 추가', spec: '장' } },
+  };
+  const costs = { 출장비: travel.unit_price, 최소주문맞춤: 700, 자가발전기: 1000, 추가시간: 4000,
+    X배너: 2000, 스티커: 6000, 모니터: 4000, 섹터이동: 6000, 실내부스: 2000, 좌우현수막: 1000 };
   const snapshot = buildSnapshot({
     status: 'ok', subtotal: Object.values(costs).reduce((sum, cost) => sum + cost, 0),
     costs, regionGroup: travel.name, trucks: 1, serveHours: 5,
-    banners: [{ f: '좌측', qty: 1, free: false, amount: 197 }, { f: '우측', qty: 1, free: true, amount: 0 }],
-  }, { rows: [travel, print, banner, ...fees] });
+    banners: [{ f: '좌측', qty: 1, free: false, amount: 1000 }, { f: '우측', qty: 1, free: true, amount: 0 }],
+  }, data);
   assert.deepEqual(snapshot.lines.map(({ qid, qty, type }) => [qid, qty, type]), [
-    [null, 1, 'etc'], [198, 1, 'travel'], [179, 1, 'option'], [180, 2, 'option'],
+    [211, 1, 'min_fill'], [198, 1, 'travel'], [179, 1, 'option'], [180, 2, 'option'],
     [182, 2, 'option'], [184, 2, 'option'], [183, 2, 'option'], [185, 1, 'option'],
-    [181, 3, 'option'], [87, 1, 'service'],
+    [181, 3, 'option'], [null, 1, 'service'],
   ]);
+  assert.deepEqual([snapshot.lines[0].name, snapshot.lines[0].unit], ['최소 주문 금액 맞춤', '식']);
   assert.equal(snapshot.lines.reduce((sum, line) => sum + line.amount, 0), snapshot.subtotal);
   const paid = snapshot.lines.find((line) => line.qid === 181);
   assert.deepEqual([paid.name, paid.unit, paid.price, paid.amount, paid.choices],
-    [print.name, '장', 197, costs.X배너 + costs.좌우현수막, ['좌']]);
-  assert.deepEqual(snapshot.lines.find((line) => line.qid === 87).choices, ['우']);
+    [print.name, '장', 1000, costs.X배너 + costs.좌우현수막, ['좌']]);
+  assert.deepEqual(snapshot.lines.find((line) => line.type === 'service').choices, ['우']);
 });
 
 test('v2의 누락·잘못된·비활성 ID는 이름으로 대체하지 않고 legacy는 이름이 유일해야 한다', () => {
@@ -99,6 +96,39 @@ test('계산되지 않은 출장비와 실제 무료 줄을 구분하고 계산 
   const rejected = buildSnapshot({ status: 'below_minimum', foodValue: 23 }, {});
   assert.deepEqual([rejected.subtotal, rejected.vat, rejected.total, rejected.amount_state], [null, null, null, 'tbd']);
   assert.equal(publicView(rejected, null, { gate: 'open' }).subtotal, undefined);
+});
+
+test('검토 대상 줄은 금액을 비우고 ok나 verified로 덮어쓸 수 없다', () => {
+  const item = { id: basic.id, name: basic.name, qty: 2, src: 'v2' };
+  const priced = { name: basic.name, servings: 2, unitPrice: 1000, amount: 2000 };
+  const opts = { items: [item], quoteStatus: 'ok', verifyState: 'verified' };
+  for (const [status, rows, selected, calculated] of [
+    ['inactive', [{ ...basic, active: false }], item, priced],
+    ['id_mismatch', [basic], { ...item, id: 999 }, priced],
+    ['not_found', [basic], { ...item, id: null }, priced],
+    ['below_min', [basic], { ...item, status: 'below_min' }, priced],
+    ['below_min', [basic], item, { ...priced, status: 'below_min' }],
+  ]) {
+    const snapshot = buildSnapshot({ subtotal: 2000, items: [calculated] }, { rows }, { ...opts, items: [selected] });
+    const [line] = snapshot.lines;
+    assert.deepEqual([line.status, line.price_state, line.price, line.unit_price, line.amount], [status, 'tbd', null, null, null]);
+    assert.deepEqual([snapshot.quote_status, snapshot.amount_state, snapshot.verify_state], ['review', 'partial', 'unverified']);
+  }
+  const belowMin = buildSnapshot({ status: 'below_min_servings', items: [{ name: basic.name, servings: 2 }] }, { rows: [basic] }, opts);
+  assert.deepEqual([belowMin.lines[0].status, belowMin.quote_status, belowMin.amount_state], ['below_min', 'review', 'partial']);
+});
+
+test('부분 합계는 검토 상태로 유지하고 완전한 견적만 명시적 검증을 받는다', () => {
+  const result = { status: 'ok', subtotal: 2000 };
+  const opts = { quoteStatus: 'ok', verifyState: 'verified' };
+  const states = ({ quote_status, amount_state, verify_state }) => [quote_status, amount_state, verify_state];
+  for (const partial of [{ status: 'partial' }, { travelEstimated: true }, { travelPending: true },
+    { extraMenus: ['별도 메뉴'] }, { unknownExtras: ['별도 옵션'] }, { milkCheck: [{ set: basic.name }] }]) {
+    assert.deepEqual(states(buildSnapshot({ ...result, ...partial }, {}, opts)), ['review', 'partial', 'unverified']);
+  }
+  assert.deepEqual(states(buildSnapshot({}, {}, opts)), ['consult', 'tbd', 'unverified']);
+  assert.deepEqual(states(buildSnapshot(result)), ['ok', 'final', 'unverified']);
+  assert.deepEqual(states(buildSnapshot(result, {}, opts)), ['ok', 'final', 'verified']);
 });
 
 test('접수 정보는 장소 상태와 미정 날짜를 보존하고 허용 필드만 정규화한다', () => {
@@ -169,7 +199,7 @@ test('고객 응답은 중첩 허용 필드와 가린 연락처만 투영하고 
   assert.deepEqual(open.lines, [{
     qid: 901, name: '시험 메뉴', qty: 2, unit: '잔', status: 'renamed', message: '현재 이름', price: 13, amount: 26,
   }]);
-  assert.deepEqual(open.contact_masked, { name: '테*', phone: '010-****-0103', email: 'd*@example.test' });
+  assert.deepEqual(open.contact_masked, { name: '테*', phone: '***-****-0103', email: 'd*@example.test' });
   assert.equal(open.event.address, '시험 장소');
   assert.equal(open.request.note, '연락 [연락처 가림], [연락처 가림]');
   assert.deepEqual(Object.keys(open).sort(), [
@@ -177,16 +207,30 @@ test('고객 응답은 중첩 허용 필드와 가린 연락처만 투영하고 
   ]);
   assert.doesNotMatch(JSON.stringify(open), /010-0000-0103|desk@example\.test|직원 메모/);
   assert.deepEqual(publicView(snapshot, info, { gate: 'range' }), { approx: '대략 2만 원(확정 전)' });
-  assert.equal(publicView(snapshot, info).subtotal, undefined);
   const withPriceMessage = { ...snapshot, lines: [{ ...snapshot.lines[0], message: '단가는 13원입니다' }] };
-  assert.equal(publicView(withPriceMessage, info, { gate: 'ask' }).lines[0].message, undefined);
-  assert.equal(publicView({ ...snapshot, quote_status: 'consult' }, info, { gate: 'open' }).lines[0].price, undefined);
-  assert.deepEqual(publicView({ ...snapshot, quote_status: 'consult' }, info, { gate: 'range' }), {});
+  const moneyFields = /"(price|amount|subtotal|supply|unit_price|vat|total|approx)"/;
+  assert.equal(publicView(withPriceMessage, info, { gate: 'open' }).lines[0].message, '단가는 13원입니다');
+  assert.doesNotMatch(JSON.stringify(publicView(withPriceMessage, info)), moneyFields);
+  const ask = publicView(withPriceMessage, info, { gate: 'ask' });
+  assert.equal(ask.lines[0].message, undefined);
+  assert.doesNotMatch(JSON.stringify(ask), moneyFields);
+  assert.deepEqual(publicView(withPriceMessage, info, { gate: 'range' }), { approx: '대략 2만 원(확정 전)' });
+
+  const consult = { ...withPriceMessage, quote_status: 'consult' };
+  for (const gate of ['open', 'ask']) {
+    const view = publicView(consult, info, { gate });
+    assert.equal(view.lines[0].message, undefined);
+    assert.doesNotMatch(JSON.stringify(view), moneyFields);
+  }
+  assert.deepEqual(publicView(consult, info, { gate: 'range' }), {});
 });
 
 test('연락처 가림은 누락·잘못된 값의 끝자리를 통째로 드러내지 않는다', () => {
   assert.deepEqual(maskContact({ name: ' 가 ', phone: '01000000104', email: 'a@example.test' }),
-    { name: '가*', phone: '010-****-0104', email: 'a*@example.test' });
+    { name: '가*', phone: '***-****-0104', email: 'a*@example.test' });
+  for (const phone of ['+82 10-0000-0101', '02-000-0101', '1588-0101']) {
+    assert.equal(maskContact({ phone }).phone, '***-****-0101');
+  }
   assert.deepEqual(maskContact({ phone: '0104', email: 'invalid' }), { name: '', phone: '', email: '' });
   assert.equal(maskContact({ phone: '01000001' }).phone, '');
   assert.equal(maskFreeText('01000000105로, +82 (0)10.0000.0106 또는 desk+test@example.test. 2027-03-05'),
