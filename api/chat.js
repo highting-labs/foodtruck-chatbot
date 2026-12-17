@@ -47,11 +47,13 @@ const { runTurn } = require('../src/consult/chat-context.js');   // 견적 통�
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
 const { resumeCheck, caseCurrent, caseReplay } = require('../src/consult/board-rpc.js');
-const { coordinator, caseFields } = require('../src/consult/chat-submit.js');
+const { coordinator, caseFields, caseNoteText } = require('../src/consult/chat-submit.js');
 const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛 경로)
+// 답 글의 전화번호는 끝 4자리만(가린 연락처 칸과 같은 모양), 그 밖 연락처 형식(이메일 등)은 [연락처 가림]
+const maskReply = (t) => maskFreeText(t.replace(/(?<!\d)0\d{1,2}[-.\s]?\d{3,4}[-.\s]?(\d{4})(?!\d)/g, '***-****-$1'));
 const REPLAY_REPLY = '앞서 보내 주신 내용은 이미 접수돼 있어요. 담당자가 확인 후 연락드릴게요.';
 const REPLAY_STATUS = { new: 'created', change: 'changed', proceed: 'proceeded', noop: 'noop' };
-const { publicView } = require('../src/consult/snapshot.js');
+const { publicView, maskFreeText } = require('../src/consult/snapshot.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -100,6 +102,7 @@ module.exports = async function handler(req, res) {
           quote_status: saved ? (saved.quote && saved.quote.quote_status) ?? null : null, notice_state: rp.notice_state || 'unknown',
           ...(snap ? { snapshot: snap, contact_masked: snap.contact_masked } : {}), ...(cur.data.rev !== rp.rev ? { latest_rev: cur.data.rev } : {}) });
       }
+      turn.current = cur.data;   // 이어서 하는 상담: 이전 회차 요약을 모델에 줌(caseNoteText)
       if (cur.data.rev !== turn.expectedRev) return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
     }
     req.body.sessionId = turn.sid;   // 대화 세션 = 상담 sid(M0 §1-1)
@@ -119,6 +122,7 @@ module.exports = async function handler(req, res) {
     }
     if (!body || typeof body !== 'object' || body.ok === false || res.statusCode >= 400) return json0(body);
     const extra = caseFields(o);
+    if (typeof body.reply === 'string') body = { ...body, reply: maskReply(body.reply) };   // 응답 답 글에도 전화·이메일 원문을 되풀이하지 않음(실제 모델 R3·R8)
     return json0({ ...body, ...extra, ...(o && (o.need || o.held) && !body.card ? { card: 'ask' } : {}) });
   };
   return runTurn(store, () => mainTurn(req, res, turn, store));
@@ -227,6 +231,16 @@ async function mainTurn(req, res, turn, store) {
     const usage = { model: MODEL, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };   // 이번 답에 쓴 토큰(여러 번 부르면 합산)
     const conv = await readConversation({ req, messages, meta });   // 대화 상태 판정 — src/chat/conversation-state.js
     const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
+    if (store && turn.current) {
+      // 이어서 하는 상담의 진행 요청은 모델에 맡기지 않고 서버가 공통 접수기로 바로 전달(실제 모델 R7: 모델이 이전 견적을 못 보고 처음부터 다시 물음)
+      const proceeded = turn.proceed || proceedIntent(lastUser ? String(lastUser.content || '') : '');
+      if (proceeded) {
+        store.menuData = conv.menuData;
+        await store.submit({ note: '진행 요청' }, {});
+        if (store.out && store.out.error) return res.json({});   // 응답 감싸기가 오류 상태·칸으로 바꿈
+      }
+      leadNote.unshift({ type: 'text', text: caseNoteText(turn.current, proceeded && store.out && store.out.ok) });
+    }
     if (urgentDays !== null) res.phoneOk = true;   // 급건 행사(오늘~모레) 대표번호 안내는 서버가 날짜로 확인한 상황
     let { leadSent } = conv;
 

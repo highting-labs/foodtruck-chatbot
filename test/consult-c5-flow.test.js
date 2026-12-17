@@ -57,7 +57,7 @@ async function run({ board, body, script = [], headers = {} }) {
   const realFetch = global.fetch;
   global.fetch = async (url, opt = {}) => {
     const u = String(url);
-    if (u.startsWith('https://api.anthropic.com/')) { out.modelCalls++; if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://api.anthropic.com/')) { out.modelCalls++; (out.modelBodies = out.modelBodies || []).push(opt.body ? JSON.parse(opt.body) : {}); if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
     if (u.startsWith('https://slack.test/') || u === 'https://sheet.test/hook') { out.legacy.push(u); return json(200, {}); }
     if (u.startsWith('https://sb.test/rest/v1/rpc/')) {
       const name = u.split('/').pop(); const a = opt.body ? JSON.parse(opt.body) : {};
@@ -282,4 +282,46 @@ test('동시 접수: 같은 턴에 접수 호출 두 개가 동시에 와도 보
     assert.deepEqual(x, y);
     assert.equal(store.out.rev, 1);
   } finally { global.fetch = realFetch; off(); }
+});
+
+// ── 실제 모델 시험(R1~R10) 실패 3건 재현·보완 ──
+test('R7: 이어서 하는 상담의 "이대로 진행" — 모델이 submit_lead를 안 불러도 서버가 진행 접수, 모델에는 이전 회차 요약(연락처 다시 묻지 말 것)', async () => {
+  on();
+  const prevQuote = { quote_status: 'ok', menu_version: 'v1', lines: [{ type: 'set', qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', choices: SEVEN }] };
+  const prevInfo = { contact: { name: '[시험]', phone: '01000000170', email: '' }, event: { date: '2027-03-05', start: '11:00', end: '14:00', region: '198', region_label: '서울·경기남부' }, power: { elec: 'yes' } };
+  const board = fakeBoard({ state: 'active', rev: 1, quote: prevQuote, info: prevInfo });
+  const r = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '이대로 진행해 주세요' }] }), script: [text('진행 요청을 담당자에게 전달했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(board.submits.length, 1);
+  assert.equal(board.submits[0].p_proceed, true);
+  assert.deepEqual(board.submits[0].p_quote.lines, prevQuote.lines);
+  assert.equal(r.body.rev, 2);
+  const sys = JSON.stringify(r.modelBodies[0].system);
+  assert.match(sys, /이미 접수된 상담을 이어서/);
+  assert.match(sys, /베이직세트\(커피음료 7종\) 200잔/);
+  assert.ok(!sys.includes('01000000170'), '요약에 연락처 원문 없음');
+  off();
+});
+
+test('R5: 모델이 drinkChoice를 비우고 음료를 메모에만 적어도 손님 글의 음료 7종이 견적 줄 choices·카드로(순서 유지)', async () => {
+  on();
+  const board = fakeBoard();
+  const said = `베이직 음료는 ${SEVEN.join(', ')}로 해 주세요. 견적서 받을 곳: 010-0000-0171`;
+  const body = consentTurn({ input: { contact: { name: '[시험]', phone: '010-0000-0171' } }, messages: [{ role: 'user', content: '베이직 200잔' }, { role: 'assistant', content: '견적이에요' }, { role: 'user', content: said }] });
+  const lead = { ...LEAD, drinkChoice: '', note: `음료: ${SEVEN.join(', ')}` };
+  const r = await run({ board, headers: H, body, script: [tool('calculate_quote', CALC), tool('submit_lead', lead), text('접수했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const set = board.submits[0].p_quote.lines.find((l) => /베이직/.test(l.name));
+  assert.deepEqual(set.choices, SEVEN);
+  assert.deepEqual(r.body.cards[0].data.lines.find((l) => /베이직/.test(l.name)).choices, SEVEN);
+  off();
+});
+
+test('응답 답 글의 전화번호는 끝 4자리만(모델이 동의 턴 번호를 옮겨 써도), 옛 경로 답은 그대로', async () => {
+  on();
+  const board = fakeBoard();
+  const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('견적서 받을 곳(010-0000-0151)으로 접수했어요.')] });
+  assert.ok(!r.body.reply.includes('010-0000-0151'), r.body.reply);
+  assert.match(r.body.reply, /\*\*\*-\*\*\*\*-0151/);
+  off();
 });

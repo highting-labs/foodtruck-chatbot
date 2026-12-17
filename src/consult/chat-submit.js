@@ -14,6 +14,7 @@ const { readContact } = require('./quick-input.js');
 const { selectionMode, checkChoices } = require('./set-choices.js');
 const { turnFp, CONSENT_VERSION } = require('./chat-turn.js');
 const { proceedIntent } = require('../chat/lead-marks.js');
+const { CLASSIC_DRINKS } = require('../knowledge/knowledge.js');
 const { EMAIL_SRC } = require('../inquiry/contact.js');
 const EMAIL = new RegExp(`^${EMAIL_SRC}$`);
 
@@ -28,15 +29,29 @@ function pickedDrinks(text) {
   return t.split(/[,·/、]/).map((s) => s.trim()).filter(Boolean);
 }
 
-function chatQuote(calcs, menuData, drinkChoice, previousQuote) {
+// 모델이 drinkChoice를 비우고 음료를 메모에만 적은 경우(실제 모델 R5): 손님 글에서 음료 목록 이름을 나온 순서대로 찾음(긴 이름 먼저 — "라떼" 안의 짧은 이름 중복 방지)
+function drinksInText(text) {
+  const t = String(text || ''), taken = [], found = [];
+  for (const name of [...CLASSIC_DRINKS].sort((a, b) => b.length - a.length)) {
+    let i = t.indexOf(name);
+    while (i >= 0 && taken.some(([s, e]) => i < e && i + name.length > s)) i = t.indexOf(name, i + 1);
+    if (i >= 0) { taken.push([i, i + name.length]); found.push([i, name]); }
+  }
+  return found.sort((a, b) => a[0] - b[0]).map(([, n]) => n);
+}
+
+function chatQuote(calcs, menuData, drinkChoice, previousQuote, userTexts = []) {
   const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
   const quote = last ? buildSnapshot(last, menuData || {}, { verifyState: 'verified' })
     : previousQuote ? JSON.parse(JSON.stringify(previousQuote))   // 새 계산이 없는 턴(진행·연락처·메모): 이전 회차 견적 그대로
     : buildSnapshot({}, menuData || {}, { quoteStatus: 'consult' });
-  const drinks = pickedDrinks(drinkChoice);
-  if (drinks) for (const line of quote.lines || []) {
+  const typed = pickedDrinks(drinkChoice);
+  for (const line of quote.lines || []) {
     const row = { name: line.name };
-    if (selectionMode(row) === 'pick' && !checkChoices(row, drinks)) line.choices = drinks;
+    if (selectionMode(row) !== 'pick') continue;
+    const fromText = [...userTexts].reverse().map(drinksInText).find((d) => d.length && !checkChoices(row, d));
+    const drinks = typed && !checkChoices(row, typed) ? typed : fromText;
+    if (drinks) line.choices = drinks;
   }
   return quote;
 }
@@ -123,7 +138,8 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
     const contact = tc.contact || (previous && previous.info && previous.info.contact) || null;
     if (!contact || !(contact.phone || contact.email) || (turn.state !== 'active' && !turn.consent)) return { need: 'contact' };
 
-    const quote = chatQuote(calcs, menuData, input.drinkChoice, previous && previous.quote);
+    const userTexts = (messages || []).filter((m) => m && m.role === 'user').map((m) => String(m.content || ''));
+    const quote = chatQuote(calcs, menuData, input.drinkChoice, previous && previous.quote, userTexts);
     const info = chatInfo(input, contact, previous && previous.info);
     const lastUser = [...(messages || [])].reverse().find((m) => m && m.role === 'user');
     const proceed = turn.proceed || proceedIntent(lastUser ? String(lastUser.content) : '');
@@ -148,6 +164,19 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
   } catch {
     return { error: { status: 503, code: 'store_unavailable' } };
   }
+}
+
+/** 이어서 하는 상담(활성)의 이전 회차 요약 — 모델이 "앞선 견적이 안 보여요"라며 처음부터 다시 묻지 않게(실제 모델 R7). 금액·연락처 원문은 넣지 않음 */
+function caseNoteText(current, proceeded) {
+  if (!current) return '';
+  const q = current.quote || {}, ev = buildInfo(current.info || {}).event;
+  const lines = (q.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type))
+    .map((l) => `${l.name} ${l.qty ?? ''}${l.unit || ''}${Array.isArray(l.choices) && l.choices.length ? `(음료: ${l.choices.join(', ')})` : ''}`).join(' / ');
+  const when = [ev.date || (ev.date_tbd ? '날짜 미정' : ''), ev.start && ev.end ? `${ev.start}~${ev.end}` : ev.start].filter(Boolean).join(' ');
+  return '[봇에게] 이 손님은 이미 접수된 상담을 이어서 하고 있어요(연락처·동의는 받아 둠 — 다시 묻지 마세요). '
+    + `접수된 내용: ${lines || '메뉴 미정'}${when ? ` · ${when}` : ''}${ev.region_label ? ` · ${ev.region_label}` : ''}. `
+    + (proceeded ? '손님의 진행 요청은 방금 담당자에게 전달됐어요. "진행 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고 짧게 답하고, 정보를 처음부터 다시 묻지 마세요.'
+      : '바뀌는 내용이 있으면 바뀐 조건으로 calculate_quote를 다시 하고 submit_lead로 전달하세요. 진행을 원하면 submit_lead를 부르세요.');
 }
 
 /** 기존 접수 표시 흐름(leadState·leadKind)이 읽는 모양으로 */
@@ -182,4 +211,4 @@ function caseFields(out) {
   return {};
 }
 
-module.exports = { submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
+module.exports = { caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
