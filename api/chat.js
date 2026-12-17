@@ -42,11 +42,34 @@ const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
 const { sealRec, openRec, recoverRec } = require('../src/chat/log-recovery.js');
+const { readTurn, maskTurn, cardsFor } = require('../src/consult/chat-turn.js');   // 견적 통합 개편 C5
+const { apiOn } = require('../src/consult/switch.js');
+const { allowedOrigins } = require('../src/consult/http.js');
+const { resumeCheck } = require('../src/consult/board-rpc.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
+  // 견적 통합 개편 C5(스위치 켜짐 + 홈페이지 정규 출처): CORS·사전 요청. 스위치가 꺼져 있으면 아무 헤더도 붙이지 않음(옛 경로 그대로)
+  const homeOrigin = apiOn() && req.headers && allowedOrigins().includes(req.headers.origin) ? req.headers.origin : null;
+  if (homeOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', homeOrigin); res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Consult-Token'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'POST only' });
+  }
+  // 접수 가능 턴 계약(sid가 있을 때만, C-3·C-4): 필드 검사 → 자격 확인 → 입구 가림(기록·모델·로그 전에). sid가 없으면 null = 옛 경로
+  const turnIn = readTurn(req);
+  if (turnIn && !turnIn.ok) return res.status(turnIn.status).json({ ok: false, code: turnIn.code, error: turnIn.code, ...(turnIn.fields ? { fields: turnIn.fields } : {}) });
+  const turn = turnIn ? turnIn.turn : null;
+  if (turn) {
+    const chk = await resumeCheck(turn.cred);
+    if (!chk.ok) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
+    if (!chk.valid) return res.status(403).json({ ok: false, code: 'resume_invalid', error: 'resume_invalid' });
+    turn.state = chk.state; turn.caseId = chk.caseId;
+    req.body.sessionId = turn.sid;   // 대화 세션 = 상담 sid(M0 §1-1)
+    maskTurn(req.body.messages, turn);
   }
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
@@ -473,7 +496,8 @@ module.exports = async function handler(req, res) {
         if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData }) : [];   // 새 계약 턴만 구조 카드(C7 v1, 관문 적용) — 기존 card 신호와 별개 칸
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
