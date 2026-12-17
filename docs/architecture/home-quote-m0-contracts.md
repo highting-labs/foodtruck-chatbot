@@ -175,6 +175,15 @@
 - 대화 카드: `chat_logs.meta.card = {type, v, data}`(보드 §4-2a)
   - type: `photo` / `quote` / `compare` / `menu` / `banner`, `v`는 1부터
   - 옛 줄에는 카드 구조가 없어서 "원본 없음"으로 표시함
+  - `data` 구성 v1(지금은 카드가 답 글·이미지 표기로만 나가고 구조 기록이 없음 → M2에서 **도구 결과(계산값·사진 목록)로 만들고, 답 글을 파싱하지 않음**)
+    | type | data |
+    |---|---|
+    | `photo` | `{images:[{src, alt}]}` — src는 견적 앱의 공개 이미지 경로 |
+    | `menu` | `{board, src}` — 메뉴판 이미지 종류(커피세트·커피15종·간식·식사·겨울간식)와 경로 |
+    | `quote` | `{lines:[{qid, name, qty, unit, price, amount}], subtotal, vat, total, verify, preview:true}` — snapshot `lines`와 같은 형식. `preview:true`면 접수 견적이 아님 |
+    | `compare` | `{options:[{label, lines, subtotal}]}` — 비교 견적. 접수 snapshot을 바꾸지 않음 |
+    | `banner` | `{examples:[{src}], picked?:{left, right}}` |
+  - 화면은 `v`를 보고 그림. 모르는 `type`·`v`는 "표시할 수 없는 카드"로 둠(원문 글은 그대로 보임)
 - 옵션·요금 줄 qid(보드 §5-1 표)
   - 출장비 198~207, 시간추가 180, 발전기 179, 스티커 182, 모니터 183, 섹터 184, 부스 185
   - 현수막 87(`choices` 좌/우). 86·85는 쓰지 않음
