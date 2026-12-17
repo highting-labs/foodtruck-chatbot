@@ -88,10 +88,11 @@ let cache = null, cachedAt = 0;
 
 function build(rows, source) {
   const menus = [], cats = [], travel = {}, fees = {}, feeNotes = {}, extras = [];
-  const travelIds = {}, feeIds = {};   // 견적 통합 개편: 보드 quote_menus id(site_menus에 id 칸이 있을 때만, 없으면 null — M0 C3)
+  const travelIds = {}, feeIds = {}, serviceIds = {};   // 견적 통합 개편: 보드 quote_menus id(site_menus에 id 칸이 있을 때만, 없으면 null — M0 C3)
   for (const r of rows) {
     if (FEE_CATS.includes(r.category)) {
       if (r.category === '출장비') { travel[r.name] = r.unit_price; travelIds[r.name] = r.id ?? null; }   // null = 별도 안내(제주 등)
+      if (r.category === '서비스') serviceIds[r.name] = r.id ?? null;   // 무상 서비스 행(현수막 서비스 87 등) — 스냅샷 qid용, 계산에는 안 씀
       if (r.category === '기타비용') {
         const k = (FEE_KEYS.find(([, re]) => re.test(r.name)) || [])[0];
         if (k && fees[k] == null) { fees[k] = r.unit_price; feeNotes[k] = { name: r.name, spec: r.spec, note: r.note }; feeIds[k] = r.id ?? null; }
@@ -110,7 +111,7 @@ function build(rows, source) {
     if (!cats.find(c => c.cat === r.category)) cats.push({ cat: r.category, label: ci.label, min: ci.min });
     menus.push({ id: r.id ?? null, name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '', ...(r.pick_count !== undefined ? { pick_count: r.pick_count } : {}) });   // pick_count: 보드 구조화 칸이 생기면 그대로(없으면 칸 없음)
   }
-  return { source, at: new Date().toISOString(), menus, cats, travel, fees, feeNotes, extras, travelIds, feeIds };
+  return { source, at: new Date().toISOString(), menus, cats, travel, fees, feeNotes, extras, travelIds, feeIds, serviceIds };
 }
 
 // 추가 요청 메뉴 찾기: 이름이 같거나(띄어쓰기 무시) 괄호 앞 이름이 같은 것("팝콘" → "팝콘(소)")

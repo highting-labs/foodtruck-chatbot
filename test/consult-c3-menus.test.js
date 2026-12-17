@@ -87,10 +87,12 @@ test('로더: 최소 주문 금액 맞춤 행 id를 feeIds.minFill로 보존', a
   t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [
     { id: 211, category: '기타비용', name: '최소 주문 금액 맞춤', spec: '식', unit_price: 1, type: 'fee' },
     { id: 198, category: '출장비', name: '서울·경기남부', spec: '대', unit_price: 2 },
+    { id: 87, category: '서비스', name: '현수막 서비스', spec: '', unit_price: 0 },
   ] }));
   delete require.cache[require.resolve('../src/menu/menu-source.js')];
   const d = await require('../src/menu/menu-source.js').getMenuData();
   assert.strictEqual(d.feeIds.minFill, 211);
   assert.strictEqual(d.travelIds['서울·경기남부'], 198);
+  assert.strictEqual(d.serviceIds['현수막 서비스'], 87);
   delete require.cache[require.resolve('../src/menu/menu-source.js')];
 });
