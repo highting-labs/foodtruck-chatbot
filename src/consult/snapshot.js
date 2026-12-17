@@ -278,6 +278,7 @@ function publicView(snapshot, info, { gate = 'ask' } = {}) {
   if (snapshot) response.lines = list(quote.lines).map((line) => {
     const result = { qid: idOf({ id: line.qid }), name: maskFreeText(line.name), qty: number(line.qty), unit: maskFreeText(line.unit) };
     if (typeof line.status === 'string') result.status = maskFreeText(line.status);
+    const picked = choicesOf(line.choices).map(maskFreeText); if (picked.length) result.choices = picked;   // 고른 음료 구성(베이직 7종 등) — 손님 화면에도 같은 구성
     if (typeof line.message === 'string' && (showMoney || !MONEY_TEXT.test(line.message))) {
       result.message = maskFreeText(line.message);
     }

@@ -21,7 +21,8 @@ const region = '서울·경기남부';
 const menu = (id, name, extra) => ({ id, name, price: 4321, cat: '간식류', spec: '인분', ...extra });
 const data = {
   source: 'live', version: 'menu-v1', menus: [menu(1, '시험 간식'), menu(2, '종료 간식', { active: false }),
-    menu(3, '중복 메뉴'), menu(4, '중복 메뉴'), menu(5, '시험 커피 세트', { pick_count: 2, spec: '잔' })],
+    menu(3, '중복 메뉴'), menu(4, '중복 메뉴'), menu(5, '시험 커피 세트', { pick_count: 2, spec: '잔' }),
+    menu(6, '베이직세트(커피음료 7종)', { spec: '잔' }), menu(7, '실속세트(커피음료 2종)', { spec: '잔' })],
   cats: [{ cat: '간식류', min: 150 }], travel: { [region]: 56789 }, travelIds: { [region]: 198 }, fees: {},
 };
 const input = (extra) => ({ items: [{ id: 1, name: '시험 간식', qty: 200 }],
@@ -345,4 +346,21 @@ test('판: /api/menus version = 미리보기 menu_version = snapshot menu_versio
   const v = menusView(data).version;
   assert.strictEqual(menuVersion(data), v);
   assert.strictEqual(buildSnapshot({}, data).menu_version, v);
+});
+
+test('커피세트 음료(12-17 확정): 베이직 7종 서버 검증, 실속은 기본 구성, 고른 구성은 스냅샷 줄에', async () => {
+  const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
+  const seven = CLASSIC_DRINKS.slice(0, 7);
+  const basic = (choices) => input({ items: [{ id: 6, name: '베이직세트(커피음료 7종)', qty: 200, choices }] });
+  const reason = async (inp) => (await call(preview, inp)).body.fields?.[0]?.reason;
+  assert.equal(await reason(basic([...seven.slice(0, 6), seven[0]])), 'duplicate');
+  assert.equal(await reason(basic([...seven.slice(0, 6), '없는 음료'])), 'not_allowed');
+  assert.equal(await reason(basic(seven.slice(0, 6))), 'pick_count');
+  assert.equal(await reason(input({ items: [{ id: 7, name: '실속세트(커피음료 2종)', qty: 200, choices: ['아메리카노'] }] })), 'not_allowed');
+  assert.equal((await call(preview, input({ items: [{ id: 7, name: '실속세트(커피음료 2종)', qty: 200 }] }))).status, 200);
+  assert.equal((await call(preview, basic(seven))).status, 200);
+  const r = await call(submit, body({ client_key: 'test-key-drinks-1', input: { ...basic(seven), contact: { name: '시험 담당', phone: PHONE } } }));
+  assert.equal(r.status, 200);
+  const line = (r.body.snapshot?.lines || []).find((l) => l.qid === 6);
+  assert.deepEqual(line?.choices, seven);
 });
