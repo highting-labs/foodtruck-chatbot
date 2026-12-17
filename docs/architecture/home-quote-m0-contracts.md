@@ -11,7 +11,7 @@
   - 보드 주도분(R2, R5, R10, R12 보드 부분): 보드 세션 문서
   - 홈페이지 주도분(R6, R7, R9 화면, R11): 홈페이지 세션 문서
   - 7장에 묶고, M0가 끝날 때 하나의 통합 계약으로 확정함
-- 보드 M0 계약: `foodtruck-board` draft PR #278 `docs/chat-case-contract.md` v0.4(커밋 43994b2). 표·RPC 이름은 그 문서를 따름. 이 문서와 다르면 아래 "보드 계약과 맞춤" 항목대로 맞춘 것이 기준임
+- 보드 M0 계약: `foodtruck-board` draft PR #278 `docs/chat-case-contract.md` **v1.0(커밋 66a8b3a, 최종)**. 표·RPC 이름은 그 문서를 따름. 이 문서와 다르면 아래 "보드 계약과 맞춤" 항목대로 맞춘 것이 기준임
 - **금지 유지:** 운영 코드 변경, main 병합, 운영 DB 변경, 실제 문자 발송, 공개 배포
 
 ## 목차
@@ -236,7 +236,7 @@
   - 가격만 바뀐 것은 고객 변경이 아니므로 넣지 않음
 - **비교 대상은 상담의 현재 최신 snapshot 하나**(`chat_cases.latest_fp`)
   - 과거 revision 지문과는 비교하지 않음 → A → B → A도 정상 변경으로 접수됨
-  - `unique(case_id, payload_hash)`는 없앰(보드 v0.4에서 반영 완료)
+  - `unique(case_id, payload_hash)`는 없앰(보드 계약에서 반영 완료)
 
 ### 4-2. 판정 순서 (`chat_case_submit` 안, 한 거래)
 ```
@@ -246,7 +246,8 @@
  ├ 3. 같은 client_key 기록이 있음 → body_fp 같으면 저장된 결과 반환, 다르면 idempotency_conflict ── 끝
  ├ 4. expected_rev가 있고 현재 rev와 다름 → 409 stale_rev(최신 snapshot 동봉)   ── 끝
  ├ 5. fp == latest_fp → duplicate/noop(rev 그대로, 문자 없음)                  ── 끝
- │    (단, 완료·진행 안 함 상태의 진행 재요청은 rev 그대로 재활성화 + outbox kind=proceed)
+ │    (단, 완료·진행 안 함 상태의 진행 재요청은 내용이 같아도 rev+1(직전 견적을 복사한 proceed 회차) + 재활성화 + outbox kind=proceed — 보드 v1.0 §2-4)
+ │    (신규·변경 요청 상태의 진행 재요청과 is_test 상담의 재요청은 noop. 변경과 재요청이 함께 오면 change 하나)
  ├ 5-1. 메뉴·가격 버전이 지금과 다르면 reprice → 챗봇이 다시 계산해 같은 거래로 재제출
  ├ 6. 유효 변경
  │    ├ rev+1, revisions 추가(snapshot, diff[field,before,after], kind=new/change/proceed, via, client_key)
@@ -262,8 +263,8 @@
   - 대화에서는 `expected_rev`를 쓰지 않음(대화는 서버 순서대로 처리)
   - 단순 질문, 가격 비교, 비교 견적, 영수증 질문은 지금 표시값(previewOnly·receiptQuestion·비교)으로 걸러 **`chat_case_submit`을 부르지 않음** → 접수 snapshot이 바뀌지 않음
 - 진행 재요청(`proceed`)
-  - 내용이 같아도 처리 완료·진행 안 함 상태면 유효함(재활성화)
-  - 신규 상태에서 내용이 같은 진행 요청은 `duplicate`
+  - 내용이 같아도 처리 완료·진행 안 함 상태면 유효함(재활성화, rev+1)
+  - 신규·변경 요청 상태의 진행 요청과 시험 상담의 진행 요청은 `noop`
 - 직원 처리와 고객 변경의 경쟁은 보드 R2 계약(상태 version CAS)과 같은 행 잠금으로 순서가 정해짐
   - 직원 처리가 먼저면 고객 변경이 재활성화함
   - 고객 변경이 먼저면 직원 처리가 409로 거절됨
@@ -304,8 +305,8 @@
 ### 5-2. 멱등 키
 | 키 | 범위 | 보관 |
 |---|---|---|
-| `client_key`+`body_fp` | 상담 안에서 유일(`unique(case_id, client_key)`) | revision 기록과 함께 |
-| `notice_key` = `case_id:rev:kind` | 문자 의도 하나(같은 rev의 proceed와 겹치지 않게 kind 포함 — 보드 권장 채택) | outbox·staff_notices(1년 보존 정책을 따름) |
+| `client_key`+`body_fp` | 상담 안에서 유일 | 보드 `chat_case_submits`(받아들인 제출은 noop까지 한 줄, 첫 응답 저장 → 재시도 때 그대로 반환). stale·reprice·idempotency_conflict·자격 거절은 기록 안 함 |
+| `notice_key` = `case_id:rev:kind` | 문자 의도 하나. rev는 "받아들인 고객 제출 회차"라 회차와 1:1(보드 v1.0 §2-4) | outbox·staff_notices(1년 보존 정책을 따름) |
 | 직원 처리 `request_id` | 보드 R2 계약(`state_ver` CAS) | `chat_case_actions` |
 
 - `staff_notices`는 outbox로 승격하지 않고 그대로 "실제 발송 시도 기록"으로 둠(보드 권장 채택: accept_state 제약·보드 화면·`ops_lead_fail_claim` 경보가 이 표를 전제로 함). outbox는 "보내야 함" 의도만 담음
@@ -340,7 +341,7 @@
   - 롤백 기간의 문자는 옛 경로(`staff_notices`)만 씀. 다시 켤 때 그 키를 outbox `legacy`로 옮김
 - 보존·삭제
   - 서버
-    - 1년 보존. 지금은 `chat_logs` 트리거만 있음
+    - 1년 보존(보드 v1.0, 사용자 D1 확정): 운영 pg_cron 매일 04:00 KST, 상담 단위로 `latest_at` 1년 기준 삭제(staff_notices 포함). 기존 `chat_logs_purge` 트리거는 살아 있는 상담의 세션을 건너뛰게 고친 뒤, cron 검증 후 없앰. 접수 없는 대화 원문은 지금처럼 `created_at` 1년
     - 새 표(cases·revisions·tokens·outbox·actions·reads)의 삭제 순서와 방식(트리거/운영 pg_cron)은 보드 결정 13
     - 토큰은 만료 뒤 30일에 삭제함
   - 브라우저: 마지막 저장 뒤 30일이 지나면 열 때 지움(1-4). 홈페이지·견적 앱 모두
@@ -349,14 +350,14 @@
 ## 7. 보드·홈페이지 세션과 협의할 항목
 | # | 상대 | 항목 | 챗봇 제안 |
 |---|---|---|---|
-| 1 | 보드 | 재개 자격 표 `chat_case_resume`·RPC 3개 | 1-2 — **보드 v0.4 반영됨** |
-| 2 | 보드 | `chat_case_submit` 판정 순서·`unique(case_id, client_key)`·`latest_fp`·payload_hash unique 철회 | 4-1·4-2 — **보드 v0.4 반영됨** |
-| 3 | 보드 | `chat_case_outbox`·claim/done RPC, `staff_notices` 분리 유지 | 4-3·5 — **보드 v0.4 반영됨(보드 안 채택)** |
+| 1 | 보드 | 재개 자격 표 `chat_case_resume`·RPC 3개 | 1-2 — **보드 v1.0 반영됨** |
+| 2 | 보드 | `chat_case_submit` 판정 순서·`unique(case_id, client_key)`·`latest_fp`·payload_hash unique 철회 | 4-1·4-2 — **보드 v1.0 반영됨** |
+| 3 | 보드 | `chat_case_outbox`·claim/done RPC, `staff_notices` 분리 유지 | 4-3·5 — **보드 v1.0 반영됨(보드 안 채택)** |
 | 4 | 보드 | `via` 어휘 | 1-3 — **닫음(보드 어휘 채택)** |
 | 5 | 보드 | EA·세트 메뉴 id | 3-1 — **닫음**: id가 EA까지 뜻함, 세트 음료는 `choices`, 개수 규칙은 M1에 `pick_count` 추가 |
-| 6 | 보드 | R2 직원 처리 CAS와 고객 변경 행 잠금 순서 | 4-2 — **보드 v0.4 §3-2(state_ver CAS + 행 잠금)로 닫음** |
+| 6 | 보드 | R2 직원 처리 CAS와 고객 변경 행 잠금 순서 | 4-2 — **보드 v1.0 §3-2(state_ver CAS + 행 잠금)로 닫음** |
 | 7 | 보드 | 오래된 pending 회수 | 5-1 — **닫음**: claim RPC가 pending·만료 claimed를 함께 회수. 다음 접수 때 + Vercel cron. pg_cron(D1)을 켜면 10분 넘은 건 경보만(DB에서 문자 안 보냄). **cron 주기는 사용자 결정** |
-| 8 | 보드 | 이관 T0·증분·대조 SQL, 롤백 역동기화, 보존 삭제 연쇄 | 6 — 보드 v0.4 §7 반영. 보존 실행 방식은 보드 D1(사용자 결정) |
+| 8 | 보드 | 이관 T0·증분·대조 SQL, 롤백 역동기화, 보존 삭제 연쇄 | 6 — 보드 v1.0 §7 반영. 보존 실행 방식은 보드 D1(사용자 결정) |
 | 9 | 홈페이지 | localStorage `{sid, token, at, pending}` 저장·30일 정리·`storage` 이벤트 | 1-4 |
 | 10 | 홈페이지 | 409 `stale_rev` 화면(바뀐 내용 보여 주고 다시 확인) | 2-1 |
 | 11 | 홈페이지 | 가스 칸을 넣을지, 날짜를 본 입력으로 옮기는 화면 | 2-3 |
@@ -396,15 +397,15 @@
 | ID | 담당 | 대응 | 위치 | 상태 |
 |---|---|---|---|---|
 | R1 | 챗봇(주)·보드·홈페이지 | sid와 고객 재개 자격 분리, 해시 저장·30일 연장·폐기, CORS는 인증 아님, 상황별 처리표, 전화 자동 병합 금지, kind 고정·via 분리 | 1장 | 반영(보드 표·홈페이지 저장은 협의 1·9) |
-| R2 | 보드(주) | 직원 처리 CAS·request_id 멱등·409·최초 생성 unique·수동 신규 복귀·[시험] 별도 플래그 | 보드 #278 §3-2 | 보드 v0.4 반영(state_ver CAS·request_id·409·is_test). 챗봇은 4-2에서 행 잠금 순서를 맞춤 |
+| R2 | 보드(주) | 직원 처리 CAS·request_id 멱등·409·최초 생성 unique·수동 신규 복귀·[시험] 별도 플래그 | 보드 #278 §3-2 | 보드 v1.0 반영(state_ver CAS·request_id·409·is_test). 챗봇은 4-2에서 행 잠금 순서를 맞춤 |
 | R3 | 챗봇(주)·보드 | 최신 snapshot 해시와만 비교(A→B→A), client_key 재시도, expected_rev 409, 변경 칸에 날짜·시간·주소·전기·가스·옵션·연락처·요청 포함, 비교·질문은 snapshot 불변 | 4-1·4-2·3-1 | 반영(보드 협의 2) |
 | R4 | 챗봇·보드 공동 | 한 거래에 snapshot·revision·outbox, claim·lease, sent/failed/unknown, unknown 무재발송·재조정, 변경마다 1회, 묶음 철회, exactly-once 표현 안 함, 완료 기준 = 커밋 | 4-3·5 | 반영(보드 협의 3·7) |
-| R5 | 보드(주)·홈페이지 | 통계 유형은 kind, 유입은 via(unknown 포함), first_at KST·같은 제외 조건, 캐시 기준 시각, 상태 집계 상호 배타 | 보드 #278 §4-4 | 보드 v0.4 반영. via 어휘는 보드 안 채택 |
+| R5 | 보드(주)·홈페이지 | 통계 유형은 kind, 유입은 via(unknown 포함), first_at KST·같은 제외 조건, 캐시 기준 시각, 상태 집계 상호 배타 | 보드 #278 §4-4 | 보드 v1.0 반영. via 어휘는 보드 안 채택 |
 | R6 | 홈페이지(주)·보드 | 13줄 이상 다운로드 차단, 모든 유효 품목, 0원과 미확정 구별, 미검증 차단, rev 고정 | 홈페이지 문서(작성 중) | 홈페이지 초안 대기(보드 #278 §5 데이터 계약은 반영) |
 | R7 | 홈페이지 | 양식 오류·외부 연결 정리는 양식 담당 승인 뒤, 승인 전 엑셀 공개 보류 | 홈페이지 문서·계획 §12-21 | 결정 대기(양식 담당) |
 | R8 | 챗봇(주)·홈페이지·보드 | id 우선, 비활성·불일치는 이름 대체 금지, 부분 합계 확정 금지, legacy만 유일 이름 매핑, 전수 대응표, 최소 50은 예시 | 2-4·3장 | 반영(보드 협의 5) |
 | R9 | 홈페이지(주)·챗봇 | 연락처·요청 변경 포함, 입력 검사 시험 추가, 목록·통계 PII 비노출 | 3-1·3-3 | 계약 반영, 화면은 홈페이지(협의 12) |
-| R10 | 보드(주)·홈페이지 | 안정 커서, 필터 이탈·삭제, 전체 재동기화, 메모 편집 보호, 한도 부하 시험 | 보드 #278 §4-3 | 보드 v0.4 반영. 화면 쪽은 홈페이지 문서 대기 |
+| R10 | 보드(주)·홈페이지 | 안정 커서, 필터 이탈·삭제, 전체 재동기화, 메모 편집 보호, 한도 부하 시험 | 보드 #278 §4-3 | 보드 v1.0 반영. 화면 쪽은 홈페이지 문서 대기 |
 | R11 | 홈페이지(주)·보드 | 읽기·처리·엑셀 권한, 서버 재검사, CSRF, 계정 중지 즉시 차단, return URL 허용 목록, HTTPS·Referrer-Policy·no-store, 감사행 증가량·보존, 이스케이프 | 홈페이지 문서 | 홈페이지 초안 대기. 문자 링크 id는 권한 아님(4-3) |
 | R12 | 챗봇·보드 | 직접 챗봇도 새 계약, T0·증분·대조, 옛·새 문자 경로 단일화, 롤백 시 최신 기록 유지, 보존·삭제 연쇄, 로컬 30일 정리 | 6장·보드 #278 §7 | 반영. 보존 실행 방식은 보드 D1(사용자 결정) |
 | R13 | 챗봇(주) | 문서 우선순위 지정, 요구사항에 최신 결정 표시, p_via 의미 고정(kind 기준 필터), 액션 의미·stats·엑셀 범위 | 머리말·요구사항 문서·계획 §5 | 반영 |
