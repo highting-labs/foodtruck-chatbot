@@ -6,15 +6,21 @@
 const { outboxClaim, outboxSettle, outboxStale } = require('./board-rpc.js');
 const staff = require('../notification/staff-notice.js');
 
+const FOOD_TYPES = ['menu', 'set', 'drink'];
+
 function noticeFor(row) {
   const info = row.info || {}, ev = info.event || {}, q = row.quote || {};
-  const items = (q.lines || []).filter((l) => !l.type || l.type === 'menu').map((l) => ({ name: l.name, servings: l.qty, unit: l.unit }));
+  // 손님이 고른 먹거리 줄: 일반 메뉴·세트(커피 세트 등)·음료. 출장비·기타비용·서비스 줄은 문자 메뉴에 넣지 않음(GPT #341 P1)
+  const items = (q.lines || []).filter((l) => !l.type || FOOD_TYPES.includes(l.type)).map((l) => ({ name: l.name, servings: l.qty, unit: l.unit }));
+  // 확정 견적일 때만 금액을 넘김. review·consult·부분 합계면 금액 없이 '견적 확인 필요'(확정 견적처럼 보이지 않게)
+  const confirmed = q.quote_status === 'ok' && q.amount_state !== 'partial';
   const n = staff.buildNotice({
     kind: row.kind, source: row.source === 'quick' ? 'quick' : 'chat', sessionId: row.case_id,
     eventDate: ev.date_tbd ? '' : ev.date, time: ev.start && ev.end ? `${ev.start}~${ev.end}` : ev.start,
-    region: ev.region_label || ev.region, items, subtotal: q.subtotal,
+    region: ev.region_label || ev.region, items, subtotal: confirmed ? q.subtotal : null, needsCheck: !confirmed,
   });
-  return { ...n, eventKey: row.notice_key };   // staff_notices 키를 outbox 키에 묶음(같은 접수 회차 = 같은 키)
+  const text = confirmed ? n.text : n.text.replace(/\n\n보드 상담 바로가기/, '\n※ 견적 확인 필요\n\n보드 상담 바로가기');
+  return { ...n, text, eventKey: row.notice_key };   // staff_notices 키를 outbox 키에 묶음(같은 접수 회차 = 같은 키)
 }
 
 const resultOf = (s) => (s === 'accepted' ? 'accepted' : s === 'failed' ? 'failed' : 'unknown');
