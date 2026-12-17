@@ -1,7 +1,8 @@
 // src/consult/http.js — 견적 통합 개편 고객 API 공통(M0 §1-1·§1-5·§2-1)
-// - 기능 스위치: HOME_QUOTE_V2=1일 때만 열림(끄면 404 — 운영·미리보기에서 숨김)
+// - 기능 스위치: HOME_QUOTE_V2=1일 때만 열림(끄면 404 — 운영·미리보기에서 숨김). 판정은 src/consult/switch.js
 // - 출처: HTTPS 정규 주소만. Origin이 있는데 목록 밖이면 403 origin_denied. http·www는 허용하지 않음
 // - 자격·snapshot 응답은 Cache-Control: no-store. 토큰은 X-Consult-Token 헤더로만(주소·로그에 남기지 않음)
+const { apiOn } = require('./switch.js');
 const crypto = require('crypto');
 
 const DEFAULT_ORIGINS = ['https://foodtruckhouse.com', 'https://foodtruck-quote.vercel.app'];
@@ -22,7 +23,7 @@ const fail = (res, status, code, extra) => send(res, status, { ok: false, code, 
 
 /** 공통 입구. 통과하면 true, 아니면 응답을 보내고 false */
 function guard(req, res, methods) {
-  if (process.env.HOME_QUOTE_V2 !== '1') { fail(res, 404, 'not_found'); return false; }
+  if (!apiOn()) { fail(res, 404, 'not_found'); return false; }
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Vary', 'Origin');
   const origin = req.headers && req.headers.origin;
