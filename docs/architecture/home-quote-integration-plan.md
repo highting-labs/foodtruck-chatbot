@@ -156,7 +156,7 @@
 | `hp_chat_case_act_v2` | 키, 직원 해시, session_id, 처리(done/dropped/new/ack/memo), `p_rev`, 메모 | §6-3 조건부 결과(`changed:true`면 화면이 최신 내용 재확인 안내) |
 
 - 간소화 매니저 화면(§3)에 맞춘 계약 보강
-  - 목록 `hp_chat_cases_v2`: 탭 인자를 상태 5개(new / change / done / dropped / all)로. 경로 필터 인자 `p_via`(all / quick / chat) 추가, 탭 건수도 필터 기준. 대응: `home_quick` → 간편견적, `home_chat`·`chatbot_direct` → 대화상담, `unknown` → 전체에서만 보임. 출력에 경로(`via`), 변경 횟수, 행사일·지역을 넣고 금액·검증·문자 상태는 뺌
+  - 목록 `hp_chat_cases_v2`: 탭 인자를 상태 5개(new / change / done / dropped / all)로. 경로 필터 인자 `p_via`(all / quick / chat) 추가, 탭 건수도 필터 기준. **필터는 `kind`(session_id가 `quick-`로 시작하는지)로 계산함**(보드 권고): 이관한 옛 상담은 `via`가 대부분 `unknown`이라 `via`로 거르면 필터에서 빠지기 때문. `via`는 유입 입구 표시와 통계에만 씀. 간편견적에서 대화로 이어 간 상담(§6-1)은 `quick-` 번호라 간편견적으로 분류됨. 출력에 경로(`via`), 변경 횟수, 행사일·지역을 넣고 금액·검증·문자 상태는 뺌
   - "변경 요청" 탭 = 직원이 처리(완료·진행 안 함)한 뒤 고객이 유효 변경 또는 진행 재요청을 한 건. 보드 `chat_cases`의 재활성화 기록·변경 표시로 거름. 진행 안 함 건은 내용만 바뀌어도 이 탭에 올림(§12-19 확정)
   - 상세 `hp_chat_case_v2`: 변경 이력을 칸 단위(항목·이전 값·이후 값·시각)로 줌. 대화 원문은 줄마다 시각 포함
   - 통계 `hp_chat_stats_v2`(새로): 기간 단위(day/week/month)와 개수를 받아, 기간별·경로별 접수 수, 경로별 결과, 지금 남은 신규·변경 요청 수를 줌. 집계만 주고 개인정보 없음
