@@ -54,7 +54,8 @@ async function outboxClaim({ limit = 20 } = {}) {
 async function outboxSettle({ noticeKey, claimToken, result, reason }) {
   const r = await rpc('chat_outbox_settle', { p_notice_key: noticeKey, p_claim_token: claimToken, p_result: result, p_reason: reason || null });
   const d = one(r.data);
-  return { ok: r.ok, applied: !!(d && d.applied) };
+  // 보드 시험 DB 확인: boolean을 돌려줌. 행 모양 [{applied}]도 받음
+  return { ok: r.ok, applied: r.ok && (d === true || !!(d && d.applied === true)) };
 }
 
 module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, outboxClaim, outboxSettle };

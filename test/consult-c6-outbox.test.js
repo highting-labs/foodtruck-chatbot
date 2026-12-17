@@ -89,3 +89,11 @@ test('보드 장애면 아무것도 보내지 않음', async () => {
   try { const r = await sweepOutbox({ send: async () => { sent++; return { state: 'accepted' }; } }); assert.strictEqual(r.ok, false); assert.strictEqual(sent, 0); }
   finally { rpc.setRpc(prev); }
 });
+
+test('보드 정산 응답이 boolean이어도 반영 여부를 맞게 읽음(시험 DB 확인)', async () => {
+  for (const [data, want] of [[true, true], [false, false], [[{ applied: true }], true], [null, false]]) {
+    const prev = rpc.setRpc(async () => ({ ok: true, data }));
+    try { assert.strictEqual((await rpc.outboxSettle({ noticeKey: 'k', claimToken: 't', result: 'accepted' })).applied, want); }
+    finally { rpc.setRpc(prev); }
+  }
+});
