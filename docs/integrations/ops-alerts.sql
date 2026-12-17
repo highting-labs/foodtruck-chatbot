@@ -14,7 +14,7 @@
 create table if not exists public.ops_alerts (
   id              bigint generated always as identity primary key,
   group_key       text not null check (char_length(group_key) <= 60),   -- 종류:경로 코드(같은 장애 묶음)
-  kind            text not null check (kind in ('error','store','lead_fail')),   -- 손님에게 오류 답 / 상담 저장 실패 / 직원 접수 문자 실패·불명 요약
+  kind            text not null check (kind in ('error','store','lead_fail','outbox_stale')),   -- outbox_stale: 처리 안 된 접수 알림 경보(ops-alerts-outbox-stale.sql) / 손님에게 오류 답 / 상담 저장 실패 / 직원 접수 문자 실패·불명 요약
   place           text not null check (place in ('ai_call','ai_classify','server_exception','tool_loop_end','chat_lead_failed','multi_site_lead_failed','quick_store_failed','cron','other')),
   first_at        timestamptz not null default now(),
   last_at         timestamptz not null default now(),
