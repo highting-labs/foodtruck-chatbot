@@ -372,3 +372,13 @@ test('커피세트 음료(12-17 확정): 베이직 7종 서버 검증, 실속은
   const line = (r.body.snapshot?.lines || []).find((l) => l.qid === 6);
   assert.deepEqual(line?.choices, seven);
 });
+
+test('간편견적 지문 = 대화 접수가 같은 견적으로 다시 계산한 지문(진행 요청이 변경으로 잡히지 않게 — 실제 모델 R7 재시험)', async () => {
+  const first = await call(submit, body({ client_key: 'test-key-fp-1' }));
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const a = board.submissions().at(-1);
+  const { semanticFp } = require('../src/consult/snapshot.js');
+  const { optionsOf } = require('../src/consult/chat-submit.js');
+  const lines = (a.p_quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type));
+  assert.equal(semanticFp({ items: lines, options: optionsOf(a.p_quote) }, a.p_info), a.p_fp);
+});

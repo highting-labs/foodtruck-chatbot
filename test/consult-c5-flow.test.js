@@ -184,7 +184,8 @@ test('P1 간편견적 → 대화 접수: 새 계산 없으면 이전 견적·지
   assert.equal(a.p_proceed, true);
   assert.deepEqual(a.p_quote.lines, prevQuote.lines, '이전 견적(고른 음료 포함) 그대로 — consult로 덮지 않음');
   assert.deepEqual([a.p_info.event.region, a.p_info.event.start, a.p_info.event.date, a.p_info.power.elec, a.p_info.contact.phone], ['198', '11:00', '2027-03-05', 'yes', '01000000155']);
-  assert.equal(a.p_info.request.inquiry, '진행 요청');
+  assert.equal(a.p_info.request.inquiry, '', '진행 요청은 정보를 바꾸지 않음(보드가 proceed로 판정하게)');
+  assert.equal(a.p_fp, require('../src/consult/snapshot.js').semanticFp({ items: prevQuote.lines, options: require('../src/consult/chat-submit.js').optionsOf(prevQuote) }, a.p_info));
   off();
 });
 
@@ -323,5 +324,13 @@ test('응답 답 글의 전화번호는 끝 4자리만(모델이 동의 턴 번�
   const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('견적서 받을 곳(010-0000-0151)으로 접수했어요.')] });
   assert.ok(!r.body.reply.includes('010-0000-0151'), r.body.reply);
   assert.match(r.body.reply, /\*\*\*-\*\*\*\*-0151/);
+  off();
+});
+
+test('draft(접수 전) 상담에 회차 1 이상을 보내면 모델 전에 409 stale_rev latest 0', async () => {
+  on();
+  const board = fakeBoard();
+  const r = await run({ board, headers: H, body: turn({ expected_rev: 1 }), script: [] });
+  assert.deepEqual([r.status, r.body.code, r.body.latest.rev, r.modelCalls], [409, 'stale_rev', 0, 0]);
   off();
 });

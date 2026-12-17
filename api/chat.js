@@ -88,6 +88,8 @@ module.exports = async function handler(req, res) {
     turn.stateIn = req.body.state;   // body_fp 재료는 화면이 보낸 상태 그대로(서버가 풀기 전)
     turn.bodyFp = turnFp(turn, req.body.messages, req.body.state);   // 가림·모델 처리 전에 고정(GPT #346)
     // C-3 순서: 자격 → 저장된 같은 요청(재전송) 확인 → stale → 모델. 활성 상담은 회차가 맞아도 먼저 재전송인지 보드에 물음(같은 회차 noop 재전송·같은 키 다른 본문도 모델 전에)
+    // 아직 접수 전(draft)인데 회차를 1 이상으로 보내면 옛 회차 기준 턴 — 모델 전에 409(실제 모델 R7 재시험 관찰)
+    if (turn.state !== 'active' && turn.expectedRev !== 0) return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: 0, snapshot: null } });
     if (turn.state === 'active') {
       const caseId = turn.caseId || turn.sid;
       const [cur, rp] = await Promise.all([caseCurrent({ caseId }), caseReplay({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp })]);
@@ -236,7 +238,7 @@ async function mainTurn(req, res, turn, store) {
       const proceeded = turn.proceed || proceedIntent(lastUser ? String(lastUser.content || '') : '');
       if (proceeded) {
         store.menuData = conv.menuData;
-        await store.submit({ note: '진행 요청' }, {});
+        await store.submit({}, {});   // 정보는 그대로(메모를 넣으면 지문이 바뀌어 보드가 진행이 아니라 변경으로 봄 — 실제 모델 R7 재시험)
         if (store.out && store.out.error) return res.json({});   // 응답 감싸기가 오류 상태·칸으로 바꿈
       }
       leadNote.unshift({ type: 'text', text: caseNoteText(turn.current, proceeded && store.out && store.out.ok) });
