@@ -197,7 +197,7 @@
 ### 2-3-2. 보드 v1.0(690c9be) 출력 칸에 맞춰 챗봇이 보내는 것
 - revision마다 `info`(보드 §5-1a)
   - contact: 이름·전화·이메일
-  - event: 날짜·`date_tbd`(미정)·시작·종료·지역·주소·전기·실내외
+  - event: 날짜·`date_tbd`(미정)·시작·종료·지역·`region_label`(접수 당시 `/api/menus` regions의 label)·주소·전기·실내외
   - request: 요청사항(+ 전할 말)
   - 엑셀 오른쪽 칸과 상세 화면에 씀
 - 대화 카드: `chat_logs.meta.card = {type, v, data}`(보드 §4-2a)
