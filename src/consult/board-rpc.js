@@ -57,6 +57,15 @@ async function caseSubmit({ caseId, sid, tokenHash, clientKey, bodyFp, expectedR
   return { ok: r.ok, data: r.ok ? r.data : null };
 }
 
+/** 같은 client_key가 이미 저장됐는지(보드 chat_case_replay — C-3: 자격 → 저장된 재전송 확인 → stale). 함수가 없거나 응답이 이상하면 ok:false
+ *  → { ok, found, match(같은 body_fp), result(new|change|proceed|noop), rev(그 요청이 만든 회차) } */
+async function caseReplay({ caseId, sid, tokenHash, clientKey, bodyFp }) {
+  const r = await rpc('chat_case_replay', { p_case_id: caseId, p_session_id: sid, p_token_hash: tokenHash, p_client_key: clientKey, p_body_fp: bodyFp });
+  const d = r.ok ? one(r.data) : null;
+  if (!d || typeof d.found !== 'boolean') return { ok: false };
+  return { ok: true, found: d.found, match: d.match === true, result: d.result, rev: Number.isInteger(d.rev) ? d.rev : null };
+}
+
 /** 밀린 문자 회수: pending·lease 만료 claimed를 잡음(보드 §6-2, 10장 C-6) → rows [{notice_key, case_id, rev, kind, claim_token, source, quote, info}] */
 async function outboxClaim({ limit = 20 } = {}) {
   const r = await rpc('chat_outbox_claim', { p_limit: limit });
@@ -79,4 +88,4 @@ async function outboxStale() {
   return { ok: true, pendingOld: n(d.pending_old), claimedOld: n(d.claimed_old), held: n(d.held) };
 }
 
-module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, caseSubmit, outboxClaim, outboxSettle, outboxStale };
+module.exports = { caseReplay, setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent, caseSubmit, outboxClaim, outboxSettle, outboxStale };

@@ -6,6 +6,8 @@ const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabas
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
 
 const { randomBytes } = require('node:crypto');
+const { turnStore } = require('../consult/chat-context.js');
+const { maskFreeText } = require('../consult/snapshot.js');
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
 // 상담 기록에 남길 수 있는 상담 번호인지(화면은 UUID를 씀). 직원 문자도 이 기준으로 보드 바로가기를 만들 수 있을 때만 보냄(#290)
@@ -33,6 +35,8 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   if (!key) return { ok: false, skipped: 'no key' };
   const sid = String(sessionId || '');
   if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
+  // 새 계약 턴(홈페이지 대화): 연락처는 보드 상담 정보에만 — 대화 기록에는 전화·이메일 형식을 가려서 남김(GPT #346)
+  if (turnStore()) { userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply)); }
   const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
   if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk }, page: cut(page, 30) || null });

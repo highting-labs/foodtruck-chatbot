@@ -1,0 +1,197 @@
+// 견적 통합 개편 C5 안정화(GPT #346 P0·P1) — 실제 모델 없이 모의 도구 호출로 /api/chat 전체 경로를 시험
+// 바깥 서비스는 전부 가짜: 모델(api.anthropic.com), 보드 RPC(sb.test), 시트·Slack. 실제 문자·보드·시트로 아무것도 가지 않음. 번호는 가짜(010-0000-01xx)
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(process.env, {
+  ANTHROPIC_API_KEY: 'test', SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'test', CHAT_LOG_KEY: 'test-key', RL_OFF: '1',
+  SHEET_WEBHOOK_URL: 'https://sheet.test/hook', SLACK_WEBHOOK_QUOTE: 'https://slack.test/quote', SLACK_WEBHOOK_LEAD: 'https://slack.test/lead',
+});
+const { newSid, newToken, hashToken } = require('../src/consult/http.js');
+const { runTurn } = require('../src/consult/chat-context.js');
+const { handleLead } = require('../src/notification/lead.js');
+const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
+
+const ORIGIN = 'https://foodtruckhouse.com';
+const CONSENT = { version: 'privacy-2025-12-04/consent-v1' };
+const SEVEN = CLASSIC_DRINKS.slice(0, 7);
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+let tid = 0;
+const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + ++tid, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } });
+const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2027-03-05', startTime: '11:00', powerAvailable: true };
+const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직세트 200잔', region: '강남구', eventDate: '2027-03-05', drinkChoice: SEVEN.join(', ') };
+
+// 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
+function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null } = {}) {
+  const b = { state, rev, quote, info, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
+  b.handle = (name, a) => {
+    b.calls.push(name);
+    if (name === 'chat_resume_check') return [{ valid: true, state: b.state, case_id: b.state === 'active' ? 'case-1' : null }];
+    if (name === 'chat_case_current') return b.state === 'active' ? [{ rev: b.rev, quote: b.quote, info: b.info, status_for_customer: 'received' }] : [];
+    if (name === 'chat_case_replay') {
+      const k = b.keys.get(a.p_client_key);
+      return k ? { found: true, match: k.fp === a.p_body_fp, result: k.result, rev: k.rev } : { found: false };
+    }
+    if (name === 'chat_case_submit') {
+      b.submits.push(a);
+      if (submitError) return submitError;
+      const k = b.keys.get(a.p_client_key);
+      if (k) return k.fp === a.p_body_fp ? { ok: true, result: k.result, rev: k.rev, case_id: 'case-1', replay: true, notice_key: k.notice } : { error: 'idempotency_conflict' };
+      if (a.p_expected_rev !== b.rev) return { error: 'stale', rev: b.rev, latest: b.quote, latest_info: b.info };
+      const result = b.rev === 0 ? 'new' : 'change';
+      b.rev += 1; b.state = 'active'; b.quote = a.p_quote; b.info = a.p_info;
+      const notice = `case-1:${b.rev}:${result}`;
+      b.keys.set(a.p_client_key, { fp: a.p_body_fp, result, rev: b.rev, notice });
+      b.outbox.push(notice); b.logs.push(...(a.p_logs || []));
+      return { ok: true, result, rev: b.rev, case_id: 'case-1', notice_key: notice };
+    }
+    if (name === 'chat_log_add') { b.logs.push(a); return { ok: true }; }
+    return null;
+  };
+  return b;
+}
+
+async function run({ board, body, script = [], headers = {} }) {
+  const queue = [...script];
+  const out = { legacy: [], modelCalls: 0 };
+  const json = (status, v) => ({ ok: status >= 200 && status < 300, status, json: async () => v, text: async () => JSON.stringify(v) });
+  const realFetch = global.fetch;
+  global.fetch = async (url, opt = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://api.anthropic.com/')) { out.modelCalls++; if (!queue.length) throw new Error('모델 답이 모자람'); return json(200, queue.shift()); }
+    if (u.startsWith('https://slack.test/') || u === 'https://sheet.test/hook') { out.legacy.push(u); return json(200, {}); }
+    if (u.startsWith('https://sb.test/rest/v1/rpc/')) {
+      const name = u.split('/').pop(); const a = opt.body ? JSON.parse(opt.body) : {};
+      const r = board ? board.handle(name, a) : null;
+      return r === null ? json(500, {}) : json(200, r);
+    }
+    if (u.startsWith('https://sb.test/')) return json(500, {});
+    throw new Error('시험이 모르는 주소로 나감: ' + u);
+  };
+  const res = { statusCode: 200, headers: {}, body: null, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, status(s) { this.statusCode = s; return this; },
+    json(o) { this.body = o; return this; }, end() { return this; } };
+  delete require.cache[require.resolve('../api/chat.js')];
+  const handler = require('../api/chat.js');
+  try { await handler({ method: 'POST', headers: { origin: ORIGIN, ...headers }, body }, res); }
+  finally { global.fetch = realFetch; }
+  return { status: res.statusCode, body: res.body, headers: res.headers, ...out };
+}
+
+const SID = newSid(), TOKEN = newToken();
+const H = { 'x-consult-token': TOKEN };
+const turn = (extra) => ({ sid: SID, sessionId: SID, client_key: 'ck-flow-' + (++tid), expected_rev: 0, via: 'home_chat', contact_mode: 'keep', page: 'home', messages: [{ role: 'user', content: '베이직 200잔 견적요' }], ...extra });
+const consentTurn = (extra) => turn({ contact_mode: 'replace', consent: CONSENT, input: { contact: { name: '[시험]', phone: '010-0000-0151' } },
+  messages: [{ role: 'user', content: '베이직 200잔 견적요' }, { role: 'assistant', content: '견적이에요' }, { role: 'user', content: '견적서 받을 곳: 010-0000-0151' }], ...extra });
+const on = () => { process.env.HOME_QUOTE_V2 = '1'; };
+const off = () => { delete process.env.HOME_QUOTE_V2; };
+
+test('P0 공통 접수: 동의 턴의 submit_lead → 보드 접수 1건(kind chat), 옛 시트·Slack 0건, 응답에 회차·가린 연락처·카드 음료', async () => {
+  on();
+  const board = fakeBoard();
+  const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(board.submits.length, 1);
+  assert.equal(board.submits[0].p_kind, 'chat');
+  assert.equal(board.submits[0].p_info.contact.phone, '01000000151', '연락처 칸 번호(모델이 적은 0150 아님)');
+  assert.deepEqual(r.legacy, [], '옛 경로(시트·Slack) 발송 없음');
+  assert.deepEqual([r.body.status, r.body.rev, r.body.contact_masked.phone], ['created', 1, '***-****-0151']);
+  assert.ok(!JSON.stringify(r.body).includes('01000000151'));
+  assert.equal(board.outbox.length, 1);
+  assert.equal(r.headers['cache-control'], 'no-store');
+  off();
+});
+
+test('P1 기록 중복 제거·카드 기록: 보드 p_logs는 비우고 상담 기록은 1건, 기록 meta에는 검사 통과 카드만(원본 견적·연락처 없음)', async () => {
+  on();
+  const board = fakeBoard();
+  await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+  assert.deepEqual(board.submits[0].p_logs, []);
+  const rows = board.logs.filter((l) => Array.isArray(l.p_rows)).flatMap((l) => l.p_rows);
+  assert.equal(rows.filter((r) => r.role === 'user').length, 1, '손님 글은 상담 기록 한 곳에 한 번');
+  const logText = JSON.stringify(rows);
+  assert.ok(!logText.includes('010-0000-0151') && !logText.includes('01000000151'), '기록에 연락처 원문 없음(가림)');
+  const card = rows.find((r) => r.role === 'assistant').meta.card;
+  assert.equal(card.type, 'quote');
+  assert.deepEqual(card.data.lines[0].choices, SEVEN);
+  off();
+});
+
+test('P0 첫 접수에 동의·연락처 없음: 모델이 번호를 적어도 보드 호출 0, 옛 발송 0, card ask + need_contact', async () => {
+  on();
+  const board = fakeBoard();
+  const r = await run({ board, headers: H, body: turn({ messages: [{ role: 'user', content: '베이직 200잔, 연락처 [연락처 가림]' }] }), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('연락처 남겨 주세요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(board.submits.length, 0);
+  assert.deepEqual(r.legacy, []);
+  assert.deepEqual([r.body.card, r.body.need_contact], ['ask', true]);
+  off();
+});
+
+test('P0 모든 handleLead 호출 경로(문의·다회·최소미달·자동 접수 모듈이 직접 부르는 함수)가 새 계약 턴에서는 공통 접수기로, 접수기가 없으면 보류', async () => {
+  let calls = 0;
+  const store = { submit: async () => { calls++; return { status: 'submitted', kind: 'new', fields: null, delivery: { alert: 'unknown', sheet: 'skip', channel: 'case' } }; } };
+  const realFetch = global.fetch; let outbound = 0;
+  global.fetch = async () => { outbound++; return { ok: true, status: 200, json: async () => ({}) }; };
+  try {
+    const out = await runTurn(store, () => handleLead({ contactName: '[시험]', phone: '010-0000-0152', menu: '문의' }, { multiSite: { quote: 'x' } }));
+    assert.equal(out.delivery.channel, 'case');
+    const held = await runTurn({}, () => handleLead({ contactName: '[시험]', phone: '010-0000-0153' }, {}));
+    assert.deepEqual([held.status, held.skippedQuestion], ['not_sent', true]);
+    assert.equal(calls, 1);
+    assert.equal(outbound, 0, '문자·시트·보드로 나간 요청 없음');
+  } finally { global.fetch = realFetch; }
+});
+
+test('P1 멱등 순서: 첫 응답 유실 뒤 같은 키·같은 본문 재전송은 모델 없이 저장 결과(200 replay), 같은 키 다른 본문 409, 새 키 옛 회차 409 stale', async () => {
+  on();
+  const board = fakeBoard();
+  const first = consentTurn({ client_key: 'ck-flow-replay-1' });
+  await run({ board, headers: H, body: first, script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+  assert.equal(board.rev, 1);
+  const again = await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
+  assert.deepEqual([again.status, again.body.replay, again.body.rev, again.body.status, again.modelCalls], [200, true, 1, 'created', 0]);
+  const other = await run({ board, headers: H, body: { ...JSON.parse(JSON.stringify(first)), messages: [...first.messages.slice(0, 2), { role: 'user', content: '견적서 받을 곳: 010-0000-0154' }] }, script: [] });
+  assert.deepEqual([other.status, other.body.code], [409, 'idempotency_conflict']);
+  const stale = await run({ board, headers: H, body: turn({ expected_rev: 0 }), script: [] });
+  assert.deepEqual([stale.status, stale.body.code, stale.body.latest.rev, stale.modelCalls], [409, 'stale_rev', 1, 0]);
+  assert.equal(board.submits.length, 1);
+  off();
+});
+
+test('P1 저장 실패는 200 답으로 숨기지 않음: 보드 장애 503, 자격 충돌 403', async () => {
+  on();
+  for (const [err, status, code] of [[{ error: 'whatever' }, 503, 'store_unavailable'], [{ error: 'session_conflict' }, 403, 'resume_invalid']]) {
+    const board = fakeBoard({ submitError: err });
+    const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+    assert.deepEqual([r.status, r.body.code, r.body.ok], [status, code, false], JSON.stringify(r.body));
+    assert.deepEqual(r.legacy, []);
+  }
+  off();
+});
+
+test('P1 간편견적 → 대화 접수: 새 계산 없으면 이전 견적·지역 key·전기 유지, 진행 요청은 proceed', async () => {
+  on();
+  const prevQuote = { quote_status: 'ok', subtotal: 820000, vat: 82000, total: 902000, menu_version: 'v1', lines: [{ type: 'set', qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', price: 4000, amount: 800000, choices: SEVEN }] };
+  const prevInfo = { contact: { name: '[시험]', phone: '01000000155', email: '' }, event: { date: '2027-03-05', date_tbd: false, start: '11:00', end: '14:00', region: '198', region_label: '서울·경기남부', loc: '확정', address: '[시험] 주소' }, power: { elec: 'yes', gas: 'unknown' }, request: { inquiry: '', offMenu: '', note: '' } };
+  const board = fakeBoard({ state: 'active', rev: 1, quote: prevQuote, info: prevInfo });
+  const r = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '이대로 진행해 주세요' }] }),
+    script: [tool('submit_lead', { contactName: '[시험]', note: '진행 요청' }), text('진행으로 전달했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const a = board.submits[0];
+  assert.equal(a.p_proceed, true);
+  assert.deepEqual(a.p_quote.lines, prevQuote.lines, '이전 견적(고른 음료 포함) 그대로 — consult로 덮지 않음');
+  assert.deepEqual([a.p_info.event.region, a.p_info.event.start, a.p_info.event.date, a.p_info.power.elec, a.p_info.contact.phone], ['198', '11:00', '2027-03-05', 'yes', '01000000155']);
+  assert.equal(a.p_info.request.inquiry, '진행 요청');
+  off();
+});
+
+test('입구: sid 없는 홈페이지 요청 400, 허용 밖 출처 403, 스위치 꺼지면 sid 있어도 옛 경로(회귀)', async () => {
+  on();
+  const noSid = await run({ body: { messages: [{ role: 'user', content: '안녕하세요' }], page: 'home' } });
+  assert.deepEqual([noSid.status, noSid.body.fields[0].field], [400, 'sid']);
+  const bad = await run({ headers: { ...H, origin: 'https://evil.test' }, body: turn() });
+  assert.deepEqual([bad.status, bad.body.code], [403, 'origin_denied']);
+  off();
+  const legacy = await run({ headers: {}, body: { messages: [{ role: 'user', content: '베이직 200잔 견적요' }], sessionId: 'legacy-0001', page: 'test' }, script: [tool('calculate_quote', CALC), text('견적이에요')] });
+  assert.equal(legacy.status, 200);
+  assert.ok(!('rev' in legacy.body) && !('need_contact' in legacy.body));
+});

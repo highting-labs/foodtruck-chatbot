@@ -123,7 +123,7 @@ test('접수: kind chat·멱등 키·서버 동의 시각·로그 rk, 베이직 
     const a = b.calls.find((c) => c.name === 'chat_case_submit').args;
     assert.deepStrictEqual([a.p_kind, a.p_via, a.p_client_key, a.p_expected_rev], ['chat', 'home_chat', 'ck-c5-sub-0001', 0]);
     assert.deepStrictEqual(a.p_consent, { version: CONSENT_VERSION, at: '2026-12-17T00:00:00.000Z' });
-    assert.deepStrictEqual(a.p_logs, [{ role: 'user', content: MSGS[0].content, meta: { rk: 'ck-c5-sub-0001' } }]);
+    assert.deepStrictEqual(a.p_logs, [], '대화 기록은 기존 상담 기록 한 곳(중복 제거)');
     assert.deepStrictEqual(a.p_quote.lines.find((l) => l.qid === 3).choices, SEVEN);
     assert.strictEqual(a.p_info.contact.phone, '01000000130');
     assert.ok(!a.p_info.request.inquiry.includes('0132'), '요청 글 전화 가림');

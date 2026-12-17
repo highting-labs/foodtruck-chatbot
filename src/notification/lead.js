@@ -1,5 +1,6 @@
 // src/notification/lead.js — 상담 접수 처리(submit_lead) — 접수 값 검사·알림 문구 조립·Slack/시트 발송
 // api/chat.js에서 옮김(구조 개선 4단계 — 코드 내용 그대로)
+const { routeLead } = require('../consult/chat-context.js');
 const { getMenuData } = require('../menu/menu-source.js');
 const { createHash } = require('node:crypto');
 const { calc, serveRange, RULES: QRULES } = require('../quote/quote-calc.js');
@@ -20,6 +21,9 @@ const { gasCondition, GAS_NOTE } = require('../chat/gas-policy.js');
 const POWER_LABEL = { yes: '있음', no: '없음(자가발전기 필요)', unknown: '미정(손님 확인 중)' };
 
 async function handleLead(input, ctx = {}) {
+  // 견적 통합 개편 새 계약 턴(sid·자격 있는 홈페이지 대화): 어느 경로에서 불러도 보드 공통 접수기로 — 옛 문자·시트 직접 발송 없음(GPT #346 P0)
+  const routed = await routeLead(input, ctx);
+  if (routed) return routed;
   const p = input || {};
   const multi = ctx.multiSite || null;
   // 모델이 쓴 날짜 옆 요일을 달력대로(5차 검수 #87: 접수 메모 "12/24 수요일")

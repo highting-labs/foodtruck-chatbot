@@ -1,6 +1,8 @@
 // src/consult/chat-submit.js — 대화상담 접수(M1 C5 2단계). 새 계약 턴(chat-turn.js)에서 모델이 submit_lead를 부르면
 // 예전 접수(handleLead: 문자·시트 바로 발송) 대신 보드 chat_case_submit 한 번 → 회차·멱등·outbox는 보드 트랜잭션이 정함
-// - 금액: 이번 턴의 calculate_quote 결과(마지막 ok)만 C2 snapshot으로. 계산이 없으면 금액 없는 consult
+// - 금액: 이번 턴의 calculate_quote 결과(마지막 ok)만 C2 snapshot으로. 계산이 없으면 이전 회차 견적 유지(진행·연락처만 바뀐 턴), 이전도 없으면 금액 없는 consult
+// - 정보: 이번에 말한 값만 덮고 나머지는 이전 회차(간편견적 포함) 값 유지 — 지역 key·전기·시간 등이 대화 접수로 지워지지 않게(GPT #346)
+// - 공통 접수기(coordinator): 새 계약 턴의 모든 handleLead 호출이 여기로(chat-context.js). 한 턴에 보드 접수는 한 번
 // - 연락처: 동의와 함께 받은 연락처 칸(turn.contact) 또는 이전 회차 연락처만. 모델이 적은 번호는 쓰지 않음(입구 가림과 같은 원칙)
 // - 음료: 베이직 7종 선택(drinkChoice)이 정책 목록과 맞을 때만 그 줄 choices로(set-choices.js). 아니면 줄에 넣지 않고 메모로만
 // - 담당자 문자: 보드가 만든 notice_key로 바로 1통(회수와 같은 본문 noticeFor). 고른 음료 구성은 문자에 넣지 않음(사용자 결정 12-17)
@@ -11,6 +13,7 @@ const staff = require('../notification/staff-notice.js');
 const { readContact } = require('./quick-input.js');
 const { selectionMode, checkChoices } = require('./set-choices.js');
 const { turnFp, CONSENT_VERSION } = require('./chat-turn.js');
+const { proceedIntent } = require('../chat/lead-marks.js');
 const { EMAIL_SRC } = require('../inquiry/contact.js');
 const EMAIL = new RegExp(`^${EMAIL_SRC}$`);
 
@@ -25,9 +28,11 @@ function pickedDrinks(text) {
   return t.split(/[,·/、]/).map((s) => s.trim()).filter(Boolean);
 }
 
-function chatQuote(calcs, menuData, drinkChoice) {
+function chatQuote(calcs, menuData, drinkChoice, previousQuote) {
   const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
-  const quote = buildSnapshot(last || {}, menuData || {}, last ? { verifyState: 'verified' } : { quoteStatus: 'consult' });
+  const quote = last ? buildSnapshot(last, menuData || {}, { verifyState: 'verified' })
+    : previousQuote ? JSON.parse(JSON.stringify(previousQuote))   // 새 계산이 없는 턴(진행·연락처·메모): 이전 회차 견적 그대로
+    : buildSnapshot({}, menuData || {}, { quoteStatus: 'consult' });
   const drinks = pickedDrinks(drinkChoice);
   if (drinks) for (const line of quote.lines || []) {
     const row = { name: line.name };
@@ -41,13 +46,30 @@ function serveRange(t) {
   return m ? { start: m[1].padStart(5, '0'), end: m[2].padStart(5, '0') } : {};
 }
 
-function chatInfo(input, contact) {
+function chatInfo(input, contact, previousInfo) {
+  const prev = buildInfo(previousInfo || {});
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.eventDate || '')) ? input.eventDate : null;
-  return buildInfo({
+  const next = buildInfo({
     contact,
     event: { date: date || undefined, date_tbd: !date, ...serveRange(input.serveTime), region_label: str(input.region), address: str(input.address) },
     request: { inquiry: str(input.note), note: str(input.changes) },
   });
+  // 비어 있는 값은 이전 회차 값 유지(날짜 미정도 이전에 날짜가 있으면 유지)
+  const keep = (a, b) => Object.fromEntries(Object.keys({ ...a, ...b }).map((k) => [k, a[k] === '' || a[k] == null ? b[k] : a[k]]));
+  const event = keep(next.event, prev.event);
+  if (!date && prev.event.date) { event.date = prev.event.date; event.date_tbd = false; }
+  else if (date) event.date_tbd = false;
+  // 전기·가스: 대화 접수 입력에는 칸이 없음 → 이전 회차 값 그대로(없으면 미확인)
+  return { contact: next.contact, event, power: previousInfo ? prev.power : next.power, request: keep(next.request, prev.request) };
+}
+
+// 지문용 옵션: 요금 줄 금액이 아니라 수량·선택(가격이 바뀌어도 지문이 같게, C2 semanticFp와 같은 칸)
+function optionsOf(quote) {
+  const lines = (quote && quote.lines) || [];
+  const qty = (re) => lines.filter((l) => re.test(String(l.name || ''))).reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  const sides = lines.filter((l) => /현수막/.test(String(l.name || ''))).flatMap((l) => l.choices || []).join(' ');
+  return { xbanner: qty(/X\s*배너|엑스\s*배너/i), stickerBundles: qty(/스티커/), sector: qty(/섹터/), monitor: qty(/모니터/),
+    booth: qty(/부스/), generator: qty(/발전기/) > 0, bannerLeft: /좌/.test(sides), bannerRight: /우/.test(sides) };
 }
 
 /** 연락처: 동의 턴의 연락처 칸 → 검증. 전화가 없고 이메일만 있으면 이메일로 */
@@ -101,13 +123,14 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
     const contact = tc.contact || (previous && previous.info && previous.info.contact) || null;
     if (!contact || !(contact.phone || contact.email) || (turn.state !== 'active' && !turn.consent)) return { need: 'contact' };
 
-    const quote = chatQuote(calcs, menuData, input.drinkChoice);
-    const info = chatInfo(input, contact);
+    const quote = chatQuote(calcs, menuData, input.drinkChoice, previous && previous.quote);
+    const info = chatInfo(input, contact, previous && previous.info);
     const lastUser = [...(messages || [])].reverse().find((m) => m && m.role === 'user');
-    const r = await caseSubmit({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turnFp(turn, messages, state), expectedRev: turn.expectedRev,
-      kind: 'chat', via: turn.via, quote, info, fp: semanticFp(quote, info),
-      consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed: turn.proceed,
-      logs: [{ role: 'user', content: (lastUser && String(lastUser.content).trim()) || '(내용 없음)', meta: { rk: turn.clientKey } }] });
+    const proceed = turn.proceed || proceedIntent(lastUser ? String(lastUser.content) : '');
+    // body_fp는 입구에서 가림·모델 처리 전에 고정한 값(turn.bodyFp). 대화 기록은 기존 상담 기록(logChat)이 한 번만 남김 → p_logs 비움(중복 제거)
+    const r = await caseSubmit({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp || turnFp(turn, messages, state), expectedRev: turn.expectedRev,
+      kind: 'chat', via: turn.via, quote, info, fp: semanticFp({ items: (quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type)), options: optionsOf(quote) }, info),
+      consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed, logs: [] });
     if (!r.ok) return { error: { status: 503, code: 'store_unavailable' } };
     const d = r.data;
     if (!d || !d.ok) return { error: boardError(d) };
@@ -119,11 +142,40 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
       committed = cur.ok && cur.data && cur.data.rev === d.rev ? cur.data : null;
     }
     const notice_state = await immediateNotice(d, committed);
-    return { ok: true, status: RESULT.get(d.result), rev: d.rev, quote_status: committed ? committed.quote.quote_status ?? null : null,
+    return { ok: true, replay: !!d.replay, status: RESULT.get(d.result), rev: d.rev, quote_status: committed ? committed.quote.quote_status ?? null : null,
       notice_state, snapshot: committed ? publicView(committed.quote, committed.info, { gate: 'open' }) : null, quote: committed ? committed.quote : null };
   } catch {
     return { error: { status: 503, code: 'store_unavailable' } };
   }
 }
 
-module.exports = { submitChatCase, chatQuote, pickedDrinks, chatInfo };
+/** 기존 접수 표시 흐름(leadState·leadKind)이 읽는 모양으로 */
+function leadShape(out) {
+  if (!out || out.need || out.held) return { status: 'not_sent', fields: null, skippedQuestion: true };
+  if (out.error) return { status: 'error', fields: null, delivery: { alert: 'fail', sheet: 'fail', channel: 'case' } };
+  if (out.status === 'noop' || out.replay) return { status: 'submitted', fields: null, sameAsSent: true };
+  return { status: 'submitted', kind: out.status === 'created' ? 'new' : 'update', fields: null,
+    delivery: { alert: out.notice_state === 'accepted' ? 'ok' : 'unknown', sheet: 'skip', channel: 'case' } };
+}
+
+/** 공통 접수기 — store: { turn, calcs, menuData, messages }. 한 턴에 보드 접수는 한 번(두 번째 호출은 첫 결과) */
+function coordinator(store) {
+  return async (input, ctx = {}) => {
+    if (store.out && (store.out.ok || store.out.error)) return leadShape(store.out);
+    const calcs = Array.isArray(ctx.calcs) && ctx.calcs.length ? ctx.calcs : store.calcs;
+    store.out = await submitChatCase({ turn: store.turn, input, calcs, menuData: store.menuData, messages: store.messages });
+    return leadShape(store.out);
+  };
+}
+
+/** 응답 칸(홈페이지 계약). 원본 견적·연락처는 넣지 않음(가린 투영만) */
+function caseFields(out) {
+  if (!out) return {};
+  if (out.ok) return { rev: out.rev, status: out.status, ...(out.replay ? { replay: true } : {}), quote_status: out.quote_status, notice_state: out.notice_state,
+    ...(out.snapshot ? { snapshot: out.snapshot, contact_masked: out.snapshot.contact_masked } : {}) };
+  if (out.need) return { need_contact: true };
+  if (out.held) return { held: true };
+  return {};
+}
+
+module.exports = { submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };

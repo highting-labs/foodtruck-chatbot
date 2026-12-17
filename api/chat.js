@@ -42,11 +42,15 @@ const MAX_USER_CHARS = 2000, MAX_BOT_CHARS = 6000, MAX_MESSAGES = 100;
 const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
 const { sealRec, openRec, recoverRec } = require('../src/chat/log-recovery.js');
-const { readTurn, maskTurn, cardsFor } = require('../src/consult/chat-turn.js');   // 견적 통합 개편 C5
+const { readTurn, maskTurn, cardsFor, turnFp } = require('../src/consult/chat-turn.js');
+const { runTurn } = require('../src/consult/chat-context.js');   // 견적 통합 개편 C5
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
-const { resumeCheck, caseCurrent } = require('../src/consult/board-rpc.js');
-const { submitChatCase } = require('../src/consult/chat-submit.js');
+const { resumeCheck, caseCurrent, caseReplay } = require('../src/consult/board-rpc.js');
+const { coordinator, caseFields } = require('../src/consult/chat-submit.js');
+const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛 경로)
+const REPLAY_REPLY = '앞서 보내 주신 내용은 이미 접수돼 있어요. 담당자가 확인 후 연락드릴게요.';
+const REPLAY_STATUS = { new: 'created', change: 'changed', proceed: 'proceeded', noop: 'noop' };
 const { publicView } = require('../src/consult/snapshot.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
@@ -62,6 +66,15 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'POST only' });
   }
   // 접수 가능 턴 계약(sid가 있을 때만, C-3·C-4): 필드 검사 → 자격 확인 → 입구 가림(기록·모델·로그 전에). sid가 없으면 null = 옛 경로
+  // 홈페이지(정규 출처, 챗봇 자체 주소 제외)·page home 요청은 sid 필수 — 기존 직접 챗봇(옛 경로)과 명시적으로 구분(GPT #346)
+  if (apiOn() && req.body && req.body.sid === undefined && (req.body.page === 'home' || (homeOrigin && homeOrigin !== SELF_ORIGIN))) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(400).json({ ok: false, code: 'invalid', error: 'invalid', fields: [{ field: 'sid', reason: 'required' }] });
+  }
+  if (apiOn() && req.body && req.body.sid !== undefined) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers && req.headers.origin && !homeOrigin) return res.status(403).json({ ok: false, code: 'origin_denied', error: 'origin_denied' });
+  }
   const turnIn = readTurn(req);
   if (turnIn && !turnIn.ok) return res.status(turnIn.status).json({ ok: false, code: turnIn.code, error: turnIn.code, ...(turnIn.fields ? { fields: turnIn.fields } : {}) });
   const turn = turnIn ? turnIn.turn : null;
@@ -71,15 +84,46 @@ module.exports = async function handler(req, res) {
     if (!chk.valid) return res.status(403).json({ ok: false, code: 'resume_invalid', error: 'resume_invalid' });
     turn.state = chk.state; turn.caseId = chk.caseId;
     turn.stateIn = req.body.state;   // body_fp 재료는 화면이 보낸 상태 그대로(서버가 풀기 전)
-    // 옛 회차 기준 턴은 모델을 부르기 전에 막음(C-3 stale) — 최신 회차와 가린 견적만 돌려줌
+    turn.bodyFp = turnFp(turn, req.body.messages, req.body.state);   // 가림·모델 처리 전에 고정(GPT #346)
+    // C-3 순서: 자격 → 저장된 같은 요청(재전송) 확인 → stale → 모델. 회차가 어긋났을 때만 재전송인지 보드에 물음
     if (turn.state === 'active') {
-      const cur = await caseCurrent({ caseId: turn.caseId || turn.sid });
+      const caseId = turn.caseId || turn.sid;
+      const cur = await caseCurrent({ caseId });
       if (!cur.ok || !cur.data) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
-      if (cur.data.rev !== turn.expectedRev) return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
+      if (cur.data.rev !== turn.expectedRev) {
+        const rp = await caseReplay({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp });
+        if (rp.ok && rp.found && !rp.match) return res.status(409).json({ ok: false, code: 'idempotency_conflict', error: 'idempotency_conflict' });
+        if (rp.ok && rp.found) {   // 첫 응답이 유실된 같은 요청: 모델을 다시 부르지 않고 저장된 결과를 돌려줌(그 회차가 최신일 때만 견적 투영)
+          const snap = cur.data.rev === rp.rev ? publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) : null;
+          return res.status(200).json({ ok: true, replay: true, reply: REPLAY_REPLY, status: REPLAY_STATUS[rp.result] || 'noop', rev: rp.rev,
+            quote_status: snap ? cur.data.quote.quote_status ?? null : null, notice_state: 'unknown', ...(snap ? { snapshot: snap, contact_masked: snap.contact_masked } : {}) });
+        }
+        return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
+      }
     }
     req.body.sessionId = turn.sid;   // 대화 세션 = 상담 sid(M0 §1-1)
     maskTurn(req.body.messages, turn);
   }
+  if (!turn) return mainTurn(req, res, null, null);
+  // 새 계약 턴: 요청 단위 저장소 안에서 실행 → 어느 경로의 handleLead도 공통 접수기로(chat-context.js), 응답은 한 곳에서 회차·오류 칸을 붙임
+  const store = { turn, calcs: [], menuData: null, messages: req.body.messages, out: null };
+  store.submit = coordinator(store);
+  const json0 = res.json.bind(res);
+  res.json = (body) => {
+    const o = store.out;
+    if (o && o.error) {   // 보드 접수 실패·거절은 성공 답(200)으로 숨기지 않음 — 화면은 같은 키로 다시 보내거나 latest로
+      const { status, ...e } = o.error;
+      res.status(status);
+      return json0({ ok: false, error: e.code, ...e });
+    }
+    if (!body || typeof body !== 'object' || body.ok === false || res.statusCode >= 400) return json0(body);
+    const extra = caseFields(o);
+    return json0({ ...body, ...extra, ...(o && (o.need || o.held) && !body.card ? { card: 'ask' } : {}) });
+  };
+  return runTurn(store, () => mainTurn(req, res, turn, store));
+};
+
+async function mainTurn(req, res, turn, store) {
   // 담당 매니저 이름·개인 번호는 손님 답에 내보내지 않음(#246 — 어느 답 경로든 마지막에 한 번 거름)
   // 대표번호 안내는 "대표번호" 이름표가 붙은 한 문장만, 손님이 번호를 원했는데 이름표 없이 나열됐으면 서버 문장으로(GPT 검수 #247)
   // 전달 성공 근거(followupReceipts·snap)는 서버 봉인이 맞을 때만 씀 — 화면이 보낸 표시만으로 전달을 건너뛰지 않음(GPT 검수 #235 후속)
@@ -208,7 +252,7 @@ module.exports = async function handler(req, res) {
       await applyCompare();   // 모델이 계산 없이 접수만 불러도 비교 견적을 먼저 반영(모델 오류로 끝나는 경로 포함)
       const input = leadDraft, ctxFn = leadDraftCtx; leadDraft = null; leadDraftCtx = null;
       if (cmpHold) return null;   // 비교 견적을 확인할 수 없으면 이전 견적으로 진행 전달하지 않음
-      const full = turn ? await caseLead(input) : await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
+      const full = await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
         prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, alertPending,
         previousQuoteStatus: inState.quote, followup }, ctxFn ? ctxFn() : {}));
       if (full.delivery) leadDeliveries.push(full.delivery);
@@ -218,28 +262,7 @@ module.exports = async function handler(req, res) {
       meta.tools.push(Object.assign({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: full.status, delivery: full.delivery, fields: boardHasFollowup ? null : full.fields }, leadCapLevel ? { capacity: leadCapLevel } : {}, leadDraftCalls > 1 ? { merged: leadDraftCalls } : {}, full.sameAsSent || full.skippedQuestion || boardHasFollowup ? { duplicate: true, sameAsSent: !!full.sameAsSent } : {}));
       return full;
     };
-    // 새 계약 턴의 접수(C5): 보드 chat_case_submit 한 번 — 예전 접수 경로(문자·시트 바로 발송)는 쓰지 않음(중복 발송 방지)
-    // 결과는 기존 접수 표시 흐름이 읽는 모양으로 돌려줌: 접수 성공 = 보드 기록됨, 문자는 즉시 발송 또는 outbox 회수
-    async function caseLead(input) {
-      const out = await submitChatCase({ turn, input, calcs, menuData: conv.menuData, messages, state: turn.stateIn });
-      meta.caseOut = out;
-      if (out.need) return { status: 'not_sent', fields: null, skippedQuestion: true };
-      if (out.error) return { status: 'error', fields: null, delivery: { alert: 'fail', sheet: 'fail', channel: 'case' } };
-      if (out.status === 'noop') return { status: 'submitted', fields: null, sameAsSent: true };
-      return { status: 'submitted', kind: out.status === 'created' ? 'new' : 'update', fields: null,
-        delivery: { alert: out.notice_state === 'accepted' ? 'ok' : 'unknown', sheet: 'skip', channel: 'case' } };
-    }
-    const caseBody = () => {   // 응답에 회차·가린 견적(홈페이지 계약). 접수가 없던 턴은 빈 객체
-      const o = meta.caseOut;
-      if (!turn || !o || !o.ok) return o && o.need ? { need_contact: true } : {};
-      return { rev: o.rev, status: o.status, quote_status: o.quote_status, notice_state: o.notice_state, ...(o.snapshot ? { snapshot: o.snapshot, contact_masked: o.snapshot.contact_masked } : {}) };
-    };
-    const caseHalt = () => {   // 보드가 자격·회차·멱등 충돌로 거절한 접수는 답 대신 오류 코드(화면이 latest로 다시 시도)
-      const e = meta.caseOut && meta.caseOut.error;
-      if (!turn || !e || ![403, 409].includes(e.status)) return null;
-      const { status, ...rest } = e;
-      return res.status(status).json({ ok: false, error: rest.code, ...rest });
-    };
+    if (store) { store.calcs = calcs; store.menuData = conv.menuData; store.messages = messages; }   // 공통 접수기 재료(이번 턴 계산·메뉴·대화)
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
     const multiSite = readMultiSite(allUserTexts, conv.menuData);
     const minDone = multiSite ? null : await minOrderExit({ allUserTexts, english, lastUser, leadBefore, messages, meta, own, ownGenSaid, page, powerState, req, res, resent, sessionId, sidesSaid, timeState });   // 최소 주문 조기 종료 — src/chat/min-order-exit.js
@@ -385,7 +408,12 @@ module.exports = async function handler(req, res) {
           let out;
           if (tu.name === 'calculate_quote') {
             return await runCalculate({ allUserTexts, askedBanner, askedNow, boothQty, boothRefused, calcs, cardShown, condUnknown, english, gate, inState, indoorSaid, lastUser, messages, meta, ownGenSaid, powerState, req, timeState, tu, userAll });   // 계산 도구 — src/chat/quote-tool.js
-          } else if (tu.name === 'submit_lead' && vetContact(tu.input, messages).status) {
+          } else if (tu.name === 'submit_lead' && turn && !(turn.contact || turn.state === 'active')) {
+            // 새 계약 첫 접수: 연락처는 동의와 함께 연락처 칸으로만(모델이 적은 번호로 접수하지 않음) → 접수 보류 + 연락처 칸
+            store.out = store.out || { need: true };
+            meta.tools.push({ name: 'submit_lead', input: {}, status: 'need_contact' });
+            out = { status: 'not_sent', message: '[봇에게] 아직 접수하지 않았어요. 연락처는 아래 연락처 칸(개인정보 동의 포함)으로 받아요. 접수했다고 말하지 말고, 아래 칸에 연락처를 남겨 주시면 담당자에게 전달된다고 짧게 안내하세요.' };
+          } else if (tu.name === 'submit_lead' && !turn && vetContact(tu.input, messages).status) {
             // 접수하지 않는 경우: 연락처 없음 / 010 자릿수·손님 글에 없는 번호 / 이메일 모양 / 남의 번호로 말한 번호(먼저 확인)
             const vetted = vetContact(tu.input, messages), why = vetted.status;
             const msg = vetted.reason === 'pattern'
@@ -416,7 +444,8 @@ module.exports = async function handler(req, res) {
             out = { status: 'not_sent', message: '[봇에게] 손님이 이번 말에서 음료 구성을 바꿔서(우유 음료 넣기·빼기) 앞선 견적과 금액이 달라요. 아직 접수하지 않았어요. 먼저 calculate_quote로 바뀐 구성의 견적을 다시 계산하고, 그 결과로 submit_lead를 다시 부르세요.' };
           } else if (tu.name === 'submit_lead') {
             const input = cleanLead(tu.input);   // 손님이 넣은 값 정리(문자·시트·보드 기록 모두 이 값)
-            const vet = vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수
+            const vet = turn ? {} : vetContact(tu.input, messages);   // 한쪽 연락처만 이상하면 그쪽만 빼고 접수(새 계약 턴은 연락처를 보드·연락처 칸에서만 씀)
+            if (turn) { input.phone = ''; input.email = ''; }
             if (vet.dropPhone) { input.note = [input.note, `챗봇이 적은 번호(${input.phone})는 손님 글과 맞지 않아 뺌`].filter(Boolean).join(' / '); input.phone = ''; }
             if (vet.dropEmail) { input.note = [input.note, '챗봇이 적은 이메일은 손님 글과 맞지 않아 뺌'].filter(Boolean).join(' / '); input.email = ''; }
             if (leadSent && !retryAsNew) input.isUpdate = true;   // (알림이 한 번도 안 간 재전송은 신규로) 모델이 isUpdate를 빠뜨려 같은 손님이 '상담 신청'으로 여러 번 들어가던 일 막기
@@ -473,8 +502,7 @@ module.exports = async function handler(req, res) {
       }
 
       const flushed = await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
-      { const halt = caseHalt(); if (halt) return halt; }
-    if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
+      if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
       else if (flushed?.kind) leadKind = flushed.kind;
       await applyCompare();   // 접수 없이 글만 쓴 진행 요청도 비교 견적으로(자동 진행 전달 경로가 이 계산을 씀)
       if (cmpHold) { meta.lead = true; meta.compareHold = true; }   // 확인 못 한 비교 견적이면 자동 진행 전달도 막음
@@ -497,6 +525,10 @@ module.exports = async function handler(req, res) {
       const pr = PRICE[MODEL.replace(/-\d{8}$/, '')];
       if (pr) usage.usd = Math.round(((usage.input * pr.in + usage.output * pr.out + usage.cacheWrite * pr.cw + usage.cacheRead * pr.cr) / 1e6) * 1e5) / 1e5;
       meta.usage = usage;
+      // 새 계약 턴만 구조 카드(C7 v1, 관문 적용) — 기존 card 신호와 별개 칸. 이번 턴에 접수했으면 보드에 넣은 견적(고른 음료 포함)으로.
+      // 상담 기록에는 검사(validCard)를 통과한 카드만 meta.card로(원본 견적·연락처는 기록하지 않음)
+      const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData, quote: store && store.out && store.out.ok ? store.out.quote : null }) : [];
+      if (cards.length) meta.card = cards[0];
       const logP = logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
       const vctx = globalThis[Symbol.for('@vercel/request-context')];
       const ctx = vctx && typeof vctx.get === 'function' ? vctx.get() : null;
@@ -528,11 +560,7 @@ module.exports = async function handler(req, res) {
         if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
-      const halt = caseHalt(); if (halt) return halt;
-      // 새 계약 턴만 구조 카드(C7 v1, 관문 적용) — 기존 card 신호와 별개 칸. 이번 턴에 접수했으면 보드에 넣은 견적(고른 음료 포함)으로
-      const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData, quote: meta.caseOut && meta.caseOut.ok ? meta.caseOut.quote : null }) : [];
-      const askCard = !card && meta.caseOut && meta.caseOut.need ? 'ask' : card;   // 첫 접수에 동의·연락처가 없으면 연락처 칸을 염
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, askCard ? Object.assign({ card: askCard }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, caseBody(), meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
@@ -540,7 +568,6 @@ module.exports = async function handler(req, res) {
     await applyCompare();
     // 비교 견적 확인 보류면 정상 종료와 같은 확인 질문만(접수됐다고 안내하지 않음)
     if (cmpHold) return res.status(200).json(Object.assign({ reply: english ? CMP_HOLD_EN : CMP_HOLD_KO }, req.body && req.body.state ? { state: req.body.state } : {}));
-    { const halt = caseHalt(); if (halt) return halt; }
     if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
     else if (flushed?.kind) leadKind = flushed.kind;
     if (leadKind) {
@@ -554,7 +581,7 @@ module.exports = async function handler(req, res) {
         res.logRec = lg;   // 못 넣은 기록은 암호화해 화면에 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
         return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), leadFailed: true });
       }
-      return res.status(200).json({ reply: doneReply, ...caseBody() });
+      return res.status(200).json({ reply: doneReply });
     }
     // 이 경로도 상담 기록에 남김(전에는 기록이 빠져 주간 점검에서도 안 보였음)
     await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply: '(도구 반복 끝, 답 없음)', meta: Object.assign(meta, { usage, fallback: true }) }).catch(() => {});
@@ -564,7 +591,8 @@ module.exports = async function handler(req, res) {
     await alertFailure('error', { where: '서버 예외', reason: String((e && e.message) || e).slice(0, 300), sessionId: (req.body && req.body.sessionId) || '' });
     return res.status(500).json({ error: String(e) });
   }
-};
+}
+
 module.exports.drinkRequest = drinkRequest;   // 시험용(손님 희망 음료 목록 파서)
 module.exports.extrasSaid = extrasSaid;   // 시험용(추가 요청 메뉴 찾기)
 module.exports.fixWeekdays = fixWeekdays;   // 시험용(요일 바로잡기)
