@@ -21,7 +21,7 @@ const CALC = { items: [{ name: '베이직세트(커피음료 7종)', servings: 2
 const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직세트 200잔', region: '강남구', eventDate: '2027-03-05', drinkChoice: SEVEN.join(', ') };
 
 // 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
-function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null } = {}) {
+function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false } = {}) {
   const b = { state, rev, quote, info, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
   b.handle = (name, a) => {
     b.calls.push(name);
@@ -44,7 +44,7 @@ function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submit
       b.outbox.push(notice); b.logs.push(...(a.p_logs || []));
       return { ok: true, result, rev: b.rev, case_id: 'case-1', notice_key: notice };
     }
-    if (name === 'chat_log_add') { b.logs.push(a); return { ok: true }; }
+    if (name === 'chat_log_add') { if (logFail) return null; b.logs.push(a); return { ok: true }; }
     return null;
   };
   return b;
@@ -332,5 +332,25 @@ test('draft(접수 전) 상담에 회차 1 이상을 보내면 모델 전에 409
   const board = fakeBoard();
   const r = await run({ board, headers: H, body: turn({ expected_rev: 1 }), script: [] });
   assert.deepEqual([r.status, r.body.code, r.body.latest.rev, r.modelCalls], [409, 'stale_rev', 0, 0]);
+  off();
+});
+
+test('접수 턴 답 행 저장 실패: 응답 뒤로 미루지 않고 기다려 화면에 맡김(state.rec) → 다음 요청에서 meta.case 답 행 저장', async () => {
+  on();
+  const { openChatState } = require('../src/chat/state-trust.js');
+  const board = fakeBoard({ logFail: true });
+  const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'created');
+  assert.ok(r.body.state, '맡긴 기록이 든 상태를 돌려줌');
+  const st = openChatState(r.body.state, SID);
+  assert.equal(typeof st.rec, 'string', '못 넣은 답 행을 암호화해 맡김');
+  // 다음 요청(복구 요청)에서 다시 저장 — 답 행에 접수 키·회차
+  const board2 = Object.assign(fakeBoard({ state: 'active', rev: 1 }), {});
+  const r2 = await run({ board: board2, headers: H, body: { sid: SID, sessionId: SID, page: 'home', recover: true, state: r.body.state, client_key: 'ck-rec-1', expected_rev: 1, via: 'home_chat', contact_mode: 'keep', messages: [] } });
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  const rows = board2.logs.filter((l) => Array.isArray(l.p_rows)).flatMap((l) => l.p_rows);
+  const am = rows.find((x) => x.role === 'assistant');
+  assert.ok(am && am.meta.case && am.meta.case.client_key === board.submits[0].p_client_key, '복구된 답 행에 meta.case');
   off();
 });

@@ -562,6 +562,11 @@ async function mainTurn(req, res, turn, store) {
           const state = (followupReceipt || keepSnap) && { type: 'catering', ...inState, ...(keepSnap || {}), ...(followupReceipt ? { followupReceipts: [...(inState.followupReceipts || []).filter((r) => r.key !== followupReceipt.key), followupReceipt] } : {}) };
           return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), usage, leadFailed: true, ...(state ? { state } : {}) });
         }
+      } else if (store && store.out && store.out.ok && !store.out.replay) {
+        // 새 계약 턴에서 보드 접수(신규·변경·진행·noop)가 된 턴: 답 행(meta.case)이 이관 대조 기준이라 저장을 기다리고, 실패하면 화면에 맡겨 다음 요청에 다시 저장(#292 방식).
+        // 응답 뒤 저장(waitUntil)으로 두면 실패해도 복구가 없어 답 행이 빠짐(홈페이지 E2E 1b4f0dab noop 턴)
+        const lg = await logP;
+        if (!lg || !lg.ok) { console.warn('[chat] 접수 턴 상담 기록 저장 실패 → 화면에 맡김', { timeout: !!(lg && lg.timeout), status: lg && lg.status }); res.logRec = lg; }
       } else if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(logP); else await logP;
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)

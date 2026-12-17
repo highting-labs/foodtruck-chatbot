@@ -3,6 +3,7 @@
 let impl = async function rpc(name, args) {
   const url = process.env.SUPABASE_URL, anon = process.env.SUPABASE_ANON_KEY, key = process.env.CHAT_LOG_KEY;
   if (!url || !anon || !key) return { ok: false, skipped: true };
+  const t0 = Date.now();
   try {
     const r = await fetch(`${url}/rest/v1/rpc/${name}`, {
       method: 'POST',
@@ -11,8 +12,13 @@ let impl = async function rpc(name, args) {
       signal: AbortSignal.timeout(3000),
     });
     const data = r.ok ? await r.json().catch(() => null) : null;
+    if (!r.ok || data === null) console.warn('[board-rpc] 실패', { name, status: r.status, empty: r.ok && data === null, ms: Date.now() - t0 });   // 원인 확인용(값·키 없음)
     return { ok: r.ok && data !== null, data, status: r.status };
-  } catch (e) { return { ok: false, error: String((e && e.name) || 'error') }; }
+  } catch (e) {
+    const error = String((e && e.name) || 'error');
+    console.warn('[board-rpc] 실패', { name, error, ms: Date.now() - t0 });
+    return { ok: false, error };
+  }
 };
 
 const rpc = (name, args) => impl(name, args);

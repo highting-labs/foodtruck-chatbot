@@ -189,3 +189,18 @@ test('revoke: DB가 폐기 안 했다고 답하면(false·[{ok:false}]) 성공�
     } finally { rpc.setRpc(prev); }
   }
 });
+
+test('revoke: 자격 확인이 한 번 실패해도 다시 물어 폐기(E2E 503 보완), 두 번 실패면 503', async () => {
+  const b = mockBoard(); const prev = rpc.setRpc(b.fn);
+  try {
+    const s = await call(start, { method: 'POST', headers: ORIGIN, body: {} });
+    let fails = 1;
+    rpc.setRpc(async (name, a) => (name === 'chat_resume_check' && fails-- > 0 ? { ok: false } : b.fn(name, a)));
+    const r = await call(revoke, { method: 'POST', headers: { ...ORIGIN, 'x-consult-token': s.body.token }, body: { sid: s.body.sid } });
+    assert.strictEqual(r.status, 200);
+    assert.ok(b.resume.get(hashToken(s.body.token)).revoked);
+    rpc.setRpc(async () => ({ ok: false }));
+    const r2 = await call(revoke, { method: 'POST', headers: { ...ORIGIN, 'x-consult-token': s.body.token }, body: { sid: s.body.sid } });
+    assert.strictEqual(r2.status, 503);
+  } finally { rpc.setRpc(prev); }
+});

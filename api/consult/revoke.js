@@ -7,7 +7,9 @@ module.exports = async function handler(req, res) {
   if (!guard(req, res, ['POST'])) return;
   const cred = readCredential(req, req.body && req.body.sid);
   if (!cred) return fail(res, 403, 'resume_invalid');
-  const c = await resumeCheck(cred);
+  // 확인은 읽기뿐이라 한 번 다시 물음 — 보드 DB는 200(0.6초)인데 챗봇이 실패로 본 일(홈페이지 E2E f0fe87cd, 08:56:19Z)
+  let c = await resumeCheck(cred);
+  if (!c.ok) c = await resumeCheck(cred);
   if (!c.ok) return fail(res, 503, 'store_unavailable');
   if (!c.valid) return fail(res, 403, 'resume_invalid');
   const r = await resumeRevoke(cred);
