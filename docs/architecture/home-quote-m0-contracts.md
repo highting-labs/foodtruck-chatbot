@@ -120,7 +120,7 @@
 ### 2-2. 엔드포인트
 | 메서드·경로 | 자격 | 입력 | 출력 | 쓰기·문자 |
 |---|---|---|---|---|
-| `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌. 세트는 `pick_count`, 15종+는 null), `version` | 없음. 가격·최소 수량 숫자 없음 |
+| `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, group?, pick_count?}]`(같은 메뉴의 EA 변형은 `group`으로 묶어 보여 줌 — 보드에 묶음 칸이 없어 챗봇이 이름에서 "(Nea)"를 뺀 값으로 만들고 표시용으로만 씀. 가격·검증은 늘 개별 id. 세트는 `pick_count`(M1 확정, 15종+는 null)), `version` | 없음. 가격·최소 수량 숫자 없음 |
 | `POST /api/quote-preview` | 없음 | `input`(2-3) | `lines:[{id, name, status, qty, unit, message}]`, `calc:{subtotal, rows}`, `status: ok/review/consult`, `menu_version` | 없음 |
 | `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_key, expected_rev?, via, input}` | `{status: created/changed/duplicate, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
 | `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
