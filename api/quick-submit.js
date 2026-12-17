@@ -44,10 +44,7 @@ async function immediateNotice(result, committed) {
   try {
     const { quote, info } = committed;
     const notice = noticeFor({ notice_key: result.notice_key, case_id: result.case_id, rev: result.rev, kind: result.result, source: 'quick', quote, info });
-    if (quote.quote_status !== 'ok') {
-      notice.text += '\n※ 견적 확인 필요';
-      notice.vars['#{확인}'] = '필요';
-    }
+    // 확정 견적이 아니면 '견적 확인 필요'와 금액 생략은 noticeFor(C6)가 한 곳에서 처리 — 회수 문자와 같은 본문
     const sent = await staff.sendStaffNotice(notice);
     return NOTICE_STATES.includes(sent?.state) ? sent.state : 'unknown';
   } catch {
