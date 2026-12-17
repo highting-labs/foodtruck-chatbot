@@ -2,11 +2,11 @@
 // - id: 보드 quote_menus id(EA마다 다른 행). 가격·검증은 늘 개별 id
 // - group: 같은 메뉴의 EA 변형 묶음 — 이름에서 "(Nea)"를 뺀 값. 화면 표시용으로만 씀(사용자 승인 12-17)
 // - pick_count·choices·composition: 커피세트 음료 정책(src/consult/set-choices.js, 사용자 확정 12-17)
-//   베이직만 pick_count 7 + choices(고를 수 있는 음료), 실속·간편·클래식은 pick_count null(기본 구성). composition = 챗봇 확정 기본 구성 문구
+//   커피세트에만 selection_mode: 'pick'(베이직 — pick_count 7 + choices) | 'fixed'(실속·간편) | 'all'(클래식). composition = 챗봇 확정 기본 구성 문구
 // - regions: 출장비 행 이름으로 만든 출장 지역 목록(금액 없음)
 // - version: 메뉴·가격 판(가격 자체는 내보내지 않고 바뀌었는지만 알림 — 제출 때 price_changed 판정에 씀)
 const { catalogVersion } = require('./catalog.js');
-const { pickCountOf, choicesOf } = require('./set-choices.js');
+const { pickCountOf, choicesOf, selectionMode } = require('./set-choices.js');
 
 const EA = /\s*\(\s*\d+\s*ea\s*\)\s*$/i;
 const groupOf = (name) => { const g = String(name).replace(EA, '').trim(); return g !== name ? g : null; };
@@ -19,10 +19,10 @@ function menusView(data) {
     const o = { id: m.id ?? null, name: m.name, cat: m.cat, unit: m.spec || '인' };
     const g = groupOf(m.name); if (g) o.group = g;
     // 보드 구조화 값 우선(숫자 또는 명시적 null), 칸이 없으면 확정 정책(GPT #340)
-    const pc = pickCountOf(m);
-    if (pc !== undefined) {
-      o.pick_count = pc;
-      const choices = choicesOf(m); if (choices) o.choices = choices;
+    const mode = selectionMode(m);
+    if (mode) {
+      o.selection_mode = mode;
+      if (mode === 'pick') { o.pick_count = pickCountOf(m); o.choices = choicesOf(m); }
       if (m.note) o.composition = m.note;
     }
     return o;

@@ -51,8 +51,11 @@ test('세트 음료 정책(12-17 확정): 베이직만 7종 선택, 실속·간�
     { id: 1, name: '실속세트(커피음료 2종)', cat: '커피음료', note: '하절기: 아메리카노·복숭아아이스티' },
     { id: 3, name: '베이직세트(커피음료 7종)', cat: '커피음료', note: '기본 7종' },
   ] }).menus;
-  assert.deepStrictEqual([s[0].pick_count, s[0].choices, s[0].composition], [null, undefined, '하절기: 아메리카노·복숭아아이스티']);
-  assert.deepStrictEqual([s[1].pick_count, s[1].choices], [7, CLASSIC_DRINKS]);
+  assert.deepStrictEqual([s[0].selection_mode, s[0].pick_count, s[0].choices, s[0].composition], ['fixed', undefined, undefined, '하절기: 아메리카노·복숭아아이스티']);
+  assert.deepStrictEqual([s[1].selection_mode, s[1].pick_count, s[1].choices], ['pick', 7, CLASSIC_DRINKS]);
+  const o = menusView({ menus: [{ id: 4, name: '클래식세트(커피음료 15종+)', cat: '커피음료' }, { id: 215, name: '떡순 세트(떡볶이, 순대)', cat: '분식' }] }).menus;
+  assert.deepStrictEqual([o[0].selection_mode, 'pick_count' in o[0]], ['all', false]);
+  assert.ok(!('selection_mode' in o[1]) && !('pick_count' in o[1]), '분식 세트는 커피세트 정책 밖');
   assert.ok(!/"(price|amount)"/.test(JSON.stringify(s)));
 });
 
@@ -101,7 +104,7 @@ test('pick_count: 보드 구조화 값(숫자·명시적 null) 우선, 없으면
     { id: 2, name: '간편세트(커피음료 4종)', cat: '커피음료' },
     { id: 3, name: '베이직세트(커피음료 7종)', cat: '커피음료', pick_count: 'x' },
   ] });
-  assert.deepStrictEqual(v.menus.map((m) => m.pick_count), [3, null, null, 7]);
+  assert.deepStrictEqual(v.menus.map((m) => [m.selection_mode, m.pick_count]), [['pick', 3], ['all', undefined], ['fixed', undefined], ['pick', 7]]);
 });
 
 test('로더: 최소 주문 금액 맞춤 행 id를 feeIds.minFill로 보존', async (t) => {
