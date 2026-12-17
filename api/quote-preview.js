@@ -4,6 +4,7 @@ const { checkRate, LIMITS } = require('../src/utils/rate-limit.js');
 const { readBody, maskRequest, readQuickInput, calculateQuick, getQuickMenuData, menuVersion, setMenuSource } = require('../src/consult/quick-input.js');
 
 LIMITS['quote-preview'] = LIMITS.chat;
+const EVENT_FILL = { date: 'undecided', start: '10:00', end: '12:00', loc: '미정' };
 const monetaryText = /[₩$]\s*\d[\d,.]*|\d[\d,.\s]*(?:억(?:\s*\d+)?|만(?:\s*\d+)?|천)?\s*(?:원(?![가-힣])|KRW\b|won\b)/gi;
 
 async function handler(req, res) {
@@ -16,9 +17,14 @@ async function handler(req, res) {
 
   try {
     const data = await getQuickMenuData();
-    const parsed = readQuickInput(input, data);
+    // 메뉴 단계 미리보기(M0 흐름 3): 행사 칸이 비어 있으면 검사하지 않고 자리값으로 채운다. 채운 칸은 그대로 검사.
+    const event = input.event && typeof input.event === 'object' && !Array.isArray(input.event) ? input.event : {};
+    const blank = Object.keys(EVENT_FILL).filter((k) => event[k] == null || event[k] === '');
+    const filled = { ...input, event: { ...event, ...Object.fromEntries(blank.map((k) => [k, EVENT_FILL[k]])) } };
+    const parsed = readQuickInput(filled, data);
     if (parsed.fields.length) return fail(res, 400, 'invalid', { fields: parsed.fields });
-    const { status } = calculateQuick(parsed, data);
+    const calc = calculateQuick(parsed, data);
+    const status = blank.length && calc.status === 'ok' ? 'review' : calc.status;   // 행사 정보 전에는 확정 판정을 내지 않음
     const lines = parsed.picks.map(({ line }) => ({ ...line, name: line.name.replace(monetaryText, '').trim(),
       unit: line.unit.replace(monetaryText, '').trim(), message: line.message.replace(monetaryText, '').trim() }));
     return send(res, 200, { ok: true, lines, status, menu_version: menuVersion(data) });

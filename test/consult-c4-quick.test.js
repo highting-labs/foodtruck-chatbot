@@ -157,12 +157,34 @@ test('입력 경계: 날짜·시각·옵션·세트 선택·중복 ID 검사', a
   const base = input();
   for (const change of [
     { event: { ...base.event, date: '2000-02-29' } }, { event: { ...base.event, date: '2099-02-29' } },
-    { event: { ...base.event, date: undefined } }, { event: { ...base.event, end: base.event.start } },
+    { event: { ...base.event, end: base.event.start } },
     { options: { xbanner: 51 } }, { power: { ...base.power, gas: 'maybe' } },
     { items: [base.items[0], base.items[0]] }, { items: [{ id: 5, name: '시험 커피 세트', qty: 200, choices: ['음료 한 종류'] }] },
     { request: { note: '가'.repeat(1001) } },
   ]) assert.equal((await call(preview, input(change))).status, 400);
   assert.equal((await call(preview, input({ event: { ...base.event, start: '22:30', end: '02:15' } }))).status, 200);
+});
+
+test('preview: 메뉴 단계(행사 칸 빈 값)는 줄 판정만 하고 확정 판정은 내지 않음, 접수는 여전히 400', async () => {
+  const empty = { date: '', start: '', end: '', loc: '', region: '', address: '' };
+  for (const event of [empty, undefined, { date: undefined }]) {
+    const r = await call(preview, input({ event }));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.lines[0].status, 'ok');
+    assert.equal(r.body.status, 'review');
+  }
+  const low = await call(preview, input({ event: empty, items: [{ id: 1, name: '시험 간식', qty: 100 }] }));
+  assert.equal(low.body.lines[0].status, 'below_min');
+  const ended = await call(preview, input({ event: empty, items: [{ id: 2, name: '종료 간식', qty: 200 }] }));
+  assert.equal(ended.body.lines[0].status, 'inactive');
+  // 채운 칸은 그대로 검사
+  assert.equal((await call(preview, input({ event: { ...empty, date: '2000-01-01' } }))).status, 400);
+  assert.equal((await call(preview, input({ event: { ...empty, start: '25:00' } }))).status, 400);
+  // 접수는 행사 칸 필수 유지
+  const r = await call(submit, body({ input: input({ event: empty, contact: { name: '시험 담당', phone: PHONE } }) }));
+  assert.equal(r.status, 400);
+  assert.ok(r.body.fields.some((f) => f.field === 'event.date'));
+  assert.equal(board.submissions().length, 0);
 });
 
 test('submit: 첫 동의·교체 필수, keep+contact 거절, 커밋 0건', async () => {
