@@ -56,6 +56,7 @@
    │  localStorage: 메뉴 담기 v2(qid·수량·EA·음료 세트) + 상담 sid 1개
    │  브라우저 → 챗봇 API (CORS: 홈페이지 출처만)
 [챗봇 서버 foodtruck-quote]
+   ├ 메뉴 목록     api/menus (판매 중 메뉴의 id·이름·분류·단위, 가격 없음)
    ├ 금액 미리보기  api/quote-preview (계산만, 쓰기·문자 없음)
    ├ 간편견적 접수  api/quick-submit  (같은 sid면 변경으로 판정)
    ├ 대화상담      api/chat           (기존, 연결 줄만 추가)
@@ -82,6 +83,10 @@
   - 상세: 변경 이력 400잔 → 300잔 → 베이직세트, 대화 원문/입력 기록, 문자·처리 기록, 열람 기록 안내
   - 재활성화 2건, 동시 처리 충돌 안내, 갱신 시각·연결 오류 재조회
 - 금액은 요구사항 예시 3개만 쓰고 "예시 금액"을 표시함. 그 밖은 자리표시
+- 홈페이지 세션 인터랙티브 시안(`_reports/foodtruck-house/2026-12-17_간편견적_인터랙티브시안.html`, 12-17 사용자 피드백 반영)
+  - 메뉴 추가: "추천 메뉴" 몇 개는 바로 추가하고, "전체 메뉴 보기"에서 분류·이름 검색으로 추가(휴대폰은 전체 화면)
+  - 오른쪽 "지금까지 고른 내용"을 누르면 그 단계로 이동. 접수 뒤에는 "내용 바꾸기"와 같음. 건너뛴 단계는 제출 때 모두 다시 검사
+  - 단가·출장비·최소 수량 숫자 없음(서버 계산·서버 문구)
 
 ## 4. 메뉴 담기 데이터 전달 계약 (홈페이지 ↔ 챗봇)
 
@@ -111,6 +116,12 @@
 - `sid`: §6-1
 - `clientKey`: 같은 제출 재시도 판별용
 - 금액 칸은 확정에 쓰지 않음
+
+### 4-3-1. 메뉴 목록 API (챗봇 → 홈페이지 화면)
+- `GET api/menus`: 판매 중 메뉴 전체의 `id`, 이름, 분류, 단위(잔·인분 등), EA 선택지
+- 가격·최소 수량 숫자는 넣지 않음. 최소 수량은 미리보기의 `below_min` 문구로만 안내
+- 출처는 보드 메뉴판(지금 챗봇 `menu-source`와 같은 원본). 짧게 캐시함
+- 추천 메뉴 고르는 방식은 결정 필요(§12-18)
 
 ### 4-4. 응답의 줄별 판정
 `ok` · `unavailable`(판매 중단) · `renamed`(현재 이름 함께) · `not_found` · `below_min`(최소 인분)
@@ -218,7 +229,7 @@
 ## 9. 저장소별 개발 범위와 담당
 | 저장소 | 담당 세션 | 범위 | 시작 조건 |
 |---|---|---|---|
-| 챗봇 `foodtruck-chatbot` | 챗봇_메인(Claude) + 병렬 구현(새 파일 단위) | C1 CORS 헬퍼(`src/utils/cors.js`)·OPTIONS / C2 `api/quote-preview.js`(`verifyQuick` 재사용, 줄별 판정) / C3 메뉴 id 보존·매핑(`src/menu/menu-ids.js`) / C4 `api/quick-submit.js`(같은 sid 변경 판정, 멱등 키) / C5 `src/integrations/case-log.js`(`chat_case_submit` 호출, 원문과 이중 기록) / C6 대화의 sid 이어 쓰기·서버 rev 조회 / C7 문서 정합(`board-notice-contract.md`의 `verify`·`leadState`) / 시험 | 상용화·안정화 뒤. 핫파일(`api/chat.js`, `api/notify.js`, `lead.js`, `index.html`)은 연결 줄만 |
+| 챗봇 `foodtruck-chatbot` | 챗봇_메인(Claude) + 병렬 구현(새 파일 단위) | C1 CORS 헬퍼(`src/utils/cors.js`)·OPTIONS / C2 `api/quote-preview.js`(`verifyQuick` 재사용, 줄별 판정)·`api/menus.js`(메뉴 목록, 가격 없음) / C3 메뉴 id 보존·매핑(`src/menu/menu-ids.js`) / C4 `api/quick-submit.js`(같은 sid 변경 판정, 멱등 키) / C5 `src/integrations/case-log.js`(`chat_case_submit` 호출, 원문과 이중 기록) / C6 대화의 sid 이어 쓰기·서버 rev 조회 / C7 문서 정합(`board-notice-contract.md`의 `verify`·`leadState`) / 시험 | 상용화·안정화 뒤. 핫파일(`api/chat.js`, `api/notify.js`, `lead.js`, `index.html`)은 연결 줄만 |
 | 보드 `foodtruck-board` | 하이팅_보드 | B1 표 5개(`chat_cases`·revisions·actions·reads + 기존 `chat_status` 동결)·RPC(`chat_case_submit`·`set_status`·`make_event`·홈페이지 v2 3개)·RLS / B2 기존 205세션·`chat_status` 3행 이관·되돌리기 SQL / B3 보드 화면 전환(같은 표·처리 함수) | 계약 v1 확정. #33 정리(결정) |
 | 홈페이지 `foodtruckhouse-rhymix` | 푸드트럭하우스_홈페이지 | H1 매니저(두 탭·상세·처리·Polling·열람 권한) / H2 간편견적(3분견적 디자인 + 챗봇 API) / H3 대화상담 / H4 메뉴 담기 v2·편집기 `qid` / H5 입구 교체(빠른문의·CTA·`data-fth-chatbot`) / H6 전환 스위치 `quote_mode` | H1은 #148 머지 뒤, H2·H3·H5는 #159 정리 뒤, H4는 #161·#140과 순서 조율 |
 
@@ -291,6 +302,7 @@
 15. 처리자 표시용 닉네임을 보드에 넘길지(보드 권장). 읽기·처리 키 분리는 홈페이지·보드가 합의함
 16. #152 v1 운영 적용 대신 v2로 바로 갈지(권장 v2), #33 보드 디자인 개편 유지 여부
 17. 광고 전환 이벤트 기준과 새 완료 화면으로 옮기는 시점(마케팅)
+18. 간편견적 "추천 메뉴"를 고르는 방식: 편집 담당 지정 / 인기순(접수 기록 기준)
 
 ## 부록: 챗봇 저장소 조사 요지 (근거 위치)
 - 대화 sid: 브라우저 `crypto.randomUUID()`(`index.html:961`), 저장 키 `ftq_chat_v1`, 마지막 저장 뒤 30일(`index.html:962-967`)
