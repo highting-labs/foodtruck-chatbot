@@ -64,9 +64,6 @@
     .handoff .need { color: #9a281f; font-weight: 800; }
     .persist { display: flex; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--navy); font-size: 13px; font-weight: 700; }
     .persist::before { content: "✓"; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--navy); color: white; font-size: 11px; flex: none; }
-    .consult { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 24px; padding: 18px 20px; background: white; border-radius: 18px; box-shadow: var(--shadow); }
-    .consult p { flex: 1 1 200px; color: var(--muted); font-size: 14px; }
-    .consult .button { flex: 1 1 150px; }
     .menu-list, .fields { display: grid; gap: 12px; }
     .fields { margin-top: 18px; }
     .menu-row, .option-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--option); }
@@ -115,7 +112,7 @@
     .complete .seal { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; margin-bottom: 14px; background: var(--wash); color: var(--navy); font-weight: 850; font-size: 24px; }
     .complete .button { margin-top: 16px; }
     .completion-link { margin-top: 14px; }
-    .conversation { max-width: 748px; }
+    .conversation { max-width: 748px; margin-inline: auto; }
     .conversation .notice { margin-top: 12px; }
     .messages { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-block: 10px 16px; }
     .bubble { max-width: 86%; padding: 9px 13px; border-radius: 12px 12px 12px 4px; background: var(--option); overflow-wrap: anywhere; }
@@ -347,11 +344,6 @@
       </form>
     </section>
 
-    <section class="consult" aria-label="상담 연결">
-      <p>직접 상담이 편하시면 아래로 연락해 주세요.</p>
-      <a class="button" href="#kakao" data-demo>카카오톡 상담</a>
-      <a class="button" href="#tel" data-demo>전화 상담 · 대표번호</a>
-    </section>
   </main>
 
   <template id="menu-template">
