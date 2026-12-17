@@ -88,3 +88,90 @@ test('/api/chat: 홈페이지 출처 사전 요청 204, 잘못된 턴 400, 자�
   const old = await call(undefined, {}, 'OPTIONS');
   assert.strictEqual(old.status, 405); assert.ok(!old.headers['access-control-allow-origin'], '스위치 꺼지면 CORS 없음');
 });
+
+// ── C5 2단계: 대화상담 접수(chat_case_submit) ──
+const { submitChatCase, pickedDrinks } = require('../src/consult/chat-submit.js');
+const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
+const SEVEN = CLASSIC_DRINKS.slice(0, 7);
+const CALC = { status: 'ok', subtotal: 3000, items: [{ name: '베이직세트(커피음료 7종)', servings: 3, unitPrice: 1000, amount: 3000 }] };
+const MENU = { menus: [{ id: 3, name: '베이직세트(커피음료 7종)', price: 1000, cat: '커피음료', spec: '잔' }] };
+const cred = { sid: SID, tokenHash: hashToken(TOKEN) };
+const turnOf = (extra) => ({ cred, sid: SID, clientKey: 'ck-c5-sub-0001', expectedRev: 0, via: 'home_chat', contactMode: 'replace', consent: { version: CONSENT_VERSION }, proceed: false,
+  contact: { name: '[시험]', phone: '010-0000-0130' }, state: 'draft', caseId: null, ...extra });
+const MSGS = [{ role: 'user', content: '베이직 200잔 접수해 주세요' }];
+function board(reply) {
+  const calls = [];
+  const prev = rpc.setRpc(async (name, args) => { calls.push({ name, args }); return reply(name, args); });
+  return { calls, done: () => rpc.setRpc(prev) };
+}
+
+test('접수: 첫 회차는 동의+연락처 칸 없으면 보드를 부르지 않고 연락처 요청(모델이 적은 번호는 쓰지 않음)', async () => {
+  const b = board(() => ({ ok: false }));
+  try {
+    assert.deepStrictEqual(await submitChatCase({ turn: turnOf({ consent: null, contact: null }), input: { phone: '010-0000-0131' }, calcs: [CALC], menuData: MENU, messages: MSGS }), { need: 'contact' });
+    assert.deepStrictEqual(await submitChatCase({ turn: turnOf({ consent: null }), input: {}, calcs: [CALC], menuData: MENU, messages: MSGS }), { need: 'contact' });
+    assert.strictEqual(b.calls.length, 0);
+  } finally { b.done(); }
+});
+
+test('접수: kind chat·멱등 키·서버 동의 시각·로그 rk, 베이직 고른 음료는 줄 choices, 응답은 가린 연락처', async () => {
+  const b = board((name) => (name === 'chat_case_submit' ? { ok: true, data: { ok: true, result: 'new', case_id: SID, rev: 1, notice_key: `${SID}:1:new` } } : { ok: false }));
+  try {
+    const out = await submitChatCase({ turn: turnOf(), input: { drinkChoice: SEVEN.join(', '), eventDate: '2027-03-05', serveTime: '11:00~14:00', region: '수원', note: '010-0000-0132 로 연락' },
+      calcs: [CALC], menuData: MENU, messages: MSGS, state: { a: 1 }, now: new Date('2026-12-17T00:00:00Z') });
+    assert.deepStrictEqual([out.ok, out.status, out.rev], [true, 'created', 1]);
+    const a = b.calls.find((c) => c.name === 'chat_case_submit').args;
+    assert.deepStrictEqual([a.p_kind, a.p_via, a.p_client_key, a.p_expected_rev], ['chat', 'home_chat', 'ck-c5-sub-0001', 0]);
+    assert.deepStrictEqual(a.p_consent, { version: CONSENT_VERSION, at: '2026-12-17T00:00:00.000Z' });
+    assert.deepStrictEqual(a.p_logs, [{ role: 'user', content: MSGS[0].content, meta: { rk: 'ck-c5-sub-0001' } }]);
+    assert.deepStrictEqual(a.p_quote.lines.find((l) => l.qid === 3).choices, SEVEN);
+    assert.strictEqual(a.p_info.contact.phone, '01000000130');
+    assert.ok(!a.p_info.request.inquiry.includes('0132'), '요청 글 전화 가림');
+    assert.deepStrictEqual([a.p_info.event.date, a.p_info.event.start, a.p_info.event.end], ['2027-03-05', '11:00', '14:00']);
+    assert.strictEqual(out.snapshot.contact_masked.phone, '***-****-0130');
+    assert.deepStrictEqual(out.snapshot.lines.find((l) => l.qid === 3).choices, SEVEN);
+    assert.ok(!JSON.stringify(out.snapshot).includes('01000000130'));
+  } finally { b.done(); }
+});
+
+test('접수 음료: 정책 밖(목록 밖·개수 다름·기본 구성)은 줄에 넣지 않음', () => {
+  assert.strictEqual(pickedDrinks('기본 구성(확정): 아메리카노'), null);
+  assert.strictEqual(pickedDrinks('기본 구성(임시) · 담당자 확인'), null);
+  const { chatQuote } = require('../src/consult/chat-submit.js');
+  for (const t of [SEVEN.slice(0, 6).join(', '), [...SEVEN.slice(0, 6), '없는음료'].join(', ')]) {
+    assert.ok(!('choices' in chatQuote([CALC], MENU, t).lines[0]), t);
+  }
+});
+
+test('접수: 보드 stale·자격·멱등 충돌 → 오류 코드(409·403), 계산 없으면 금액 없는 consult', async () => {
+  for (const [err, status, code] of [[{ error: 'stale', rev: 2, latest: { quote_status: 'ok', lines: [] }, latest_info: {} }, 409, 'stale_rev'], [{ error: 'session_conflict' }, 403, 'resume_invalid'], [{ error: 'idempotency_conflict' }, 409, 'idempotency_conflict']]) {
+    const b = board(() => ({ ok: true, data: err }));
+    try {
+      const out = await submitChatCase({ turn: turnOf(), input: {}, calcs: [], menuData: MENU, messages: MSGS });
+      assert.deepStrictEqual([out.error.status, out.error.code], [status, code]);
+      if (code === 'stale_rev') assert.strictEqual(out.error.latest.rev, 2);
+      assert.strictEqual(b.calls[0].args.p_quote.quote_status, 'consult');
+    } finally { b.done(); }
+  }
+});
+
+test('/api/chat: 활성 상담의 옛 회차 턴은 모델 호출 전 409 stale_rev(최신 회차·가린 연락처)', async () => {
+  on();
+  const prev = rpc.setRpc(async (name) => (name === 'chat_resume_check' ? { ok: true, data: [{ valid: true, state: 'active', case_id: SID }] }
+    : name === 'chat_case_current' ? { ok: true, data: [{ rev: 3, quote: { quote_status: 'ok', lines: [] }, info: { contact: { phone: '01000000133' } } }] } : { ok: false }));
+  try {
+    const r = await call(base({ expected_rev: 2 }));
+    assert.deepStrictEqual([r.status, r.body.code, r.body.latest.rev], [409, 'stale_rev', 3]);
+    assert.ok(!JSON.stringify(r.body).includes('01000000133'));
+  } finally { rpc.setRpc(prev); off(); }
+});
+
+test('카드: 접수 견적이면 고른 음료(choices)를 줄에 싣고 관문 ask여도 유지, 금액만 막음', () => {
+  const quote = { quote_status: 'ok', subtotal: 3000, lines: [{ qid: 3, name: '베이직세트(커피음료 7종)', qty: 3, unit: '잔', price: 1000, amount: 3000, choices: SEVEN }] };
+  const ask = cardsFor({ calcs: [], gate: 'ask', menuData: MENU, quote });
+  assert.deepStrictEqual(ask[0].data.lines[0].choices, SEVEN);
+  assert.strictEqual(ask[0].data.preview, false);
+  assert.ok(!/"(price|amount|subtotal)"/.test(JSON.stringify(ask)));
+  const { validCard } = require('../src/consult/card.js');
+  assert.strictEqual(validCard({ ...ask[0], data: { ...ask[0].data, lines: [{ ...ask[0].data.lines[0], choices: [1] }] } }), null, '문자열 아닌 음료는 거절');
+});

@@ -45,7 +45,9 @@ const { sealRec, openRec, recoverRec } = require('../src/chat/log-recovery.js');
 const { readTurn, maskTurn, cardsFor } = require('../src/consult/chat-turn.js');   // 견적 통합 개편 C5
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
-const { resumeCheck } = require('../src/consult/board-rpc.js');
+const { resumeCheck, caseCurrent } = require('../src/consult/board-rpc.js');
+const { submitChatCase } = require('../src/consult/chat-submit.js');
+const { publicView } = require('../src/consult/snapshot.js');
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -68,6 +70,13 @@ module.exports = async function handler(req, res) {
     if (!chk.ok) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
     if (!chk.valid) return res.status(403).json({ ok: false, code: 'resume_invalid', error: 'resume_invalid' });
     turn.state = chk.state; turn.caseId = chk.caseId;
+    turn.stateIn = req.body.state;   // body_fp 재료는 화면이 보낸 상태 그대로(서버가 풀기 전)
+    // 옛 회차 기준 턴은 모델을 부르기 전에 막음(C-3 stale) — 최신 회차와 가린 견적만 돌려줌
+    if (turn.state === 'active') {
+      const cur = await caseCurrent({ caseId: turn.caseId || turn.sid });
+      if (!cur.ok || !cur.data) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
+      if (cur.data.rev !== turn.expectedRev) return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
+    }
     req.body.sessionId = turn.sid;   // 대화 세션 = 상담 sid(M0 §1-1)
     maskTurn(req.body.messages, turn);
   }
@@ -199,7 +208,7 @@ module.exports = async function handler(req, res) {
       await applyCompare();   // 모델이 계산 없이 접수만 불러도 비교 견적을 먼저 반영(모델 오류로 끝나는 경로 포함)
       const input = leadDraft, ctxFn = leadDraftCtx; leadDraft = null; leadDraftCtx = null;
       if (cmpHold) return null;   // 비교 견적을 확인할 수 없으면 이전 견적으로 진행 전달하지 않음
-      const full = await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
+      const full = turn ? await caseLead(input) : await handleLead(input, Object.assign({ sessionId, userTexts: allUserTexts, prevCond: inquiry.cleanState(req.body && req.body.state).cond, powerState, ownGenSaid, sidesSaid, timeState,
         prevSnap: inquiry.cleanState(req.body && req.body.state).snap, lastUserText: lastUser && lastUser.content, alertPending,
         previousQuoteStatus: inState.quote, followup }, ctxFn ? ctxFn() : {}));
       if (full.delivery) leadDeliveries.push(full.delivery);
@@ -208,6 +217,28 @@ module.exports = async function handler(req, res) {
       const boardHasFollowup = receiptOk(followup?.receipt?.board);
       meta.tools.push(Object.assign({ name: 'submit_lead', input: boardHasFollowup ? {} : input, status: full.status, delivery: full.delivery, fields: boardHasFollowup ? null : full.fields }, leadCapLevel ? { capacity: leadCapLevel } : {}, leadDraftCalls > 1 ? { merged: leadDraftCalls } : {}, full.sameAsSent || full.skippedQuestion || boardHasFollowup ? { duplicate: true, sameAsSent: !!full.sameAsSent } : {}));
       return full;
+    };
+    // 새 계약 턴의 접수(C5): 보드 chat_case_submit 한 번 — 예전 접수 경로(문자·시트 바로 발송)는 쓰지 않음(중복 발송 방지)
+    // 결과는 기존 접수 표시 흐름이 읽는 모양으로 돌려줌: 접수 성공 = 보드 기록됨, 문자는 즉시 발송 또는 outbox 회수
+    async function caseLead(input) {
+      const out = await submitChatCase({ turn, input, calcs, menuData: conv.menuData, messages, state: turn.stateIn });
+      meta.caseOut = out;
+      if (out.need) return { status: 'not_sent', fields: null, skippedQuestion: true };
+      if (out.error) return { status: 'error', fields: null, delivery: { alert: 'fail', sheet: 'fail', channel: 'case' } };
+      if (out.status === 'noop') return { status: 'submitted', fields: null, sameAsSent: true };
+      return { status: 'submitted', kind: out.status === 'created' ? 'new' : 'update', fields: null,
+        delivery: { alert: out.notice_state === 'accepted' ? 'ok' : 'unknown', sheet: 'skip', channel: 'case' } };
+    }
+    const caseBody = () => {   // 응답에 회차·가린 견적(홈페이지 계약). 접수가 없던 턴은 빈 객체
+      const o = meta.caseOut;
+      if (!turn || !o || !o.ok) return o && o.need ? { need_contact: true } : {};
+      return { rev: o.rev, status: o.status, quote_status: o.quote_status, notice_state: o.notice_state, ...(o.snapshot ? { snapshot: o.snapshot, contact_masked: o.snapshot.contact_masked } : {}) };
+    };
+    const caseHalt = () => {   // 보드가 자격·회차·멱등 충돌로 거절한 접수는 답 대신 오류 코드(화면이 latest로 다시 시도)
+      const e = meta.caseOut && meta.caseOut.error;
+      if (!turn || !e || ![403, 409].includes(e.status)) return null;
+      const { status, ...rest } = e;
+      return res.status(status).json({ ok: false, error: rest.code, ...rest });
     };
     const LEAD_QUEUED = '[봇에게] 접수 내용을 받았어요. 이 답을 마치면 마지막 내용으로 담당자에게 한 번 전달돼요(같은 답에서 내용을 고치려면 submit_lead를 다시 부르면 그 값으로 바뀜). 손님에게는 "접수했어요"까지만 말하고, 전달 결과는 서버가 답 끝에 표시해요.';
     const multiSite = readMultiSite(allUserTexts, conv.menuData);
@@ -442,7 +473,8 @@ module.exports = async function handler(req, res) {
       }
 
       const flushed = await flushLead();   // 이번 요청에서 모아 둔 접수를 최종 내용으로 한 번 전달(이번 계산 결과까지 반영)
-      if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
+      { const halt = caseHalt(); if (halt) return halt; }
+    if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
       else if (flushed?.kind) leadKind = flushed.kind;
       await applyCompare();   // 접수 없이 글만 쓴 진행 요청도 비교 견적으로(자동 진행 전달 경로가 이 계산을 씀)
       if (cmpHold) { meta.lead = true; meta.compareHold = true; }   // 확인 못 한 비교 견적이면 자동 진행 전달도 막음
@@ -496,8 +528,11 @@ module.exports = async function handler(req, res) {
         if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
-      const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData }) : [];   // 새 계약 턴만 구조 카드(C7 v1, 관문 적용) — 기존 card 신호와 별개 칸
-      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
+      const halt = caseHalt(); if (halt) return halt;
+      // 새 계약 턴만 구조 카드(C7 v1, 관문 적용) — 기존 card 신호와 별개 칸. 이번 턴에 접수했으면 보드에 넣은 견적(고른 음료 포함)으로
+      const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData, quote: meta.caseOut && meta.caseOut.ok ? meta.caseOut.quote : null }) : [];
+      const askCard = !card && meta.caseOut && meta.caseOut.need ? 'ask' : card;   // 첫 접수에 동의·연락처가 없으면 연락처 칸을 염
+      return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, askCard ? Object.assign({ card: askCard }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, caseBody(), meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)
     }
 
     // 도구를 여러 번 부르다 최종 답을 못 받고 끝난 경우: 이번 요청에서 이미 접수했으면 손님이 다시 보내 중복 접수되지 않게 접수됐다고 알림
@@ -505,6 +540,7 @@ module.exports = async function handler(req, res) {
     await applyCompare();
     // 비교 견적 확인 보류면 정상 종료와 같은 확인 질문만(접수됐다고 안내하지 않음)
     if (cmpHold) return res.status(200).json(Object.assign({ reply: english ? CMP_HOLD_EN : CMP_HOLD_KO }, req.body && req.body.state ? { state: req.body.state } : {}));
+    { const halt = caseHalt(); if (halt) return halt; }
     if (flushed?.sameAsSent || flushed?.skippedQuestion) leadKind = null;
     else if (flushed?.kind) leadKind = flushed.kind;
     if (leadKind) {
@@ -518,7 +554,7 @@ module.exports = async function handler(req, res) {
         res.logRec = lg;   // 못 넣은 기록은 암호화해 화면에 맡김 → 다음 요청·복구 요청에서 다시 저장(#292)
         return res.status(200).json({ reply: leadFailReply(lstate, english, leadDeliveries), leadFailed: true });
       }
-      return res.status(200).json({ reply: doneReply });
+      return res.status(200).json({ reply: doneReply, ...caseBody() });
     }
     // 이 경로도 상담 기록에 남김(전에는 기록이 빠져 주간 점검에서도 안 보였음)
     await logChat({ sessionId, page, userText: lastUser && lastUser.content, reply: '(도구 반복 끝, 답 없음)', meta: Object.assign(meta, { usage, fallback: true }) }).catch(() => {});

@@ -48,6 +48,8 @@ function bannerCard({ examples, picked } = {}) {
 function gateLines(lines, open) {
   return (Array.isArray(lines) ? lines : []).map((l) => {
     const o = { qid: Number.isInteger(l && l.qid) ? l.qid : null, name: text(l && l.name), qty: num(l && l.qty), unit: text(l && l.unit, 10) };
+    const picked = Array.isArray(l && l.choices) ? l.choices.map((c) => text(c, 30)).filter(Boolean).slice(0, 30) : [];
+    if (picked.length) o.choices = picked;   // 고른 음료 구성(베이직 7종) — 금액 아님, 관문과 무관(홈페이지 계약 lines[].choices)
     if (open) { o.price = num(l.price ?? l.unit_price); o.amount = num(l.amount); }
     return o;
   });
@@ -106,14 +108,15 @@ const ALLOWED = {
   quote: ['lines', 'preview', 'quote_status', 'subtotal', 'vat', 'total', 'verify', 'gated', 'approx'],
   compare: ['options', 'gated'],
 };
-const LINE_KEYS = ['qid', 'name', 'qty', 'unit', 'price', 'amount'];
+const LINE_KEYS = ['qid', 'name', 'qty', 'unit', 'price', 'amount', 'choices'];
 const OPTION_KEYS = ['label', 'lines', 'quote_status', 'subtotal', 'approx'];
 const only = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
 const urlOk = (u) => typeof u === 'string' && absSrc(u) === u;
 const hasMoney = (o) => MONEY_KEYS.some((k) => o && o[k] !== undefined);
 function linesOk(lines, moneyAllowed) {
   return Array.isArray(lines) && lines.length <= 40 && lines.every((l) => only(l, LINE_KEYS) && (moneyAllowed || !hasMoney(l))
-    && ['price', 'amount', 'qty'].every((k) => l[k] == null || Number.isFinite(l[k])));
+    && ['price', 'amount', 'qty'].every((k) => l[k] == null || Number.isFinite(l[k]))
+    && (l.choices === undefined || (Array.isArray(l.choices) && l.choices.length <= 30 && l.choices.every((c) => typeof c === 'string' && c.length <= 30))));
 }
 function validCard(c) {
   if (!only(c, ['type', 'v', 'data']) || !TYPES.includes(c.type) || c.v !== V || !only(c.data, ALLOWED[c.type])) return null;

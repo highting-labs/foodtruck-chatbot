@@ -67,10 +67,11 @@ function turnFp(turn, messages, state) {
 }
 
 /** 이번 턴의 구조 카드 cards:[{type,v,data}] — 계산 도구 결과(마지막 ok)로만. gate: null(연락처 받음)=open / 'range' / 'ask'(C7, H-D21) */
-function cardsFor({ calcs, gate, menuData }) {
+function cardsFor({ calcs, gate, menuData, quote }) {
   const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
-  if (!last) return [];
-  const card = validCard(quoteCard(buildSnapshot(last, menuData || {}), { gate: gate || 'open', preview: true }));
+  if (!last && !quote) return [];
+  // quote = 이번 턴에 보드에 넣은 접수 견적(고른 음료 choices 포함) → 접수 카드(preview:false). 없으면 계산 미리보기
+  const card = validCard(quoteCard(quote || buildSnapshot(last, menuData || {}), { gate: gate || 'open', preview: !quote }));
   return card ? [card] : [];
 }
 

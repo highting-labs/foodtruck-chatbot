@@ -48,10 +48,10 @@ async function caseCurrent({ caseId }) {
 }
 
 /** 간편견적 제출. 보드는 성공과 업무 오류를 같은 JSON 객체 계약으로 돌려준다. */
-async function caseSubmit({ caseId, sid, tokenHash, clientKey, bodyFp, expectedRev, via, quote, info, fp, consent, proceed, logs }) {
+async function caseSubmit({ caseId, sid, tokenHash, clientKey, bodyFp, expectedRev, kind = 'quick', via, quote, info, fp, consent, proceed, logs }) {
   const r = await rpc('chat_case_submit', {
     p_case_id: caseId, p_session_id: sid, p_token_hash: tokenHash, p_client_key: clientKey, p_body_fp: bodyFp,
-    p_expected_rev: expectedRev, p_kind: 'quick', p_via: via, p_quote: quote, p_info: info, p_fp: fp,
+    p_expected_rev: expectedRev, p_kind: kind, p_via: via, p_quote: quote, p_info: info, p_fp: fp,
     p_menu_version: quote.menu_version, p_price_version: quote.pricing_version, p_consent: consent, p_proceed: proceed, p_logs: logs,
   });
   return { ok: r.ok, data: r.ok ? r.data : null };
