@@ -13,6 +13,9 @@
 | 챗봇 | foodtruck-chatbot, `feat/home-quote-*` → dev | C1 `/api/consult/start`·current·revoke(자격·Origin·no-store), C2 snapshot 계산(qid·정규명·vat 반올림·info), C3 `/api/menus`(unit·group·pick_count·regions, 출장비·기타비용 id 보존), C4 `/api/quote-preview`(금액 없음)·`/api/quick-submit`, C5 `/api/chat` 접수를 `chat_case_submit`으로(expected_rev, 동의, 입구 가림), C6 outbox 처리 + `api/notice-status`에 회수 단계, C7 `meta.card` 저장, C8 기능 스위치(옛 경로 유지) | `node --check`·`node --test` 전체, 대표 3케이스 금액 불변, 계약 시험 8장 2·3·6·16~20을 모의 보드로 통과 |
 | 홈페이지 | foodtruckhouse-rhymix, `feat/quote-*` → dev | H1 http·www 301 + HSTS, H2 간편견적 화면(start 선호출·`fth_consult_v1`·pending·stale 선택·날짜/가스 미정·동의), H3 메뉴 담기(menus·group·pick_count), H4 대화 연결(sid+token·expected_rev), H5 매니저 화면(5 탭·경로 필터·통계·상세 카드 v1·"문자 확인 필요"), H6 엑셀(R6, 양식 R7은 승인 뒤) | 시험 서버에서 모의 챗봇 API로 화면 시험, R11 권한·CSRF 시험 |
 
+- 보드 세부안: 보드 PR #278 `docs/chat-case-m1-plan.md`(07e0cb9)는 B1~B11로 더 잘게 나눔. 세션 사이 소통은 이 문서 번호(B1~B6)를 씀
+  - 대응(이 문서 → 보드 세부안): B1→B1, B2→B2+B5(재개 자격), B3→B4, B4→B3+B6+B7, B5→B9, B6→B8. 보드 세부안에만 있는 것: B10 보드 화면 전환, B11 부하·통합 시험
+
 ## 2. 의존 관계
 
 ```
