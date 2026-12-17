@@ -1,0 +1,401 @@
+# 견적 시스템 통합 개편 — M0 데이터 계약·설계 보완 (챗봇 주도분)
+
+- 작성: 12-17. GPT 독립 검수(rhymix #162 코멘트, R1~R13)에 따른 보완
+- 사용자 결정(12-17)
+  - 전체 설계 방향은 승인함
+  - M0가 끝날 때까지 전체 구현 착수는 보류함
+  - 기존 UI 방향과 12-17 확정 요구사항은 유지함
+- **문서 우선순위:** 이 문서(M0 계약) > `home-quote-integration-plan.md`(계획) > `home-quote-integration-requirements.md`(요구사항 원문 + 최신 결정 표시) > `home-quote-integration.md`(v0.2, 기록용)
+- 담당
+  - 이 문서: 챗봇 주도분(R1, R3, R4 공동, R8, R9, R12, R13)
+  - 보드 주도분(R2, R5, R10, R12 보드 부분): 보드 세션 문서
+  - 홈페이지 주도분(R6, R7, R9 화면, R11): 홈페이지 세션 문서
+  - 7장에 묶고, M0가 끝날 때 하나의 통합 계약으로 확정함
+- **금지 유지:** 운영 코드 변경, main 병합, 운영 DB 변경, 실제 문자 발송, 공개 배포
+
+## 목차
+1. 고객 세션·재접속 자격 계약 (R1)
+2. 홈페이지 → 챗봇 API 요청·응답 계약 (R1·R3·R8·R9)
+3. 메뉴·옵션 입력 대응표 (R8·R9)
+4. 견적 변경·접수·문자 처리 흐름 (R3·R4)
+5. 실패 복구·멱등 처리 설계 (R4)
+6. 데이터 이관·운영 호환 (R12)
+7. 보드·홈페이지 세션과 협의할 항목
+8. 마일스톤·회귀 시험 계획(M0 보강)
+9. GPT 검수 R1~R13 대응표
+
+---
+
+## 1. 고객 세션·재접속 자격 계약 (R1)
+
+### 1-1. 식별자와 자격을 나눔
+| 값 | 용도 | 비밀 여부 | 노출 위치 |
+|---|---|---|---|
+| `session_id` (상담 ID) | 상담 하나를 가리키는 이름. 보드 `chat_cases` 키 | **비밀 아님** | 직원 문자 링크, 매니저 화면, 로그 |
+| `resume_token` (고객 재개 자격) | 고객이 자기 상담을 조회·변경할 권한 | **비밀** | 손님 브라우저 localStorage와 요청 헤더에만 있음 |
+| `client_request_id` | 같은 제출을 다시 보낸 것인지 판별하는 값 | 비밀 아님 | 요청 본문 |
+
+- **`session_id`만으로는 조회·변경이 안 됨.** 상담을 조회·변경하는 API는 모두 `session_id`와 `resume_token`이 같이 맞아야 함
+- CORS는 인증이 아님
+  - 허용 출처: 홈페이지 기본 주소, 결정 14 전까지는 www·http 변형 포함, 그리고 견적 앱 자체
+  - 브라우저 밖 호출은 CORS와 무관하게 위 자격으로만 막음
+- 자격이 틀리거나 만료되면 같은 응답(`403 resume_invalid`)을 돌려줌. 상담이 있는지 없는지 알려 주지 않음
+
+### 1-2. 발급·저장·검증
+- 발급
+  - 첫 접수 요청에 `session_id`가 없으면 챗봇 서버가 `session_id`와 `resume_token`을 함께 만들어 응답으로 한 번 돌려줌
+    - 간편견적의 첫 제출, 또는 대화상담에서 처음으로 서버 기록이 생기는 순간
+  - `resume_token`은 32바이트 난수(base64url)
+- 저장
+  - 서버(보드)에는 `sha256(token)`만 둠. 표는 `chat_case_tokens`(session_id, token_hash, created_at, last_used_at, expires_at, revoked_at)로, 보드가 만듦
+  - 손님 브라우저 localStorage에는 `{sid, token, at}`
+- 전달
+  - 요청 헤더 `X-Consult-Token`으로만 보냄
+  - 주소(URL)에 넣지 않음. 서버 로그·오류 기록에 남기지 않음
+- 검증
+  - `token_hash`가 같고 `revoked_at`이 없고 `expires_at`이 지나지 않았으면 통과
+  - 통과할 때마다 `last_used_at`을 갱신하고 `expires_at`을 30일 뒤로 늘림
+- 폐기
+  - "새로 시작"을 누르면 `POST /api/consult/revoke`로 폐기하고 브라우저 값을 지움
+  - 직원이 상담을 이관·삭제할 때도 폐기함
+- 회전: 첫 버전에서는 하지 않음. 필요하면 M5 뒤에 검토
+- **첫 접수 응답이 사라졌을 때(자격을 못 받음)**
+  - 서버는 토큰 원문을 보관하지 않으므로 같은 토큰을 다시 줄 수 없음
+  - 고객 브라우저는 첫 제출 전에 `client_request_id`(UUID)를 만들어 `pending`에 저장해 둠
+  - 같은 `client_request_id`로 **10분 안에** 다시 보내면 서버는 같은 접수 결과와 함께 **새 토큰을 발급**함
+    - 이전 토큰은 폐기함
+    - 이 재발급은 상담을 처음 만든 요청에서만 허용함
+  - 10분이 지나면 403 → 새 상담. 이전 상담은 보드에 남고, 직원 화면에서는 "같은 번호 n건"으로 보임
+  - 필드 이름: 응답 `token`(만들어질 때만), 요청 헤더 `X-Consult-Token`, 본문 `sid`·`client_request_id`·`expected_rev`
+
+### 1-3. 상담 유형(kind)과 유입 경로(via)
+- `kind`는 최초 접수 때 정하고 바꾸지 않음
+  - `quick`(간편견적으로 시작) / `chat`(대화로 시작)
+  - 이미 있는 상담 번호 규칙(`quick-<uuid>` / UUID)과 같음
+- `via`는 revision마다 기록함
+  - 값: `home_quick` / `home_chat` / `chatbot_direct_quick` / `chatbot_direct_chat` / `unknown`
+  - 상담 행에는 최초 `via`를 따로 둠
+  - 보드 §5 어휘(`chatbot_direct`)를 둘로 나누자는 제안임 → 7장 보드 협의
+- 간편견적에서 대화로 넘어가면 같은 `session_id`와 `resume_token`을 그대로 씀
+  - `kind`는 `quick`으로 유지하고, 이후 revision의 `via`는 `home_chat`
+  - 그래서 목록 필터(kind 기준)에서는 간편견적으로 보임
+
+### 1-4. 상황별 처리 기준
+| 상황 | 처리 |
+|---|---|
+| 새로고침, 창 닫고 다시 열기, 브라우저 다시 시작 | localStorage의 `sid`·`token`으로 `GET /api/consult/current`를 불러 서버 최신 rev 기준으로 화면을 복원함 |
+| 홈페이지 다른 메뉴를 보고 돌아오기 | 같은 출처 localStorage라 위와 같음 |
+| 간편견적 ↔ 대화상담 이동 | 같은 sid·token. 대화창에는 간편견적 최신 snapshot을 문맥으로 보여 줌 |
+| 여러 탭 | `storage` 이벤트로 다른 탭이 바꾼 값을 반영함. 제출할 때는 `expected_rev`를 붙이고, 서버가 최종 판정함(어긋나면 409) |
+| 응답을 받기 전에 창을 닫음 | 브라우저에 `pending:{client_request_id, body}`를 남김. 다시 열면 같은 `client_request_id`로 재전송하고, 서버는 저장된 결과를 그대로 돌려줌(중복 접수 없음) |
+| 브라우저 보관 30일이 지남 | 마지막 저장 뒤 30일이 지나면 열 때 지움(대화·입력·자격). 서버 자격도 마지막 사용 뒤 30일이면 만료 → 새 상담 |
+| 다른 기기·다른 브라우저 | 자격이 없으므로 새 상담 |
+| 같은 전화번호의 다른 상담 | **자동으로 합치지 않음.** 매니저 상세에 "같은 번호의 다른 상담 n건" 표시만 함(번호 원문은 비교에만 쓰고 목록·통계에 노출하지 않음) |
+| 자격 위조·추측 | 403(존재 여부 숨김). 같은 IP·sid에서 실패가 반복되면 호출 제한을 적용함 |
+| "새로 시작" | 서버 자격 폐기 + 브라우저 값 삭제. 이전 상담은 보드에 그대로 남음 |
+
+- 지금 대화의 7일 봉인(`state-trust`)은 새 계약에서 쓰지 않음
+  - 서버가 보드의 최신 rev로 판정하므로 7일·30일이 어긋나던 문제가 사라짐
+  - 직접 접속 챗봇도 C6 전환 때 함께 바꿈(6장)
+
+## 2. 홈페이지 → 챗봇 API 요청·응답 계약 (R1·R3·R8·R9)
+
+### 2-1. 공통
+- 출처: CORS 허용 목록(1-1)
+- 본문: JSON, 64KB 이하
+- 응답: `{ok, code, ...}`
+- 오류 코드
+  | HTTP | code | 화면 처리 |
+  |---|---|---|
+  | 400 | `invalid` + `fields:[{field, reason}]` | 해당 칸 안내, 입력 유지 |
+  | 403 | `resume_invalid` | "이전 상담을 이어갈 수 없어요 — 새로 시작" |
+  | 409 | `stale_rev` + `latest:{rev, snapshot}` | 다른 탭·기기에서 바뀐 내용을 보여 주고 다시 확인을 받음 |
+  | 429 | `rate_limited` + `retry_after` | 대기 안내, 입력 유지 |
+  | 503 | `store_unavailable` | "접수가 완료되지 않았어요" + 같은 `client_request_id`로 다시 시도 |
+- 호출 한도: 기존 IP 해시 기준(분 10·일 150)을 유지하고, sid별 제출 한도(분 5)를 추가함
+
+### 2-2. 엔드포인트
+| 메서드·경로 | 자격 | 입력 | 출력 | 쓰기·문자 |
+|---|---|---|---|---|
+| `GET /api/menus` | 없음 | — | `menus:[{id, name, cat, unit, ea_options?, set?:{drink_count, drinks:[...]}}]`, `version` | 없음. 가격·최소 수량 숫자 없음 |
+| `POST /api/quote-preview` | 없음 | `input`(2-3) | `lines:[{id, name, status, qty, unit, message}]`, `calc:{subtotal, rows}`, `status: ok/review/consult`, `menu_version` | 없음 |
+| `POST /api/quick-submit` | 처음엔 없음, 이후 sid+token | `{sid?, client_request_id, expected_rev?, via, input}` | `{status: created/changed/duplicate, sid, token?(created 때만), rev, snapshot, lines, notice_state}` | 상담·revision·알림 의도 기록 |
+| `GET /api/consult/current` | sid+token | — | `{sid, kind, rev, snapshot, status_for_customer}` | 없음 |
+| `POST /api/consult/revoke` | sid+token | — | `{ok}` | 자격 폐기 |
+| `POST /api/chat` (기존) | 이어갈 때 sid+token | 기존 본문 + `sid` | 기존 + 접수가 생기면 `rev`, 첫 접수면 `token` | 대화 접수 때 같은 `chat_case_submit` |
+
+- `status_for_customer`: 고객에게는 "접수됨 / 확인 중" 정도만 보여 줌. 직원 처리 상태와 메모는 고객에게 주지 않음
+- 금액
+  - 응답의 금액은 늘 서버 계산값임. 홈페이지가 보낸 금액 칸은 받지 않음(`claimedSubtotal`도 새 API에서는 없앰)
+  - 미리보기와 제출 사이에 가격이 바뀌면 제출 응답의 `price_changed:true`와 새 금액을 보여 줌
+
+### 2-3. `input` (간편견적·메뉴 담기 공통 입력)
+```json
+{
+  "items": [ { "id": 208, "name": "표시 이름(참고)", "qty": 300, "ea": 3 } ],
+  "drinkSet": { "id": 12, "drinks": ["음료 이름"] },
+  "event": { "date": "2027-03-05", "start": "11:00", "end": "14:00",
+             "region": "출장비 지역 키", "loc": "확정|미정|허가필요", "address": "정확한 장소" },
+  "power": { "elec": "yes|no|unknown", "gas": "yes|no|unknown" },
+  "options": { "bannerLeft": false, "bannerRight": false, "xbanner": 0, "stickerBundles": 0, "sector": 0, "monitor": 0 },
+  "contact": { "name": "상호·담당자", "phone": "010-0000-0000" },
+  "request": { "inquiry": "요청사항", "offMenu": "메뉴판 밖 요청" },
+  "people": "손님이 고른 인원 칩 원문(계산에 안 씀)",
+  "from": "basket|case|coffee|snack|set|direct"
+}
+```
+- 시간은 분 단위(`HH:MM`)로 받음. 지금 간편견적은 시 단위라, 계산은 기존 규칙(시 단위)으로 하고 기록·비교는 분 단위로 함
+- 가스는 지금 간편견적에 없는 칸(R3 지시로 추가)임
+  - 계산에는 쓰지 않음. 담당자 확인용
+  - 화면에 넣을지는 홈페이지 결정(7장)
+- 행사 날짜
+  - 지금 간편견적은 본 제출에 날짜가 없고, 접수 뒤 "추가 정보(extra)"에서만 받음
+  - 새 계약은 본 입력에 둠(선택). 비어 있으면 "확인 필요"
+
+### 2-4. 줄별 판정 `lines[].status`
+| status | 뜻 | 계산 | 화면 |
+|---|---|---|---|
+| `ok` | id·이름이 활성 메뉴와 맞음 | 포함 | — |
+| `renamed` | id는 활성인데 이름이 바뀜 | 포함 | "현재 이름: …" |
+| `inactive` | id가 판매 종료 메뉴 | **제외하지 않고 전체를 `review`** | "판매가 끝났어요 — 빼거나 담당자 확인으로 접수" |
+| `id_mismatch` | id가 없는 번호이거나 다른 분류 | **전체 `review`** | "메뉴를 다시 골라 주세요" |
+| `legacy_matched` | id 없음(v1 이름 배열), 이름이 유일하게 정확히 맞음 | 포함 | — |
+| `not_found` | id 없음, 이름도 없음·여러 개 | **전체 `review`** | "담당자 확인" |
+| `below_min` | 최소 수량 미만 | **전체 `review`** | 서버 문구(숫자는 서버 값) |
+| `bad_qty` | 정수 아님·0 이하·상한 초과 | 제출 거부(400) | 칸 안내 |
+
+- **자동 대체 금지**
+  - id가 있으면 이름으로 다시 찾지 않음
+  - 이름으로 찾는 것은 id가 없는 옛 값에서 유일하게 정확히 맞을 때만 함
+- **부분 합계 확정 금지**
+  - 한 줄이라도 `inactive`·`id_mismatch`·`not_found`·`below_min`이면 상담 전체가 `review`가 됨
+  - 이 경우 금액을 "예상(확정 아님)"으로만 보여 주고, 문자에도 "확인 필요"로 적음
+- 손님은 해당 줄을 고치거나, 그대로 "담당자 확인" 접수를 고를 수 있음
+
+## 3. 메뉴·옵션 입력 대응표 (R8·R9)
+
+### 3-1. 지금 챗봇 간편견적 → 새 계약 (전수, 근거 `api/notify.js`·`src/quote/quick-verify.js` `readQuick`, `index.html:847`)
+| 지금 칸 | 검사(지금) | 새 계약 | 변경 판정 포함 | 비고 |
+|---|---|---|---|---|
+| `items[].name` | 메뉴판 이름 정확 일치 | `items[].id` + `name`(참고) | 예 | 2-4 규칙 |
+| `items[].qty` | 정수 1~100000, 분류 최소(기본 50) | `items[].qty` | 예 | 최소값은 서버 메뉴 데이터 기준. 시안의 50은 예시일 뿐 |
+| (메뉴 이름 속 "(3ea)") | 이름의 일부 | `items[].ea` | 예 | EA별로 메뉴 행이 따로인지 보드 확인(7장). 따로면 id가 EA를 뜻하고, `ea`는 검증용 |
+| (세트 이름 속 "음료 2종") | 이름의 일부, 음료 선택은 안 보냄 | `drinkSet{id, drinks[]}` | 예 | 음료 선택 개수가 세트 규칙과 맞는지 서버가 검사. 음료 이름은 가격에 영향 없음 |
+| `region` | 출장비 표의 키 | `event.region` | 예 | |
+| `loc` | 확정/미정/허가필요 | `event.loc` | 예 | |
+| `address` | 200자 | `event.address` | 예 | |
+| `startH`·`endH` | 0~24 정수 | `event.start`·`end`(HH:MM) | 예 | 종료 < 시작이면 다음 날로 봄(지금 규칙). 같으면 400 |
+| (없음, extra 단계에만) `eventDate` | YYYY-MM-DD | `event.date` | 예 | 지난 날짜면 400 |
+| `elecOk`(true/false/미입력) | 미입력이면 review | `power.elec` | 예 | |
+| (없음) | — | `power.gas` | 예 | 새 칸(7장) |
+| `sides.좌/우` | 불린 | `options.bannerLeft/Right` | 예 | 상단·중앙·우측 기본 현수막은 서비스(지금 규칙) |
+| `xbannerQty` | 0~50 | `options.xbanner` | 예 | |
+| `stickerBundles` | 0~50 | `options.stickerBundles` | 예 | |
+| `sectorQty` | 0~20 | `options.sector` | 예 | |
+| `monitorQty` | 0~20 | `options.monitor` | 예 | |
+| (계산값) 자가발전기·추가시간 | 전기·시간에서 계산 | 그대로 서버 계산 | (원인 칸으로 판정) | |
+| `offMenu` | 500자 | `request.offMenu` | **예** | 지금 시안은 빠져 있음(R9) |
+| `inquiry` | 1000자 | `request.inquiry` | **예** | 지금 시안은 빠져 있음(R9) |
+| `contact.name` | 필수 60자 | `contact.name` | **예** | 목록에는 가림 표시 |
+| `contact.phone` | 형식·반복·연속 숫자 검사 | `contact.phone` | **예** | 목록·통계에 노출하지 않음 |
+| `claimedSubtotal` | 화면 금액 비교 | **없앰** | — | 서버 재계산만 씀 |
+| extra: `payMethod`·`email` | 20자·형식 | 결정 20 전까지 지금처럼 extra로 둠 | 예(받는 경우) | |
+| `sid` (`quick-…`) | 형식 | `sid` + `X-Consult-Token` | — | 1장 |
+
+### 3-2. 홈페이지 메뉴 담기(v2) → 새 계약
+| 담기 저장값 | 새 계약 | 없을 때 |
+|---|---|---|
+| `basket[].qid` | `items[].id` | v1 이름 배열이면 `id:null` → `legacy_matched`/`not_found` |
+| `basket[].qty` | `items[].qty` | **비워 둠**(추정 안 함). 손님이 입력해야 제출할 수 있음 |
+| `basket[].ea` | `items[].ea` | 메뉴 기본 EA 선택지에서 손님이 고름 |
+| `drinkSet.qid`·`drinks` | `drinkSet` | 세트를 고를 때 음료 선택을 받음 |
+| `people` | `people` | 계산에 안 씀 |
+| `from` | `from` | `direct` |
+
+### 3-3. 입력 검사 시험(R9 추가분)
+- 종료 시각이 시작 이하인 경우
+- 수량이 소수·음수·0·상한 초과인 경우
+- 옵션이 상한을 넘는 경우
+- 10줄 초과
+- 같은 메뉴 id 중복(합칠지 막을지 → 막음, 400)
+- 서버 검증 실패 때 입력 유지
+- 연락처만 바뀐 경우, 요청사항만 바뀐 경우 → 변경으로 접수
+
+## 4. 견적 변경·접수·문자 처리 흐름 (R3·R4)
+
+### 4-1. 비교 기준 snapshot
+- 서버가 `input`을 정규화한 **접수 snapshot**을 만듦
+  - 메뉴(id 정렬, 수량, ea, 세트·음료), 행사(날짜·시작·종료·지역·장소 상태·주소)
+  - 전기·가스, 옵션, 연락처(이름 공백 정리, 번호 숫자만), 요청(공백 정리)
+- `content_hash = sha256(정규화 snapshot)`
+  - 서버 계산 금액·메뉴 판 버전·`via`·시각은 넣지 않음
+  - 가격만 바뀐 것은 고객 변경이 아니므로 넣지 않음
+- **비교 대상은 상담의 현재 최신 snapshot 하나**(`chat_cases.latest_hash`)
+  - 과거 revision 해시와는 비교하지 않음 → A → B → A도 정상 변경으로 접수됨
+  - 보드 초안의 `unique(session_id, payload_hash)`는 이 이유로 쓰지 않음(7장)
+
+### 4-2. 판정 순서 (`chat_case_submit` 안, 한 거래)
+```
+요청 도착(sid, token, client_request_id, expected_rev?, snapshot, hash)
+ ├ 1. 자격 검사(1-2) ─ 실패 → 403
+ ├ 2. 상담 행 잠금(SELECT … FOR UPDATE). 없으면 생성(session_id unique, 동시 생성은 한 건만 성공)
+ ├ 3. 같은 client_request_id 기록이 있음 → 저장된 결과를 그대로 반환(재시도)  ── 끝
+ ├ 4. expected_rev가 있고 현재 rev와 다름 → 409 stale_rev(최신 snapshot 동봉)   ── 끝
+ ├ 5. hash == latest_hash → duplicate(rev 그대로, 문자 없음). 요청 id 기록      ── 끝
+ ├ 6. 유효 변경
+ │    ├ rev+1, revisions 추가(snapshot, diff[field,before,after], kind=new/change/proceed, via, client_request_id)
+ │    ├ chat_cases 최신값·latest_hash·최근 변경 시각 갱신
+ │    ├ 상태 전환(계획서 §6-3: 처리 완료·진행 안 함 → new + reopened_at, change_pending)
+ │    └ notice_outbox 1행 추가(event_key = session_id:rev, state=pending)
+ └ 7. 커밋 → 응답(created/changed, rev, snapshot)
+커밋 뒤(같은 요청 안): outbox claim → 문자 중계 → 결과 기록(5장)
+```
+- 대화상담
+  - 판정 3~7은 같음
+  - 대화에서는 `expected_rev`를 쓰지 않음(대화는 서버 순서대로 처리)
+  - 단순 질문, 가격 비교, 비교 견적, 영수증 질문은 지금 표시값(previewOnly·receiptQuestion·비교)으로 걸러 **`chat_case_submit`을 부르지 않음** → 접수 snapshot이 바뀌지 않음
+- 진행 재요청(`proceed`)
+  - 내용이 같아도 처리 완료·진행 안 함 상태면 유효함(재활성화)
+  - 신규 상태에서 내용이 같은 진행 요청은 `duplicate`
+- 직원 처리와 고객 변경의 경쟁은 보드 R2 계약(상태 version CAS)과 같은 행 잠금으로 순서가 정해짐
+  - 직원 처리가 먼저면 고객 변경이 재활성화함
+  - 고객 변경이 먼저면 직원 처리가 409로 거절됨
+
+### 4-3. 문자 흐름
+```
+[커밋된 outbox pending] → claim(pending→sending, lease 2분, attempt+1)
+   → Lightsail 중계 POST(기존 구조 그대로) → SOLAPI
+   ├ 2xx + 메시지 id        → sent(provider_id 기록)
+   ├ 명확한 거절(4xx·번호 오류) → failed(사유). 재시도 대상 아님(설정 오류) → 운영 알림
+   ├ 연결 전 실패(중계 접속 불가) → pending 복귀(다음 회수 때 재시도, attempt 상한 5)
+   └ 타임아웃·5xx(보냈는지 모름) → unknown. **자동 재발송하지 않음**
+        → 재조정: SOLAPI 발송 내역 조회(시각·수신번호·본문 지문)로 sent/failed 판정
+        → 판정이 안 되면 운영 알림 + 매니저 화면에 "문자 확인 필요" 표시(직원이 재발송을 고름)
+```
+- 초기에는 유효 변경마다 문자 1회. 묶음 발송은 쓰지 않음(계획서 §6-3의 "5분 묶음 제안"은 철회)
+- 링크
+  - 홈페이지 매니저 상세(`?chat=<sid>`, 계획서 C8)로 연결함
+  - 홈페이지 H1이 운영에 반영되기 전에는 지금 보드 링크를 유지할지, 링크를 뺄지 사용자 결정이 필요함
+- 기존 Lightsail 중계와 SOLAPI는 그대로 다시 씀. 중계 서버 코드·환경변수는 바꾸지 않음
+- 외부 발송이 정확히 한 번(exactly-once)이라고 하지 않음
+  - 보장하는 것: 같은 `event_key`로 두 번 claim되지 않음, `unknown`은 자동으로 다시 보내지 않음
+  - 남는 위험: `unknown` 재조정이 늦어지는 동안 문자가 빠졌는지 확인되지 않음 → 매니저 화면 표시로 보완
+
+## 5. 실패 복구·멱등 처리 설계 (R4)
+
+### 5-1. 장애 지점별
+| 지점 | 결과 | 복구 |
+|---|---|---|
+| 보드 접속 실패(거래 전) | 접수 안 됨. 고객에게 "접수가 완료되지 않았어요" | 브라우저 `pending`으로 같은 `client_request_id` 재전송. 대화는 기존 "접수 실패 운영 알림" 유지 |
+| 거래 중 실패 | 거래 전체가 되돌아감(상담·revision·outbox 모두 없음) | 위와 같음 |
+| 커밋 뒤 응답 유실 | 서버에는 접수됨 | 재전송하면 3단계에서 같은 결과를 반환함 |
+| 커밋 뒤 문자 단계 전에 함수 종료 | outbox `pending` 남음 | 회수: ① 다음 접수 요청이 오래된 pending(1분 이상)을 함께 claim, ② Vercel cron(주기는 결정 필요), ③ 매니저 화면 "문자 확인 필요" |
+| claim 뒤 종료(sending 고착) | lease 2분이 지나면 회수 대상이 됨. 단, 중계에 보냈는지 모르면 `unknown`으로 옮김 | 4-3의 재조정 |
+| 원문 `chat_logs` 기록 실패 | 접수는 유효(원문은 감사용) | 기존 재시도·운영 알림 유지. 접수 기준은 case 거래 |
+
+### 5-2. 멱등 키
+| 키 | 범위 | 보관 |
+|---|---|---|
+| `client_request_id` | 상담 안에서 유일(`unique(session_id, client_request_id)`) | revision·duplicate 기록과 함께 |
+| `event_key` = `session_id:rev` | 문자 의도 하나 | outbox 영구(1년 보존 정책을 따름) |
+| 직원 처리 `request_id` | 보드 R2 계약 | `chat_case_actions` |
+
+- 지금 운영의 `staff_notices` event_key claim은 outbox로 승격함(보드 협의)
+- 전환 기간에 같은 접수가 옛 키와 새 키로 두 번 나가지 않게 6장의 규칙을 따름
+
+## 6. 데이터 이관·운영 호환 (R12)
+- 직접 접속 챗봇(`foodtruck-quote.vercel.app`)도 같은 계약을 씀
+  - `index.html`의 간편견적·대화가 새 API(`quick-submit`, `chat`+token)를 쓰도록 C6에서 바꿈
+  - `via`는 `chatbot_direct_*`
+- 전환 순서(모두 시험 DB에서 먼저 함, 운영은 단계마다 사용자 승인)
+  1. 보드 B1: 표·RPC 생성(빈 표)
+  2. 챗봇 배포 A(기능 스위치 끔): 새 코드가 들어가지만 지금 흐름 그대로
+  3. **고정 이관 시점 T0**: 스위치를 켜는 순간을 기록함. T0 뒤 접수는 `chat_case_submit`(원문 `chat_logs`도 계속 씀)
+  4. T0 이전 상담 이관
+     - `session_id` 기준 upsert, 이미 있으면 건너뜀
+     - 반복해서 돌려도 결과가 같음
+     - T0 직전·직후의 늦은 줄은 증분으로 다시 돌림
+  5. 대조
+     - 상담 수가 줄지 않음
+     - 각 상담의 최신 견적 = 원문 재계산값
+     - T0 전후 문자 수가 `staff_notices`+outbox와 맞음
+     - 옛 quick 17세션은 자동으로 합치지 않음
+- 문자 중복·누락 방지
+  - 같은 접수에 옛 경로(`staff_notices` claim)와 새 경로(outbox)를 함께 쓰지 않음. 스위치가 한쪽만 고름
+  - 옛 경로의 event_key 기록은 outbox에 `legacy` 표시로 옮겨, 이관 상담의 재발송을 막음
+- 롤백
+  - 스위치를 끄면 옛 흐름으로 돌아감
+  - 새 표는 지우지 않음(최신 기록 유지)
+  - 롤백 동안 들어온 접수는 원문 `chat_logs`에 남음 → 다시 켤 때 증분 이관으로 case에 넣음
+  - 직원 상태 역동기화는 보드 SQL로 함(`chat_status`)
+  - 롤백 기간의 문자는 옛 경로(`staff_notices`)만 씀. 다시 켤 때 그 키를 outbox `legacy`로 옮김
+- 보존·삭제
+  - 서버
+    - 1년 보존. 지금은 `chat_logs` 트리거만 있음
+    - 새 표(cases·revisions·tokens·outbox·actions·reads)의 삭제 순서와 방식(트리거/운영 pg_cron)은 보드 결정 13
+    - 토큰은 만료 뒤 30일에 삭제함
+  - 브라우저: 마지막 저장 뒤 30일이 지나면 열 때 지움(1-4). 홈페이지·견적 앱 모두
+- 기존 고객·행사 데이터(게시판 154·4326, `events`, `chat_logs`, `chat_status`)는 삭제하지 않음
+
+## 7. 보드·홈페이지 세션과 협의할 항목
+| # | 상대 | 항목 | 챗봇 제안 |
+|---|---|---|---|
+| 1 | 보드 | `chat_case_tokens` 표·검증 RPC(해시만 저장, 30일 연장, 폐기) | 1-2 |
+| 2 | 보드 | `chat_case_submit` 판정 순서(4-2)·`unique(session_id, client_request_id)`·`latest_hash`, `unique(session_id,payload_hash)` 철회 | 4-1·4-2 |
+| 3 | 보드 | notice_outbox 표·claim/결과 RPC, `staff_notices` 승격과 `legacy` 표시 | 4-3·5 |
+| 4 | 보드 | `via` 어휘에서 `chatbot_direct`를 `_quick`/`_chat`으로 나눌지 | 1-3 |
+| 5 | 보드 | EA별 메뉴 행이 따로인지, 세트의 음료 개수 규칙이 어디 있는지 | 3-1 |
+| 6 | 보드 | R2 직원 처리 CAS와 고객 변경 행 잠금 순서 | 4-2 |
+| 7 | 보드 | 오래된 pending 회수 주기(cron)와 운영 알림 | 5-1 |
+| 8 | 보드 | 이관 T0·증분·대조 SQL, 롤백 역동기화, 보존 삭제 연쇄 | 6 |
+| 9 | 홈페이지 | localStorage `{sid, token, at, pending}` 저장·30일 정리·`storage` 이벤트 | 1-4 |
+| 10 | 홈페이지 | 409 `stale_rev` 화면(바뀐 내용 보여 주고 다시 확인) | 2-1 |
+| 11 | 홈페이지 | 가스 칸을 넣을지, 날짜를 본 입력으로 옮기는 화면 | 2-3 |
+| 12 | 홈페이지 | 연락처·요청사항 변경도 diff·접수에 포함(시안 수정) | 3-1·R9 |
+| 13 | 홈페이지 | 줄별 판정 7종 화면, 부분 합계 확정 금지 표시 | 2-4 |
+| 14 | 홈페이지 | 매니저 "문자 확인 필요"(unknown) 표시와 재발송 버튼 권한 | 4-3 |
+| 15 | 홈페이지·보드 | R5·R6·R7·R10·R11 문서 | 각 세션 |
+
+## 8. 마일스톤·회귀 시험 계획 (M0 보강)
+| 단계 | 끝 기준 |
+|---|---|
+| **M0 계약 확정** | 이 문서 + 보드·홈페이지 M0 문서가 하나의 통합 계약으로 묶임. 7장 협의를 모두 닫음(또는 결정표로 넘김). R1~R13 대응표가 모두 "반영"이나 "결정 대기(결정권자·기한·막히는 단계)". 세 세션 공동 검수 → GPT 통합 검수 요청 |
+| M1 보드(시험 DB) | 표·RPC·RLS, 이관 시험(T0·증분·대조), 되돌리기 SQL |
+| M2 챗봇(미리보기 배포) | 새 API 5개, 기능 스위치, outbox 처리, `node --test` 전체 통과, 대표 3케이스 금액 불변 |
+| M3~M4 홈페이지(시험 서버) | 계획서와 같음 + 7장 화면 항목 |
+| M5 통합 시험 | 아래 시험 전부 통과 |
+| M6 단계적 공개 | 단계마다 사용자 승인 |
+
+통합 시험 추가분(GPT 검수 지정 포함, 시험 DB·모의 문자)
+1. A → B → A: rev 3, 문자 3, 목록 최신 = A
+2. 같은 `client_request_id` 재전송(응답 유실 흉내): 접수 1, 문자 1
+3. 오래된 탭 제출(`expected_rev` 어긋남): 409, 최신 내용 안내, 접수 없음
+4. 연락처만 바꿈 / 요청사항만 바꿈: 변경 접수, 문자 1
+5. 단순 질문·비교 견적: snapshot·문자 변화 없음
+6. 같은 sid + 올바른 token으로 재개 / 위조·만료·폐기 token: 403, 존재 여부 숨김
+7. 간편견적 → 대화: 같은 상담, kind=quick, via=home_chat
+8. 같은 전화번호의 다른 기기 접수: 새 상담, 합치지 않음, "같은 번호 n건" 표시만
+9. 직원 2명이 같은 rev를 동시에 처리 / 변경과 완료 경쟁(보드 R2)
+10. 문자 실패 종류별 처리: 접속 실패 → 재시도 1회 발송, 타임아웃 → unknown·재발송 없음, 명확한 거절 → failed·운영 알림
+11. 함수가 outbox pending 상태에서 종료: 회수 뒤 1회 발송
+12. 이관: unknown·direct 집계, 옛 quick 17세션 개별 유지, T0 전후 늦은 줄 증분 반영, 롤백 → 다시 켜기 뒤 누락·중복 없음
+13. 메뉴: 비활성 id, 없는 id, 옛 이름 배열(유일·중복·없음), 최소 미만 → 자동 대체 없음, 부분 합계 확정 없음
+14. 견적서: 13품목 이상·미검증·양식 오류(홈페이지 R6·R7)
+15. 회귀: 기존 직접 챗봇 오프라인 시험 전체 + 대표 3케이스
+
+## 9. GPT 검수 R1~R13 대응표
+| ID | 담당 | 대응 | 위치 | 상태 |
+|---|---|---|---|---|
+| R1 | 챗봇(주)·보드·홈페이지 | sid와 고객 재개 자격 분리, 해시 저장·30일 연장·폐기, CORS는 인증 아님, 상황별 처리표, 전화 자동 병합 금지, kind 고정·via 분리 | 1장 | 반영(보드 표·홈페이지 저장은 협의 1·9) |
+| R2 | 보드(주) | 직원 처리 CAS·request_id 멱등·409·최초 생성 unique·수동 신규 복귀·[시험] 별도 플래그 | 보드 문서 | 보드 초안 대기. 챗봇은 4-2에서 행 잠금 순서만 맞춤 |
+| R3 | 챗봇(주)·보드 | 최신 snapshot 해시와만 비교(A→B→A), client_request_id 재시도, expected_rev 409, 변경 칸에 날짜·시간·주소·전기·가스·옵션·연락처·요청 포함, 비교·질문은 snapshot 불변 | 4-1·4-2·3-1 | 반영(보드 협의 2) |
+| R4 | 챗봇·보드 공동 | 한 거래에 snapshot·revision·outbox, claim·lease, sent/failed/unknown, unknown 무재발송·재조정, 변경마다 1회, 묶음 철회, exactly-once 표현 안 함, 완료 기준 = 커밋 | 4-3·5 | 반영(보드 협의 3·7) |
+| R5 | 보드(주)·홈페이지 | 통계 유형은 kind, 유입은 via(unknown 포함), first_at KST·같은 제외 조건, 캐시 기준 시각, 상태 집계 상호 배타 | 보드 문서 | 보드 초안 대기. 챗봇은 via 어휘 제안(협의 4) |
+| R6 | 홈페이지(주)·보드 | 13줄 이상 다운로드 차단, 모든 유효 품목, 0원과 미확정 구별, 미검증 차단, rev 고정 | 홈페이지 문서 | 홈페이지 초안 대기 |
+| R7 | 홈페이지 | 양식 오류·외부 연결 정리는 양식 담당 승인 뒤, 승인 전 엑셀 공개 보류 | 홈페이지 문서·계획 §12-21 | 결정 대기(양식 담당) |
+| R8 | 챗봇(주)·홈페이지·보드 | id 우선, 비활성·불일치는 이름 대체 금지, 부분 합계 확정 금지, legacy만 유일 이름 매핑, 전수 대응표, 최소 50은 예시 | 2-4·3장 | 반영(보드 협의 5) |
+| R9 | 홈페이지(주)·챗봇 | 연락처·요청 변경 포함, 입력 검사 시험 추가, 목록·통계 PII 비노출 | 3-1·3-3 | 계약 반영, 화면은 홈페이지(협의 12) |
+| R10 | 보드(주)·홈페이지 | 안정 커서, 필터 이탈·삭제, 전체 재동기화, 메모 편집 보호, 한도 부하 시험 | 보드 문서 | 보드 초안 대기 |
+| R11 | 홈페이지(주)·보드 | 읽기·처리·엑셀 권한, 서버 재검사, CSRF, 계정 중지 즉시 차단, return URL 허용 목록, HTTPS·Referrer-Policy·no-store, 감사행 증가량·보존, 이스케이프 | 홈페이지 문서 | 홈페이지 초안 대기. 문자 링크 id는 권한 아님(4-3) |
+| R12 | 챗봇·보드 | 직접 챗봇도 새 계약, T0·증분·대조, 옛·새 문자 경로 단일화, 롤백 시 최신 기록 유지, 보존·삭제 연쇄, 로컬 30일 정리 | 6장 | 반영(보드 협의 8) |
+| R13 | 챗봇(주) | 문서 우선순위 지정, 요구사항에 최신 결정 표시, p_via 의미 고정(kind 기준 필터), 액션 의미·stats·엑셀 범위 | 머리말·요구사항 문서·계획 §5 | 반영 |
