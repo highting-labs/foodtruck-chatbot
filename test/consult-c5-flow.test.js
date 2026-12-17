@@ -104,9 +104,10 @@ test('P1 기록 중복 제거·카드 기록: 보드 p_logs는 비우고 상담 
   on();
   const board = fakeBoard();
   await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
-  assert.deepEqual(board.submits[0].p_logs, []);
+  assert.equal(board.submits[0].p_logs.length, 1);
+  assert.equal(board.submits[0].p_logs[0].content, '견적서 받을 곳: [연락처 가림]', '보드 원문 줄도 연락처 가림');
   const rows = board.logs.filter((l) => Array.isArray(l.p_rows)).flatMap((l) => l.p_rows);
-  assert.equal(rows.filter((r) => r.role === 'user').length, 1, '손님 글은 상담 기록 한 곳에 한 번');
+  assert.equal(rows.filter((r) => r.role === 'user').length, 0, '손님 글은 보드 p_logs 한 곳에만(chat_log_add에는 답만)');
   const logText = JSON.stringify(rows);
   assert.ok(!logText.includes('010-0000-0151') && !logText.includes('01000000151'), '기록에 연락처 원문 없음(가림)');
   const card = rows.find((r) => r.role === 'assistant').meta.card;

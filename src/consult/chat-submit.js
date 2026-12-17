@@ -127,10 +127,11 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
     const info = chatInfo(input, contact, previous && previous.info);
     const lastUser = [...(messages || [])].reverse().find((m) => m && m.role === 'user');
     const proceed = turn.proceed || proceedIntent(lastUser ? String(lastUser.content) : '');
-    // body_fp는 입구에서 가림·모델 처리 전에 고정한 값(turn.bodyFp). 대화 기록은 기존 상담 기록(logChat)이 한 번만 남김 → p_logs 비움(중복 제거)
+    // body_fp는 입구에서 가림·모델 처리 전에 고정한 값(turn.bodyFp). 손님 글은 보드 p_logs로만(회차 log_ids 연결) — 같은 턴 logChat은 손님 줄을 빼고 답만 남김(중복 제거, 보드 합의)
     const r = await caseSubmit({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp || turnFp(turn, messages, state), expectedRev: turn.expectedRev,
       kind: 'chat', via: turn.via, quote, info, fp: semanticFp({ items: (quote.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type)), options: optionsOf(quote) }, info),
-      consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed, logs: [] });
+      consent: turn.consent ? { version: CONSENT_VERSION, at: now.toISOString() } : null, proceed,
+      logs: [{ role: 'user', content: maskFreeText(String((lastUser && lastUser.content) || '').trim()) || '(내용 없음)', meta: { rk: turn.clientKey } }] });
     if (!r.ok) return { error: { status: 503, code: 'store_unavailable' } };
     const d = r.data;
     if (!d || !d.ok) return { error: boardError(d) };

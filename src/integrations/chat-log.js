@@ -36,7 +36,11 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   const sid = String(sessionId || '');
   if (!sessionOk(sid)) return { ok: false, skipped: 'no session' };
   // 새 계약 턴(홈페이지 대화): 연락처는 보드 상담 정보에만 — 대화 기록에는 전화·이메일 형식을 가려서 남김(GPT #346)
-  if (turnStore()) { userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply)); }
+  const st = turnStore();
+  if (st) {
+    userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply));
+    if (st.out && st.out.ok && !st.out.replay) userText = '';   // 이번 턴 손님 글은 보드 접수(p_logs)가 이미 넣음 — 두 번 남기지 않음
+  }
   const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
   if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk }, page: cut(page, 30) || null });
