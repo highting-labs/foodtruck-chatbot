@@ -84,6 +84,7 @@ module.exports = async function handler(req, res) {
     const chk = await resumeCheck(turn.cred);
     if (!chk.ok) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
     if (!chk.valid) return res.status(403).json({ ok: false, code: 'resume_invalid', error: 'resume_invalid' });
+    if (turn.recoverOnly) { req.body.sessionId = turn.sid; return mainTurn(req, res, null, null); }   // 복구 요청: 재전송·회차 확인·모델 없이 맡긴 기록만
     turn.state = chk.state; turn.caseId = chk.caseId;
     turn.stateIn = req.body.state;   // body_fp 재료는 화면이 보낸 상태 그대로(서버가 풀기 전)
     turn.bodyFp = turnFp(turn, req.body.messages, req.body.state);   // 가림·모델 처리 전에 고정(GPT #346)

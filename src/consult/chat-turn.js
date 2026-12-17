@@ -24,6 +24,13 @@ function readTurn(req) {
   const bad = (field, reason = 'invalid') => fields.push({ field, reason });
   if (typeof b.sid !== 'string') bad('sid', 'required');
   if (b.sessionId !== undefined && b.sessionId !== b.sid) bad('sessionId', 'must_equal_sid');
+  if (b.recover === true) {
+    // 조용한 복구 요청({recover:true, sid, state}): 손님 말·접수 없음 → 자격만 확인하고 맡긴 기록만 다시 저장(#292). 회차·접수 키 칸 불필요
+    if (fields.length) return { ok: false, status: 400, code: 'invalid', fields };
+    const cred = readCredential(req, b.sid);
+    if (!cred) return { ok: false, status: 403, code: 'resume_invalid' };
+    return { ok: true, turn: { cred, sid: b.sid, recoverOnly: true } };
+  }
   if (typeof b.client_key !== 'string' || !KEY_RE.test(b.client_key)) bad('client_key');
   if (!Number.isSafeInteger(b.expected_rev) || b.expected_rev < 0) bad('expected_rev');
   const via = b.via === undefined ? 'unknown' : b.via;
