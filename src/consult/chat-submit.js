@@ -163,8 +163,11 @@ function leadShape(out) {
 function coordinator(store) {
   return async (input, ctx = {}) => {
     if (store.out && (store.out.ok || store.out.error)) return leadShape(store.out);
+    if (store.pending) return leadShape(await store.pending);   // 같은 턴에 동시에 들어온 두 번째 호출은 진행 중인 접수를 같이 기다림(보드 접수 1회)
     const calcs = Array.isArray(ctx.calcs) && ctx.calcs.length ? ctx.calcs : store.calcs;
-    store.out = await submitChatCase({ turn: store.turn, input, calcs, menuData: store.menuData, messages: store.messages });
+    store.pending = submitChatCase({ turn: store.turn, input, calcs, menuData: store.menuData, messages: store.messages })
+      .catch(() => ({ error: { status: 503, code: 'store_unavailable' } }));
+    try { store.out = await store.pending; } finally { store.pending = null; }
     return leadShape(store.out);
   };
 }

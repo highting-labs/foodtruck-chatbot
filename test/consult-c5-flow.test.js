@@ -199,3 +199,87 @@ test('입구: sid 없는 홈페이지 요청 400, 허용 밖 출처 403, 스위�
   assert.equal(legacy.status, 200);
   assert.ok(!('rev' in legacy.body) && !('need_contact' in legacy.body));
 });
+
+// ── GPT 재검수(ee927ec) 보완: 같은 회차 재전송·조회 실패·그 회차 견적 복원, 모든 경로 meta.case, 동시 접수 ──
+const { readTurn } = require('../src/consult/chat-turn.js');
+const { coordinator } = require('../src/consult/chat-submit.js');
+const { logChat } = require('../src/integrations/chat-log.js');
+
+test('멱등 보완: 같은 회차 noop 재전송도 모델 전에 replay, 조회 실패 503(stale로 숨기지 않음), 자격 불일치 403, 보드가 준 그 회차 견적으로 복원', async () => {
+  on();
+  const board = fakeBoard();
+  const first = consentTurn({ client_key: 'ck-flow-same-rev' });
+  await run({ board, headers: H, body: first, script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('접수했어요.')] });
+  // 같은 키·본문, 화면이 이미 rev 1을 받아 expected_rev 1로 다시 보낸 경우(회차 일치)도 모델 없이 replay
+  const same = await run({ board, headers: H, body: { ...JSON.parse(JSON.stringify(first)), expected_rev: 1 }, script: [] });
+  assert.equal(same.status, 409, '본문 지문에 expected_rev가 들어가면 다른 요청 → 충돌');
+  const again = await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
+  assert.deepEqual([again.status, again.body.replay, again.modelCalls], [200, true, 0]);
+  // 첫 요청이 noop(회차 그대로)이었던 재전송: expected_rev가 최신과 같아도 모델 전에 replay
+  const noopBody = turn({ client_key: 'ck-flow-noop', expected_rev: 1 });
+  const { turnFp } = require('../src/consult/chat-turn.js');
+  const nt = readTurn({ body: noopBody, headers: H }).turn; nt.stateIn = noopBody.state;
+  board.keys.set('ck-flow-noop', { fp: turnFp(nt, noopBody.messages, noopBody.state), result: 'noop', rev: 1 });
+  const noop = await run({ board, headers: H, body: noopBody, script: [] });
+  assert.deepEqual([noop.status, noop.body.replay, noop.body.status, noop.body.rev, noop.modelCalls], [200, true, 'noop', 1, 0]);
+  // 조회 실패 → 503
+  const h0 = board.handle;
+  board.handle = (n, a) => (n === 'chat_case_replay' ? null : h0(n, a));
+  const down = await run({ board, headers: H, body: turn({ expected_rev: 1 }), script: [] });
+  assert.deepEqual([down.status, down.body.code, down.modelCalls], [503, 'store_unavailable', 0]);
+  board.handle = (n, a) => (n === 'chat_case_replay' ? { error: 'auth' } : h0(n, a));
+  const auth = await run({ board, headers: H, body: turn({ expected_rev: 1 }), script: [] });
+  assert.deepEqual([auth.status, auth.body.code], [403, 'resume_invalid']);
+  // 최신이 rev 2로 넘어간 뒤 rev 1 요청 재전송: 보드가 그 회차 견적을 주면 그 견적으로, latest_rev 알림
+  const q1 = board.quote, i1 = board.info;
+  board.rev = 2;
+  board.handle = (n, a) => (n === 'chat_case_replay' ? { found: true, match: true, result: 'new', rev: 1, quote: q1, info: i1, notice_state: 'accepted' } : h0(n, a));
+  const old = await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
+  assert.deepEqual([old.status, old.body.rev, old.body.latest_rev, old.body.notice_state, old.body.snapshot.lines[0].choices], [200, 1, 2, 'accepted', SEVEN]);
+  board.handle = h0;
+  off();
+});
+
+test('meta.case 공통 기록: 문의·다회·최소미달·대체 답 등 어느 경로의 logChat이든 접수가 확정된 턴이면 답 행에 같은 client_key·회차', async () => {
+  const rows = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, opt) => { rows.push(...JSON.parse(opt.body).p_rows); return { ok: true, status: 200, json: async () => ({}) }; };
+  try {
+    const store = { turn: { clientKey: 'ck-any-path' }, out: { ok: true, rev: 3, status: 'changed' } };
+    await runTurn(store, () => logChat({ sessionId: SID, page: 'home', userText: '문의드려요 010-0000-0160', reply: '전달했어요', meta: { inquiry: true } }));
+    await runTurn({ turn: { clientKey: 'ck-held' }, out: { need: true } }, () => logChat({ sessionId: SID, page: 'home', userText: '연락처 010-0000-0161', reply: '연락처 칸에 남겨 주세요', meta: {} }));
+    await logChat({ sessionId: 'legacy-0002', page: 'index', userText: '안녕', reply: '안녕하세요', meta: { lead: true } });
+  } finally { global.fetch = realFetch; }
+  const a = rows.filter((r) => r.role === 'assistant');
+  assert.deepEqual(a[0].meta.case, { client_key: 'ck-any-path', rev: 3 });
+  assert.equal(a[0].meta.inquiry, true);
+  assert.equal(rows.filter((r) => r.session_id === SID && r.role === 'user').length, 1, '접수 확정 턴은 손님 줄 없음(보드 p_logs), 보류 턴은 가린 손님 줄');
+  assert.ok(!JSON.stringify(rows).includes('010-0000-016'));
+  assert.ok(!('case' in a[1].meta) && !('case' in a[2].meta), '보류 턴·옛 경로는 meta.case 없음');
+});
+
+test('동시 접수: 같은 턴에 접수 호출 두 개가 동시에 와도 보드 접수 1회, 두 호출 모두 같은 결과', async () => {
+  on();
+  const board = fakeBoard();
+  let release; const gate = new Promise((r) => { release = r; });
+  const realFetch = global.fetch;
+  global.fetch = async (url, opt = {}) => {
+    const name = String(url).split('/').pop(); const a = opt.body ? JSON.parse(opt.body) : {};
+    if (name === 'chat_case_submit') await gate;
+    const r = board.handle(name, a);
+    return { ok: r !== null, status: r === null ? 500 : 200, json: async () => r, text: async () => JSON.stringify(r) };
+  };
+  try {
+    const body = consentTurn({ client_key: 'ck-flow-concurrent' });
+    const t = readTurn({ method: 'POST', headers: { origin: ORIGIN, ...H }, body }).turn;
+    Object.assign(t, { state: 'draft', caseId: null, bodyFp: 'fp-concurrent' });
+    const store = { turn: t, calcs: [], menuData: {}, messages: body.messages, out: null };
+    store.submit = coordinator(store);
+    const p = Promise.all([store.submit(LEAD, {}), store.submit(LEAD, {})]);
+    await new Promise((r) => setImmediate(r)); release();
+    const [x, y] = await p;
+    assert.equal(board.submits.length, 1);
+    assert.deepEqual(x, y);
+    assert.equal(store.out.rev, 1);
+  } finally { global.fetch = realFetch; off(); }
+});

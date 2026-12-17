@@ -85,21 +85,22 @@ module.exports = async function handler(req, res) {
     turn.state = chk.state; turn.caseId = chk.caseId;
     turn.stateIn = req.body.state;   // body_fp 재료는 화면이 보낸 상태 그대로(서버가 풀기 전)
     turn.bodyFp = turnFp(turn, req.body.messages, req.body.state);   // 가림·모델 처리 전에 고정(GPT #346)
-    // C-3 순서: 자격 → 저장된 같은 요청(재전송) 확인 → stale → 모델. 회차가 어긋났을 때만 재전송인지 보드에 물음
+    // C-3 순서: 자격 → 저장된 같은 요청(재전송) 확인 → stale → 모델. 활성 상담은 회차가 맞아도 먼저 재전송인지 보드에 물음(같은 회차 noop 재전송·같은 키 다른 본문도 모델 전에)
     if (turn.state === 'active') {
       const caseId = turn.caseId || turn.sid;
-      const cur = await caseCurrent({ caseId });
-      if (!cur.ok || !cur.data) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });
-      if (cur.data.rev !== turn.expectedRev) {
-        const rp = await caseReplay({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp });
-        if (rp.ok && rp.found && !rp.match) return res.status(409).json({ ok: false, code: 'idempotency_conflict', error: 'idempotency_conflict' });
-        if (rp.ok && rp.found) {   // 첫 응답이 유실된 같은 요청: 모델을 다시 부르지 않고 저장된 결과를 돌려줌(그 회차가 최신일 때만 견적 투영)
-          const snap = cur.data.rev === rp.rev ? publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) : null;
-          return res.status(200).json({ ok: true, replay: true, reply: REPLAY_REPLY, status: REPLAY_STATUS[rp.result] || 'noop', rev: rp.rev,
-            quote_status: snap ? cur.data.quote.quote_status ?? null : null, notice_state: 'unknown', ...(snap ? { snapshot: snap, contact_masked: snap.contact_masked } : {}) });
-        }
-        return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
+      const [cur, rp] = await Promise.all([caseCurrent({ caseId }), caseReplay({ ...turn.cred, caseId, clientKey: turn.clientKey, bodyFp: turn.bodyFp })]);
+      if (!cur.ok || !cur.data || !rp.ok) return res.status(503).json({ ok: false, code: 'store_unavailable', error: 'store_unavailable' });   // 조회 실패를 stale로 숨기지 않음
+      if (rp.error === 'auth') return res.status(403).json({ ok: false, code: 'resume_invalid', error: 'resume_invalid' });
+      if (rp.error) return res.status(400).json({ ok: false, code: 'invalid', error: 'invalid' });
+      if (rp.found && !rp.match) return res.status(409).json({ ok: false, code: 'idempotency_conflict', error: 'idempotency_conflict' });
+      if (rp.found) {   // 첫 응답이 유실된 같은 요청: 모델을 다시 부르지 않고 그 요청이 저장한 회차의 결과를 돌려줌
+        const saved = rp.quote ? { quote: rp.quote, info: rp.info } : cur.data.rev === rp.rev ? cur.data : null;   // 보드가 그 회차 견적을 주면 그것, 아니면 최신이 그 회차일 때만
+        const snap = saved ? publicView(saved.quote || {}, saved.info, { gate: 'open' }) : null;
+        return res.status(200).json({ ok: true, replay: true, reply: REPLAY_REPLY, status: REPLAY_STATUS[rp.result] || 'noop', rev: rp.rev,
+          quote_status: saved ? (saved.quote && saved.quote.quote_status) ?? null : null, notice_state: rp.notice_state || 'unknown',
+          ...(snap ? { snapshot: snap, contact_masked: snap.contact_masked } : {}), ...(cur.data.rev !== rp.rev ? { latest_rev: cur.data.rev } : {}) });
       }
+      if (cur.data.rev !== turn.expectedRev) return res.status(409).json({ ok: false, code: 'stale_rev', error: 'stale_rev', latest: { rev: cur.data.rev, snapshot: publicView(cur.data.quote || {}, cur.data.info, { gate: 'open' }) } });
     }
     req.body.sessionId = turn.sid;   // 대화 세션 = 상담 sid(M0 §1-1)
     maskTurn(req.body.messages, turn);
@@ -529,8 +530,6 @@ async function mainTurn(req, res, turn, store) {
       // 상담 기록에는 검사(validCard)를 통과한 카드만 meta.card로(원본 견적·연락처는 기록하지 않음)
       const cards = turn ? cardsFor({ calcs, gate, menuData: conv.menuData, quote: store && store.out && store.out.ok ? store.out.quote : null }) : [];
       if (cards.length) meta.card = cards[0];
-      // 새 계약 접수 턴: 답 행에 이번 접수의 client_key·회차를 남김 → 보드 이관 대조(B9)가 revision.client_key로 정확히 짝 지음(시간 창 불필요)
-      if (store && store.out && store.out.ok) meta.case = { client_key: turn.clientKey, rev: store.out.rev, ...(store.out.replay ? { replay: true } : {}) };
       const logP = logChat({ sessionId, page, userText: lastUser && lastUser.content, reply, meta }).catch(() => ({ ok: false }));
       const vctx = globalThis[Symbol.for('@vercel/request-context')];
       const ctx = vctx && typeof vctx.get === 'function' ? vctx.get() : null;

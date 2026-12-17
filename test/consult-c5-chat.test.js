@@ -158,7 +158,7 @@ test('접수: 보드 stale·자격·멱등 충돌 → 오류 코드(409·403), �
 test('/api/chat: 활성 상담의 옛 회차 턴은 모델 호출 전 409 stale_rev(최신 회차·가린 연락처)', async () => {
   on();
   const prev = rpc.setRpc(async (name) => (name === 'chat_resume_check' ? { ok: true, data: [{ valid: true, state: 'active', case_id: SID }] }
-    : name === 'chat_case_current' ? { ok: true, data: [{ rev: 3, quote: { quote_status: 'ok', lines: [] }, info: { contact: { phone: '01000000133' } } }] } : { ok: false }));
+    : name === 'chat_case_current' ? { ok: true, data: [{ rev: 3, quote: { quote_status: 'ok', lines: [] }, info: { contact: { phone: '01000000133' } } }] } : name === 'chat_case_replay' ? { ok: true, data: { found: false } } : { ok: false }));
   try {
     const r = await call(base({ expected_rev: 2 }));
     assert.deepStrictEqual([r.status, r.body.code, r.body.latest.rev], [409, 'stale_rev', 3]);

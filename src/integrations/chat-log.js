@@ -40,6 +40,8 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
   if (st) {
     userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply));
     if (st.out && st.out.ok && !st.out.replay) userText = '';   // 이번 턴 손님 글은 보드 접수(p_logs)가 이미 넣음 — 두 번 남기지 않음
+    // 이번 턴에 보드 접수가 확정됐으면 어느 경로(일반·문의·다회·최소미달·대체 답)의 기록이든 답 행에 접수 키·회차 → 보드 이관 대조(B9)가 revision.client_key로 짝 지음
+    if (st.out && st.out.ok && st.turn) meta = { ...(meta || {}), case: { client_key: st.turn.clientKey, rev: st.out.rev, ...(st.out.replay ? { replay: true } : {}) } };
   }
   const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
