@@ -75,7 +75,7 @@ function mockBoard() {
     const rev = (current?.rev ?? 0) + (result === 'noop' ? 0 : 1);
     const notice_key = result === 'noop' ? null : `${SID}:${rev}:${result}`;
     if (result === 'new' || result === 'change') current = { rev, quote: p_quote, info: p_info, fp: p_fp };
-    if (result === 'proceed') current = { ...current, rev };
+    if (result === 'proceed') current = { ...current, rev, quote: p_quote };   // 보드 확정(12-18): proceed 회차 스냅샷 = 이번 p_quote
     revs.set(rev, { quote: current.quote, info: current.info });
     if (notice_key) pending = { notice_key, case_id: SID, rev, kind: result, source: 'quick', claim_token: 'claim-1', quote: current.quote, info: current.info };
     const response = { ok: true, result, case_id: SID, rev, notice_key };
@@ -277,7 +277,10 @@ test('submit: 변경·noop·진행 재요청은 각각 확정 회차를 공개',
   const proceed = await call(submit, { ...next, client_key: 'test-key-0004', expected_rev: 2, proceed: true });
   assert.equal(proceed.body.status, 'proceeded');
   assert.equal(proceed.body.rev, 3);
-  assert.deepEqual(proceed.body.snapshot, noop.body.snapshot);
+  // 가격이 바뀐 뒤의 진행 요청: 옛 금액(noop이 보여 준 2회차)이 아니라 지금 가격으로 다시 계산한 견적(GPT 최종 P1-1, 보드 확정 12-18)
+  assert.equal(proceed.body.snapshot.lines[0].price, noop.body.snapshot.lines[0].price + 100);
+  assert.deepEqual(proceed.body.snapshot.event, noop.body.snapshot.event);
+  assert.deepEqual(proceed.body.snapshot.contact_masked, noop.body.snapshot.contact_masked);
 });
 
 test('submit: 거절된 첫 회차는 draft로 남고, 과거 replay는 새 회차 금액을 섞지 않고 그 회차 견적(보드 replay)으로 복원', async () => {

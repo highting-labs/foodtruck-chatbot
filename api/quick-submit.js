@@ -165,8 +165,11 @@ async function handler(req, res) {
         const rp = await caseReplay({ ...cred, caseId, clientKey: client_key, bodyFp });
         if (rp.ok && rp.found && rp.match && rp.rev === result.rev && rp.quote) { committed = { quote: rp.quote, info: rp.info }; replayNotice = rp.notice_state || null; }
       }
-    } else if (result.result === 'noop' || result.result === 'proceed') {
+    } else if (result.result === 'noop') {
       committed = previous?.rev === expected_rev ? { ...previous, quote: previous.quote && { ...previous.quote, ...verdict } } : null;
+    } else if (result.result === 'proceed') {
+      // 보드 확정(12-18): proceed 회차 스냅샷은 이번에 다시 계산해 보낸 견적(p_quote) — 가격이 바뀐 뒤의 진행 요청이 옛 금액을 올리지 않게. 정보는 최신 그대로
+      committed = { quote, info: previous?.info ?? info };
     }
     const notice_state = replayNotice || await immediateNotice(result, committed);
     const comparedVersion = result.replay ? committed?.quote?.menu_version : quote.menu_version;   // 화면이 본 판과 접수한 판이 다르면 알림
