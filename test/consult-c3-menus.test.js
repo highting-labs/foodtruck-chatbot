@@ -1,7 +1,9 @@
 // 견적 통합 개편 C3 — GET /api/menus(M0 §2-2·§2-3-1). 가격 비노출, EA 묶음, 세트 음료 개수, 출장 지역, id 보존
 const test = require('node:test');
 const assert = require('node:assert');
-const { menusView, groupOf, pickCount } = require('../src/consult/menus-view.js');
+const { menusView, groupOf } = require('../src/consult/menus-view.js');
+const { pickCountOf, checkChoices } = require('../src/consult/set-choices.js');
+const { CLASSIC_DRINKS } = require('../src/knowledge/knowledge.js');
 
 const data = {
   menus: [
@@ -38,12 +40,31 @@ test('EA 묶음은 이름에서 (Nea)만 뺌 — 표시용', () => {
   assert.notStrictEqual(v.menus[2].id, v.menus[3].id);
 });
 
-test('세트 음료 개수: N종 → N, 15종+ → null, 세트 아님 → 칸 없음', () => {
-  assert.strictEqual(pickCount('실속세트(커피음료 2종)'), 2);
-  assert.strictEqual(pickCount('베이직세트(커피음료 7종)'), 7);
-  assert.strictEqual(pickCount('클래식세트(커피음료 15종+)'), null);
+test('세트 음료 정책(12-17 확정): 베이직만 7종 선택, 실속·간편·클래식은 기본 구성(null), 세트 아님 → 칸 없음', () => {
+  assert.strictEqual(pickCountOf({ name: '실속세트(커피음료 2종)' }), null);
+  assert.strictEqual(pickCountOf({ name: '간편세트(커피음료 4종)' }), null);
+  assert.strictEqual(pickCountOf({ name: '베이직세트(커피음료 7종)' }), 7);
+  assert.strictEqual(pickCountOf({ name: '클래식세트(커피음료 15종+)' }), null);
   const v = menusView(data);
   assert.ok(!('pick_count' in v.menus[2]));
+  const s = menusView({ menus: [
+    { id: 1, name: '실속세트(커피음료 2종)', cat: '커피음료', note: '하절기: 아메리카노·복숭아아이스티' },
+    { id: 3, name: '베이직세트(커피음료 7종)', cat: '커피음료', note: '기본 7종' },
+  ] }).menus;
+  assert.deepStrictEqual([s[0].pick_count, s[0].choices, s[0].composition], [null, undefined, '하절기: 아메리카노·복숭아아이스티']);
+  assert.deepStrictEqual([s[1].pick_count, s[1].choices], [7, CLASSIC_DRINKS]);
+  assert.ok(!/"(price|amount)"/.test(JSON.stringify(s)));
+});
+
+test('세트 음료 서버 검증: 중복·목록 밖·개수 불일치·기본 구성 세트에 선택', () => {
+  const basic = { name: '베이직세트(커피음료 7종)' }, seven = CLASSIC_DRINKS.slice(0, 7);
+  assert.strictEqual(checkChoices(basic, seven), null);
+  assert.strictEqual(checkChoices(basic, [...seven.slice(0, 6), seven[0]]), 'duplicate');
+  assert.strictEqual(checkChoices(basic, [...seven.slice(0, 6), '없는음료']), 'not_allowed');
+  assert.strictEqual(checkChoices(basic, seven.slice(0, 6)), 'pick_count');
+  assert.strictEqual(checkChoices({ name: '실속세트(커피음료 2종)' }, ['아메리카노']), 'not_allowed');
+  assert.strictEqual(checkChoices({ name: '실속세트(커피음료 2종)' }, []), null);
+  assert.strictEqual(checkChoices({ name: '아메리카노' }, []), null);
 });
 
 test('출장 지역: 출장비 행 이름, id가 있으면 key로', () => {
@@ -73,14 +94,14 @@ test('API: 스위치 켜짐 → 200, 사본 메뉴로도 동작, 가격 없음',
   assert.ok(out.body.menus.every((m) => !('price' in m)));
 });
 
-test('pick_count: 보드 구조화 값(숫자·명시적 null) 우선, 없으면 이름 규칙', () => {
+test('pick_count: 보드 구조화 값(숫자·명시적 null) 우선, 없으면 확정 정책', () => {
   const v = menusView({ menus: [
     { id: 1, name: '실속세트(커피음료 2종)', cat: '커피음료', pick_count: 3 },
     { id: 4, name: '클래식세트(커피음료 15종+)', cat: '커피음료', pick_count: null },
     { id: 2, name: '간편세트(커피음료 4종)', cat: '커피음료' },
     { id: 3, name: '베이직세트(커피음료 7종)', cat: '커피음료', pick_count: 'x' },
   ] });
-  assert.deepStrictEqual(v.menus.map((m) => m.pick_count), [3, null, 4, 7]);
+  assert.deepStrictEqual(v.menus.map((m) => m.pick_count), [3, null, null, 7]);
 });
 
 test('로더: 최소 주문 금액 맞춤 행 id를 feeIds.minFill로 보존', async (t) => {
