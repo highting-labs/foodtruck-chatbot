@@ -181,7 +181,7 @@ test('submit: 가린 로그·정보와 서버 동의 시각, 서버 계산 금�
   assert.equal(r.body.notice_state, 'off');
   assert.equal(r.body.price_changed, true);
   assert.equal(r.body.snapshot.subtotal, 4321 * 200 + 56789);
-  assert.equal(r.body.snapshot.contact_masked.phone, '010-****-0101');
+  assert.equal(r.body.snapshot.contact_masked.phone, '***-****-0101');
   assert.doesNotMatch(JSON.stringify(r.body), /010-0000-01|010000001|quick-test@example\.invalid|"info"|"diff"/);
   const [a] = board.submissions();
   assert.equal(a.p_kind, 'quick');
