@@ -8,6 +8,8 @@ module.exports = async function handler(req, res) {
   if (!guard(req, res, ['GET'])) return;
   try {
     const d = await getMenuData();
+    // 보드 판(version)·id 없는 대체 메뉴(공개 뷰·사본)는 내보내지 않음 — 화면은 id로 담고 접수도 판이 있어야 하므로 '다시 시도'로(홈페이지 합의 12-18)
+    if (typeof d.version !== 'string' || !d.version) return fail(res, 503, 'menu_unavailable');
     res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=600');
     return send(res, 200, { ok: true, source: d.source, ...menusView(d) });
   } catch (e) {

@@ -17,6 +17,7 @@ async function handler(req, res) {
 
   try {
     const data = await getQuickMenuData();
+    if (typeof data.version !== 'string' || !data.version) return fail(res, 503, 'menu_unavailable');   // 판 없는 대체 메뉴로는 미리보기도 하지 않음(메뉴 목록·접수와 같게)
     // 메뉴 단계 미리보기(M0 흐름 3): 행사 칸이 비어 있으면 검사하지 않고 자리값으로 채운다. 채운 칸은 그대로 검사.
     const event = input.event && typeof input.event === 'object' && !Array.isArray(input.event) ? input.event : {};
     const blank = Object.keys(EVENT_FILL).filter((k) => event[k] == null || event[k] === '');

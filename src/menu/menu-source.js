@@ -152,6 +152,8 @@ async function getMenuData({ fresh = false } = {}) {
   if (!fresh && cache && Date.now() - cachedAt < TTL_MS) return cache;
   try {
     cache = build(await fetchLive(), 'live'); cachedAt = Date.now();
+    // 스위치가 켜졌는데 판(version) 없이 공개 뷰로 대신 읽었으면(site_menus_read 일시 실패) 5분이 아니라 30초 뒤 다시 시도
+    if (apiOn() && !cache.version) cachedAt = Date.now() - TTL_MS + 30000;
   } catch (e) {
     if (!cache) { const snap = require('./menu-snapshot.json'); cache = build(snap.rows || [], 'snapshot'); cachedAt = Date.now() - TTL_MS + 30000; }  // 30초 뒤 다시 시도
   }

@@ -82,7 +82,7 @@ test('version: 가격이 바뀌면 바뀌고, 같으면 같음', () => {
   assert.notStrictEqual(menusView(d2).version, a);
 });
 
-test('API: 스위치 켜짐 → 200, 사본 메뉴로도 동작, 가격 없음', async () => {
+test('API: 스위치 켜짐인데 판(version)·id 없는 사본 메뉴뿐이면 503 menu_unavailable(대체 메뉴를 내보내지 않음, 홈페이지 합의 12-18)', async () => {
   process.env.HOME_QUOTE_V2 = '1';
   const handler = require('../api/menus.js');
   const out = await new Promise((resolve) => {
@@ -92,9 +92,33 @@ test('API: 스위치 켜짐 → 200, 사본 메뉴로도 동작, 가격 없음',
       status(s) { o.status = s; return this; }, json(b) { o.body = b; resolve(o); return this; }, end() { resolve(o); return this; },
     });
   });
+  assert.strictEqual(out.status, 503);
+  assert.strictEqual(out.body.code ?? out.body.error, 'menu_unavailable');
+});
+
+test('API: 판이 있는 보드 메뉴면 200, 가격 없음', async (t) => {
+  process.env.HOME_QUOTE_V2 = '1';
+  const ms = require('../src/menu/menu-source.js');
+  const real = ms.getMenuData;
+  const snap = require('../src/menu/menu-snapshot.json');
+  const realFetch = global.fetch, key = process.env.CHAT_LOG_KEY;
+  t.after(() => { global.fetch = realFetch; if (key === undefined) delete process.env.CHAT_LOG_KEY; else process.env.CHAT_LOG_KEY = key; delete require.cache[require.resolve('../src/menu/menu-source.js')]; delete require.cache[require.resolve('../api/menus.js')]; });
+  process.env.CHAT_LOG_KEY = 'test-key';
+  global.fetch = async (u) => ({ ok: String(u).includes('/rpc/site_menus_read'), status: 200, json: async () => snap.rows.map((r, i) => ({ ...r, id: 7000 + i, version: 'v-test' })) });
+  delete require.cache[require.resolve('../src/menu/menu-source.js')];
+  delete require.cache[require.resolve('../api/menus.js')];
+  const handler = require('../api/menus.js');
+  const out = await new Promise((resolve) => {
+    const o = { headers: {} };
+    handler({ method: 'GET', headers: { origin: 'https://foodtruckhouse.com' }, query: {} }, {
+      setHeader: (k, v) => { o.headers[k.toLowerCase()] = v; },
+      status(s) { o.status = s; return this; }, json(b) { o.body = b; resolve(o); return this; }, end() { resolve(o); return this; },
+    });
+  });
   assert.strictEqual(out.status, 200);
+  assert.ok(typeof out.body.version === 'string' && out.body.version);
   assert.ok(out.body.menus.length > 0 && out.body.regions.length > 0);
-  assert.ok(out.body.menus.every((m) => !('price' in m)));
+  assert.ok(out.body.menus.every((m) => !('price' in m) && m.id != null));
 });
 
 test('pick_count: 보드 구조화 값(숫자·명시적 null) 우선, 없으면 확정 정책', () => {
