@@ -1,0 +1,50 @@
+// src/consult/board-rpc.js — 견적 통합 개편: 보드 상담 계약 RPC(챗봇 서버 키, M0 §1-2·보드 #278 §1-7·§3)
+// 예외를 던지지 않고 { ok, data } 를 돌려줌(src/integrations/notice-log.js와 같은 방식). 시험에서는 setRpc로 바꿔 끼움(모의 보드)
+let impl = async function rpc(name, args) {
+  const url = process.env.SUPABASE_URL, anon = process.env.SUPABASE_ANON_KEY, key = process.env.CHAT_LOG_KEY;
+  if (!url || !anon || !key) return { ok: false, skipped: true };
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: { apikey: anon, Authorization: `Bearer ${anon}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_key: key, ...args }),
+      signal: AbortSignal.timeout(3000),
+    });
+    const data = r.ok ? await r.json().catch(() => null) : null;
+    return { ok: r.ok && data !== null, data, status: r.status };
+  } catch (e) { return { ok: false, error: String((e && e.name) || 'error') }; }
+};
+
+const rpc = (name, args) => impl(name, args);
+/** 시험용: 모의 보드로 바꿈. 되돌릴 때는 돌려받은 원래 함수를 다시 넣음 */
+function setRpc(fn) { const prev = impl; impl = fn; return prev; }
+
+const one = (d) => (Array.isArray(d) ? d[0] : d) || null;
+
+/** draft 자격 발급(상담 행 없음, 24시간) → { ok } */
+async function resumeIssue({ sid, tokenHash }) {
+  const r = await rpc('chat_resume_issue', { p_sid: sid, p_token_hash: tokenHash });
+  const d = one(r.data);
+  return { ok: r.ok && !!d && d.ok === true, error: d && d.error };   // 보드 시험 DB 확인: [{ok, error('exists' 등), expires_at}]
+}
+/** 자격 확인(통과 시 last_used_at 갱신, active만 30일 연장 — 보드가 처리) → { ok, valid, state, caseId } */
+async function resumeCheck({ sid, tokenHash }) {
+  const r = await rpc('chat_resume_check', { p_sid: sid, p_token_hash: tokenHash });
+  if (!r.ok) return { ok: false };
+  const d = one(r.data) || {};
+  return { ok: true, valid: d.valid === true, state: d.state || null, caseId: d.case_id || null };
+}
+/** 자격 폐기(draft·active 모두) → { ok(호출 성공), revoked(DB가 폐기함) }. 보드는 boolean을 돌려줌(시험 DB 확인) */
+async function resumeRevoke({ sid, tokenHash }) {
+  const r = await rpc('chat_resume_revoke', { p_sid: sid, p_token_hash: tokenHash });
+  const d = one(r.data);
+  // HTTP 성공만으로 폐기됐다고 보지 않음 — DB 결과가 true(또는 [{ok:true}])일 때만 revoked(GPT C1 검수)
+  return { ok: r.ok, revoked: r.ok && (d === true || !!(d && d.ok === true)) };
+}
+/** 상담 최신 회차(내부 원본 — 고객에게 그대로 주지 않음) → { ok, data: { rev, quote, info, status_for_customer } } */
+async function caseCurrent({ caseId }) {
+  const r = await rpc('chat_case_current', { p_case_id: caseId });
+  return { ok: r.ok, data: r.ok ? one(r.data) : null };
+}
+
+module.exports = { setRpc, resumeIssue, resumeCheck, resumeRevoke, caseCurrent };

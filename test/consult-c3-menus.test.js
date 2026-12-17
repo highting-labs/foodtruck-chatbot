@@ -1,0 +1,74 @@
+// 견적 통합 개편 C3 — GET /api/menus(M0 §2-2·§2-3-1). 가격 비노출, EA 묶음, 세트 음료 개수, 출장 지역, id 보존
+const test = require('node:test');
+const assert = require('node:assert');
+const { menusView, groupOf, pickCount } = require('../src/consult/menus-view.js');
+
+const data = {
+  menus: [
+    { id: 12, name: '베이직세트(커피음료 7종)', price: 3500, cat: '커피음료', spec: '인' },
+    { id: 14, name: '클래식세트(커피음료 15종+)', price: 4500, cat: '커피음료', spec: '인' },
+    { id: 207, name: '미니붕어빵(4ea)', price: 3500, cat: '간식류', spec: '인' },
+    { id: 208, name: '미니붕어빵(5ea)', price: 4000, cat: '간식류', spec: '인' },
+    { id: null, name: '어묵(2ea+국물)', price: 3000, cat: '간식류', spec: '' },
+  ],
+  travel: { '서울': 150000, '제주': null },
+  travelIds: { '서울': 198, '제주': null },
+  fees: { gen: 50000 },
+};
+
+test('가격·최소 수량 숫자가 응답에 없음', () => {
+  const v = menusView(data);
+  const s = JSON.stringify(v);
+  for (const n of ['3500', '4000', '4500', '150000', '50000']) assert.ok(!s.includes(n), n + ' 노출');
+  assert.ok(!('price' in v.menus[0]) && !('min' in v.menus[0]));
+});
+
+test('id 보존, 없으면 null', () => {
+  const v = menusView(data);
+  assert.strictEqual(v.menus[2].id, 207);
+  assert.strictEqual(v.menus[4].id, null);
+});
+
+test('EA 묶음은 이름에서 (Nea)만 뺌 — 표시용', () => {
+  assert.strictEqual(groupOf('미니붕어빵(4ea)'), '미니붕어빵');
+  assert.strictEqual(groupOf('타코야끼(10EA)'), '타코야끼');
+  assert.strictEqual(groupOf('어묵(2ea+국물)'), null);
+  const v = menusView(data);
+  assert.strictEqual(v.menus[2].group, v.menus[3].group);
+  assert.notStrictEqual(v.menus[2].id, v.menus[3].id);
+});
+
+test('세트 음료 개수: N종 → N, 15종+ → null, 세트 아님 → 칸 없음', () => {
+  assert.strictEqual(pickCount('실속세트(커피음료 2종)'), 2);
+  assert.strictEqual(pickCount('베이직세트(커피음료 7종)'), 7);
+  assert.strictEqual(pickCount('클래식세트(커피음료 15종+)'), null);
+  const v = menusView(data);
+  assert.ok(!('pick_count' in v.menus[2]));
+});
+
+test('출장 지역: 출장비 행 이름, id가 있으면 key로', () => {
+  const v = menusView(data);
+  assert.deepStrictEqual(v.regions, [{ key: '198', label: '서울' }, { key: '제주', label: '제주' }]);
+});
+
+test('version: 가격이 바뀌면 바뀌고, 같으면 같음', () => {
+  const a = menusView(data).version;
+  assert.strictEqual(menusView(JSON.parse(JSON.stringify(data))).version, a);
+  const d2 = JSON.parse(JSON.stringify(data)); d2.menus[0].price = 3600;
+  assert.notStrictEqual(menusView(d2).version, a);
+});
+
+test('API: 스위치 켜짐 → 200, 사본 메뉴로도 동작, 가격 없음', async () => {
+  process.env.HOME_QUOTE_V2 = '1';
+  const handler = require('../api/menus.js');
+  const out = await new Promise((resolve) => {
+    const o = { headers: {} };
+    handler({ method: 'GET', headers: { origin: 'https://foodtruckhouse.com' }, query: {} }, {
+      setHeader: (k, v) => { o.headers[k.toLowerCase()] = v; },
+      status(s) { o.status = s; return this; }, json(b) { o.body = b; resolve(o); return this; }, end() { resolve(o); return this; },
+    });
+  });
+  assert.strictEqual(out.status, 200);
+  assert.ok(out.body.menus.length > 0 && out.body.regions.length > 0);
+  assert.ok(out.body.menus.every((m) => !('price' in m)));
+});
