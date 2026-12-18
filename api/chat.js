@@ -315,12 +315,14 @@ async function mainTurn(req, res, turn, store) {
     const inState = inquiry.cleanState(req.body && req.body.state);
     // 비교 견적 뒤 진행 요청(#113 v10 TC-04, GPT 재검수): 이번 요청에 계산이 하나도 없으면 첫 접수 전달 전에 봉인된 비교 입력으로 다시 계산해 그 견적으로 전달.
     // 비교 입력을 확인할 수 없으면(봉인 틀림·그 뒤 전달 견적 바뀜·다시 계산 실패) 이전 견적으로 진행 전달하지 않고 확인 질문(cmpHold)
-    const cmpOpen = openCompare(inState.cmp, sid0, inState.snap && inState.snap.quoteKey);
+    const caseTurn = !!(store && turn && turn.current);   // 새 계약 활성 상담 턴 — 교차 검수 P1-b·5차 F1·Codex 보강은 여기서만(스위치 꺼진 옛 경로는 c5e892a 동작 그대로, 재검수 6차 G1)
+    // 비교 봉인 기준: 옛 경로는 전달 견적 키 그대로, 새 계약은 보드 회차까지(회차가 바뀌면 봉인 무효 → 확인 질문, Codex C4)
+    const cmpBase = caseTurn ? createHash('sha256').update(`${(inState.snap && inState.snap.quoteKey) || ''}|rev:${turn.current.rev}`).digest('hex').slice(0, 32) : inState.snap && inState.snap.quoteKey;   // 상태 검사가 32자리 16진수만 받음
+    const cmpOpen = openCompare(inState.cmp, sid0, cmpBase);
     // 직전 답이 비교 견적 확인 질문이었으면(보류 중) 이번에도 계산 없는 진행 요청은 보류 — 메뉴·수량을 말해 실제 계산이 있어야 전달(GPT 재검수 #255)
     const prevBotText = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i] && messages[i].role === 'assistant') return String(messages[i].content || ''); return ''; })();
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
     // 새 계약 활성 상담(보드에 이미 접수된 회차가 있음)도 비교 장치 대상 — 화면 전달 장부가 없어 leadBefore가 거짓이면 비교 봉인·적용이 통째로 꺼졌음(독립 재검수 N5)
-    const caseTurn = !!(store && turn && turn.current);   // 새 계약 활성 상담 턴 — 교차 검수 P1-b·5차 F1 보강은 여기서만(스위치 꺼진 옛 경로는 c5e892a 동작 그대로, 재검수 6차 G1)
     const caseActive = leadBefore || caseTurn;
     const proceedNow = caseActive && (!!inState.cmp || holdAsked) && (proceedIntent((lastUser && lastUser.content) || '') || !!(turn && turn.proceed));   // 진행 버튼도 진행 요청(교차 검수 P1-c)
     let cmpDone = false, cmpHold = false;
@@ -328,6 +330,18 @@ async function mainTurn(req, res, turn, store) {
     // 모델이 혼자 옛 견적(400잔)을 다시 계산·접수해도 전달하지 않음(GPT 최종 재검수 #255)
     const cmpUnverified = cmpOpen.bad || holdAsked;
     const qtySaid = /\d+\s*(?:잔|인분|개|명|servings?|cups?|portions?)/i.test((lastUser && lastUser.content) || '');
+    // 손님 말이 단순 진행인지(구성 후보 여럿을 비교했으면 고르는 이름 "간편세트로"는 빼고 봄) — 5차 F1·Codex C1
+    const saysSimple = () => {
+      let said = String((lastUser && lastUser.content) || '');
+      if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) {
+        for (const inp of cmpOpen.input.multi) for (const it of inp.items || []) {
+          const k = String(it.name || '').split('(')[0].trim().replace(/세트$/, '');
+          if (k.length >= 2) said = said.split(k).join(' ');
+        }
+        said = said.replace(/세트\s*(?:으로|로)?|(?:으로|로)\s*(?=진행|예약)/g, ' ');
+      }
+      return simpleProceed(said) || !!(turn && turn.proceed && !said.trim());
+    };
     const applyCompare = async () => {
       if (!proceedNow || cmpDone) return;
       if (cmpUnverified && !qtySaid) { cmpDone = true; cmpHold = true; return; }
@@ -345,33 +359,33 @@ async function mainTurn(req, res, turn, store) {
       }
       if (calcs.length) {
         if (!caseTurn) return;
-        // 봉인된 비교 견적이 있는데 모델이 직접 계산했으면 그 계산이 비교한 견적과 같은 메뉴·수량일 때만 인정(교차 검수 P1-b).
-        // 손님이 이번 말에 수량을 말했으면 그 수량과 맞는 계산만 인정, 아니면 확인 질문. 수량도 안 말했으면 봉인된 견적으로 다시 계산
+        // 봉인된 비교 견적이 있는데 모델이 직접 계산한 턴(교차 검수 P1-b, Codex C1):
+        // ① 손님이 이번 말에 수량을 말했으면 그 수량과 맞는 계산만 인정(400잔이라 했는데 300잔 계산이면 확인 질문)
+        // ② 단순 진행이면 비교한 견적과 메뉴·수량이 같은 계산만 인정, 다르면 아래에서 봉인 견적으로 다시 계산
+        // ③ 조건이 덧붙은 진행("장소는 부산으로")이면 봉인 견적과 계산 조건이 똑같은 계산은 변경을 놓친 것 → 확인 질문, 바뀐 계산만 인정
         const last = [...calcs].reverse().find((c) => c && c.status === 'ok');
         const sealed = cmpOpen.input;
-        if (!sealed || !last) return;
+        if (!sealed || !last) { cmpDone = true; return; }   // 유효 계산이 없으면 공통 접수기 관문이 이전 견적 재사용을 막음(Codex C2)
+        cmpDone = true;
+        const cands = Array.isArray(sealed.multi) ? sealed.multi : [sealed];
         const key = (it) => String(it.name || '').split('(')[0].replace(/\s+/g, '') + '|' + Number(it.servings);
-        const same = (inp) => { const a = (last.items || []).map(key).sort().join(','), b = (inp.items || []).map(key).sort().join(','); return a === b; };
-        if ((Array.isArray(sealed.multi) ? sealed.multi : [sealed]).some(same)) { cmpDone = true; await caseCompareSubmit(last); return; }
+        const sameItems = (inp) => (last.items || []).map(key).sort().join(',') === (inp.items || []).map(key).sort().join(',');
+        const COND = ['region', 'address', 'eventDate', 'startTime', 'endTime', 'serviceHours', 'venueStatus', 'powerAvailable', 'sideBanners', 'extras', 'trucks'];
+        const cond = (inp) => JSON.stringify(COND.map((k) => (inp && inp[k] !== undefined ? inp[k] : null)));
+        const sameAll = (inp) => sameItems(inp) && cond(last._input) === cond(inp);
         if (qtySaid) {
-          cmpDone = true;
           const nums = [...String((lastUser && lastUser.content) || '').matchAll(/(\d+)\s*(?:잔|인분|개|명|servings?|cups?|portions?)/gi)].map((m) => Number(m[1]));
           if (!nums.every((n) => (last.items || []).some((i) => Number(i.servings) === n))) cmpHold = true;
           else await caseCompareSubmit(last);
           return;
         }
+        if (saysSimple()) { if (cands.some(sameItems)) { await caseCompareSubmit(last); return; } cmpDone = false; }
+        else { if (cands.some(sameAll)) cmpHold = true; else await caseCompareSubmit(last); return; }
       }
       cmpDone = true;
       // 서버가 봉인 견적을 다시 계산해 접수하는 건 손님 말이 단순 진행일 때만(진행 버튼은 글이 비었거나 단순 진행) —
       // "장소는 수원으로 해서 진행해 주세요"처럼 조건이 덧붙었는데 모델이 계산을 건너뛰면 옛 조건으로 접수하지 않고 확인 질문(재검수 5차 F1)
-      if (caseTurn) { let said = String((lastUser && lastUser.content) || '');
-        // 구성 후보 여럿을 비교했으면 고르는 이름("간편세트로")은 빼고 나머지가 단순 진행인지 봄
-        if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) for (const inp of cmpOpen.input.multi) for (const it of inp.items || []) {
-          const k = String(it.name || '').split('(')[0].trim().replace(/세트$/, '');
-          if (k.length >= 2) said = said.split(k).join(' ');
-        }
-        if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) said = said.replace(/세트\s*(?:으로|로)?|(?:으로|로)\s*(?=진행|예약)/g, ' ');
-        if (!simpleProceed(said) && !(turn && turn.proceed && !said.trim())) { cmpHold = true; return; } }
+      if (caseTurn && !saysSimple()) { cmpHold = true; return; }
       let chosen = cmpOpen.input;
       if (chosen && Array.isArray(chosen.multi)) {
         // 비교한 후보 가운데 손님 진행 말에 이름이 나온 구성 하나만(둘 다·하나도 없으면 전달하지 않고 확인 질문)
@@ -385,11 +399,20 @@ async function mainTurn(req, res, turn, store) {
       if (out && out.status === 'ok') { calcs.push(Object.assign({}, out, { _input: chosen })); await caseCompareSubmit(calcs[calcs.length - 1]); }
       else cmpHold = true;
     };
+    // 새 계약 활성 상담의 공통 접수기 관문(Codex C2): ① 이번 턴 계산이 있는데 유효한 것이 하나도 없으면(최소 미달 등) 이전 회차 견적을 다시 쓰지 않음
+    // ② 진행 의사 없는 견적 문의("300잔이면 얼마예요?")에 모델이 접수를 불러도 접수하지 않음 — 비교로 봉인(casePreview)
+    if (store && caseTurn) store.guard = (ctx = {}) => {
+      const cs = Array.isArray(ctx.calcs) && ctx.calcs.length ? ctx.calcs : calcs;
+      if (cs.length && !cs.some((c) => c && c.status === 'ok')) return 'no_valid_calc';
+      const t = String((lastUser && lastUser.content) || '');
+      if (!ctx.fromCompare && quoteInquiry(t) && !proceedIntent(t) && !turn.proceed) return 'compare_question';
+      return null;
+    };
     // 새 계약 활성 상담: 옛 경로의 자동 진행 전달(화면 장부 기준) 대신 공통 접수기로 비교한 그 견적을 진행 접수(독립 재검수 N5) — 이번 턴에 이미 접수했으면 그대로
     async function caseCompareSubmit(calc) {
       if (!store || !turn || !turn.current || (store.out && (store.out.ok || store.out.error)) || !calc) return;
       store.menuData = conv.menuData;
-      await store.submit(leadDraft || {}, { calcs: [calc] });   // 모델이 같은 턴에 접수를 불렀으면 그 입력(메모·음료 등)도 같이(교차 검수 P2-2)
+      await store.submit(leadDraft || {}, { calcs: [calc], fromCompare: true });   // 모델이 같은 턴에 접수를 불렀으면 그 입력(메모·음료 등)도 같이(교차 검수 P2-2)
       if (store.out && store.out.ok) store.fixedReply = true;   // 답 글은 서버 문장으로(모델 글이 옛 견적·금액을 말했을 수 있음, 교차 검수 P2-1)
     }
     let followup;
@@ -643,7 +666,7 @@ async function mainTurn(req, res, turn, store) {
         const oks = previewOnly ? calcs.filter((c, i) => c && c.status === 'ok' && c._input && calcs.findLastIndex((d) => d && d.status === 'ok' && d._input && d.subtotal === c.subtotal) === i) : [];
         const strip = (inp) => { const { userTexts, ...rest } = inp; return rest; };
         const okIn = oks.length >= 2 ? { userTexts: null, multi: oks.map((c) => strip(c._input)) } : previewOnly ? [...calcs].reverse().find((c) => c && c.status === 'ok' && c._input)?._input : null;
-        if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, inState.snap && inState.snap.quoteKey, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
+        if (okIn) { const { userTexts, ...input } = okIn; const sealed = JSON.stringify(input).length <= 4000 && sealCompare(input, cmpBase, sid0); outState.cmp = sealed || { bad: true }; }   // 봉인 못 하면(4000자 초과 등) 다음 진행 요청은 옛 견적으로 전달하지 않고 확인 질문(독립 검수)
         else if (previewOnly) outState.cmp = { bad: true };   // 비교 계산이 실패했거나 모델이 계산 없이 되묻기만 한 턴: 다음 진행 요청은 이전 견적으로 전달하지 않고 확인 질문(v10 TC-04b, 12/8 실제 수신 시험)
         else if (!previewOnly && cmpOpen.input && !calcs.length && !leadDeliveries.length && !cmpHold && !cancellationRequested(lastText) && !looksLikeChange(lastText)) outState.cmp = inState.cmp; }
       return res.status(200).json(Object.assign({ reply, usage }, picker ? { picker } : {}, card ? Object.assign({ card }, meta.managerCard ? { cardKind: 'inquiry' } : {}) : {}, cards.length ? { cards } : {}, meta.inquiry || (req.body && req.body.state) || calcs.length || followupReceipt ? { state: outState } : {}));   // 유형을 판정했거나 화면이 상태를 보냈으면 돌려줌(이슈 #80)

@@ -626,3 +626,70 @@ test('F1(b)·(c): 같은 문장에 모델이 수원으로 계산하면 그 계�
   assert.deepEqual(b2.submits.map(qtyOf), [300]);
   off();
 });
+
+// ── Codex 교차 검수(12-18) C1~C6 ──
+const p300 = { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] };
+test('C1: 봉인 300잔에서 "400잔으로 변경해서 진행" + 모델이 300잔 계산·접수 → 접수 0건 / "장소는 부산으로 바꿔서 진행" + 모델이 강남 그대로 계산 → 접수 0건', async () => {
+  on();
+  for (const said of ['400잔으로 변경해서 진행해 주세요', '장소는 부산으로 바꿔서 진행해 주세요']) {
+    const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+    await run({ board, headers: H, body: goTurn(ask, said), script: [tool('calculate_quote', p300), tool('submit_lead', {}), text('전달했어요.')] });
+    assert.equal(board.submits.length, 0, said + ' ' + JSON.stringify(board.submits.map(qtyOf)));
+  }
+  off();
+});
+
+test('C2: 활성 상담 "300잔이면 얼마예요?"에 모델이 계산·submit_lead → 접수 0건(비교로 봉인) / 봉인 뒤 "50잔으로 진행" 계산 실패 → 이전 200잔 접수 0건', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '300잔이면 얼마예요?' }] }), script: [tool('calculate_quote', p300), tool('submit_lead', {}), text('300잔이면 이렇게 돼요.')] });
+  assert.equal(board.submits.length, 0, JSON.stringify(board.submits.map(qtyOf)));
+  assert.ok(ask.body.state && ask.body.state.cmp, '비교로 봉인');
+  const b2 = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const a2 = await cmpAsk(b2, '300잔이면 얼마예요?');
+  await run({ board: b2, headers: H, body: goTurn(a2, '50잔으로 진행해 주세요'), script: [tool('calculate_quote', { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 50 }] }), tool('submit_lead', {}), text('전달했어요.')] });
+  assert.equal(b2.submits.length, 0, JSON.stringify(b2.submits.map(qtyOf)));
+  off();
+});
+
+test('C3: "행사 장소가 부산으로 바뀌었어요" 뒤 "말씀드린 조건으로 진행해 주세요"는 이전 강남 회차 선접수 0건', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '행사 장소가 부산으로 바뀌었어요' }, { role: 'assistant', content: '확인해 볼게요.' }, { role: 'user', content: '말씀드린 조건으로 진행해 주세요' }] }), script: [text('부산 기준으로 다시 계산해 드릴게요.')] });
+  assert.equal(board.submits.length, 0);
+  off();
+});
+
+test('C4: rev1에서 봉인한 비교 견적을 보드 rev2 뒤에 그대로 보내면 봉인 견적 접수 0건(확인 질문)', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  board.rev = 2;   // 그 사이 다른 회차(장소 변경 등)
+  const go = await run({ board, headers: H, body: turn({ expected_rev: 2, state: ask.body.state, messages: [{ role: 'user', content: '300잔이면요?' }, { role: 'assistant', content: ask.body.reply }, { role: 'user', content: '이대로 진행해 주세요' }] }), script: [text('전달했어요.')] });
+  assert.equal(board.submits.length, 0, JSON.stringify(board.submits.map(qtyOf)));
+  assert.match(go.body.reply || '', /메뉴와 수량을 한 번 더/);
+  off();
+});
+
+test('C5: 수원으로 계산해 접수하면 보드 행사 정보(region_label)도 수원', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  await run({ board, headers: H, body: goTurn(ask, '장소는 수원으로 해서 진행해 주세요'), script: [tool('calculate_quote', { ...p300, region: '수원시' }), tool('submit_lead', {}), text('전달했어요.')] });
+  assert.equal(board.submits.length, 1);
+  assert.equal(board.submits[0].p_info.event.region_label, '수원시');
+  off();
+});
+
+test('C6: 접수 실패(503) 턴의 기록에 미확정 금액(도구 결과·카드)이 남지 않음', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  board.submitError = { error: 'whatever' }; board.logs.length = 0;
+  await run({ board, headers: H, body: goTurn(ask, '이대로 진행해 주세요'), script: [tool('calculate_quote', PREV_INPUT), tool('submit_lead', {}), text('전달했어요.')] });
+  const rows = board.logs.flatMap((l) => l.p_rows || []).filter((r) => r.role === 'assistant');
+  assert.ok(rows.length >= 1);
+  assert.doesNotMatch(JSON.stringify(rows), /700000|700,000|1050000|1,050,000/);
+  off();
+});
