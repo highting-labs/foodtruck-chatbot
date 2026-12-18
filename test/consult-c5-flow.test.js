@@ -479,3 +479,39 @@ test('N1(독립 재검수 12-18): 진행 요청 화이트리스트 — 지역·�
   }
   off();
 });
+
+// ── 독립 재검수 4차(12-18) N5·N6: 비교 견적 뒤 진행·비교 확인 질문 뒤 진행·위/앞 견적 ──
+const CMP_HOLD_TEXT = '확인을 위해 진행할 견적의 메뉴와 수량을 한 번 더 말씀해 주시겠어요? 말씀하신 견적 그대로 담당자에게 전달해 드릴게요.';
+test('N5(a): 활성 상담(200잔)에서 "300잔이면 얼마예요?" 비교 뒤 "이대로 진행해 주세요" → 200잔 선접수 0건, 300잔으로 접수 1건', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '300잔이면 얼마예요?' }] }),
+    script: [tool('calculate_quote', { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] }), text('300잔이면 이렇게 돼요.')] });
+  assert.equal(ask.status, 200, JSON.stringify(ask.body));
+  assert.equal(board.submits.length, 0, '비교 질문 턴은 접수 없음');
+  const go = await run({ board, headers: H, body: turn({ expected_rev: 1, state: ask.body.state,
+    messages: [{ role: 'user', content: '300잔이면 얼마예요?' }, { role: 'assistant', content: ask.body.reply }, { role: 'user', content: '이대로 진행해 주세요' }] }),
+    script: [text('진행 요청을 전달했어요.')] });
+  assert.equal(go.status, 200, JSON.stringify(go.body));
+  assert.equal(board.submits.filter((a) => a.p_quote.lines.find((l) => /베이직/.test(l.name)).qty === 200).length, 0, '옛 200잔 선접수 없음');
+  assert.equal(board.submits.length, 1, '접수 1건: ' + JSON.stringify(board.submits.map((a) => a.p_quote.lines.map((l) => l.qty))));
+  assert.equal(board.submits[0].p_quote.lines.find((l) => /베이직/.test(l.name)).qty, 300);
+  off();
+});
+
+test('N5(b)·N6: 직전 답이 비교 확인 질문이면 "진행해 주세요" 선접수 0건, "위/앞 견적으로 진행" 선접수 0건, 비교 없는 "네 진행해 주세요"는 1건', async () => {
+  on();
+  const held = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const r = await run({ board: held, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '300잔이면요?' }, { role: 'assistant', content: CMP_HOLD_TEXT }, { role: 'user', content: '진행해 주세요' }] }), script: [text('어떤 견적으로 진행할까요?')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(held.submits.length, 0, '확인 질문 뒤 진행은 선접수 없음');
+  for (const said of ['위 견적으로 진행해 주세요', '앞 견적으로 진행해 주세요', '방금 견적으로 진행해 주세요']) {
+    const b = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    await run({ board: b, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: said }] }), script: [text('어떤 견적인지 확인할게요.')] });
+    assert.equal(b.submits.length, 0, said);
+  }
+  const plain = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  await run({ board: plain, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '네 진행해 주세요' }] }), script: [text('전달했어요.')] });
+  assert.equal(plain.submits.length, 1);
+  off();
+});
