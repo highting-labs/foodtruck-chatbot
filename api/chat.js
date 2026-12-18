@@ -247,7 +247,12 @@ async function mainTurn(req, res, turn, store) {
       // 이어서 하는 상담의 진행 요청은 모델에 맡기지 않고 서버가 공통 접수기로 바로 전달(실제 모델 R7: 모델이 이전 견적을 못 보고 처음부터 다시 물음)
       // 변경·비교 견적 선택이 섞인 진행 요청("300잔으로 바꿔서 진행")은 이전 견적으로 먼저 접수하지 않음 — 모델이 새 조건으로 계산하고 접수(GPT 재검수 P1-02)
       const lastText = lastUser ? String(lastUser.content || '') : '';
-      const proceeded = (turn.proceed || proceedIntent(lastText)) && !changeInProceed(lastText, turn.current.quote, conv.menuData);
+      // 비교 견적이 봉인돼 있거나(직전 턴 "300잔이면 얼마예요?") 직전 답이 비교 확인 질문이면 이전 회차로 선접수하지 않음 —
+      // 아래 비교 경로(applyCompare)가 봉인된 견적으로 다시 계산·접수하거나 확인 질문(독립 재검수 N5, 옛 경로 #113·#255와 같은 기준)
+      const prevBot = [...messages].reverse().find((m) => m && m.role === 'assistant');
+      const cmpPending = !!inquiry.cleanState(req.body && req.body.state).cmp
+        || (prevBot && (String(prevBot.content || '').includes(CMP_HOLD_KO) || String(prevBot.content || '').includes(CMP_HOLD_EN)));
+      const proceeded = (turn.proceed || proceedIntent(lastText)) && !cmpPending && !changeInProceed(lastText, turn.current.quote, conv.menuData);
       if (proceeded) {
         store.menuData = conv.menuData;
         await store.submit({}, {});   // 정보는 그대로(메모를 넣으면 지문이 바뀌어 보드가 진행이 아니라 변경으로 봄 — 실제 모델 R7 재시험)
@@ -314,7 +319,9 @@ async function mainTurn(req, res, turn, store) {
     // 직전 답이 비교 견적 확인 질문이었으면(보류 중) 이번에도 계산 없는 진행 요청은 보류 — 메뉴·수량을 말해 실제 계산이 있어야 전달(GPT 재검수 #255)
     const prevBotText = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i] && messages[i].role === 'assistant') return String(messages[i].content || ''); return ''; })();
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
-    const proceedNow = leadBefore && (!!inState.cmp || holdAsked) && proceedIntent((lastUser && lastUser.content) || '');
+    // 새 계약 활성 상담(보드에 이미 접수된 회차가 있음)도 비교 장치 대상 — 화면 전달 장부가 없어 leadBefore가 거짓이면 비교 봉인·적용이 통째로 꺼졌음(독립 재검수 N5)
+    const caseActive = leadBefore || !!(store && turn && turn.current);
+    const proceedNow = caseActive && (!!inState.cmp || holdAsked) && proceedIntent((lastUser && lastUser.content) || '');
     let cmpDone = false, cmpHold = false;
     // 비교 견적을 확인할 수 없는 보류 상태(봉인 틀림·직전 확인 질문)에서는 손님이 이번 말에 메뉴·수량을 직접 말해야만 계산을 인정 —
     // 모델이 혼자 옛 견적(400잔)을 다시 계산·접수해도 전달하지 않음(GPT 최종 재검수 #255)
@@ -332,6 +339,7 @@ async function mainTurn(req, res, turn, store) {
         const sets = [...said.matchAll(/([가-힣A-Za-z]+)\s*세트/g)].map((m) => m[1]);
         const items = (last && last.items) || [];
         if (!last || !nums.every((n) => items.some((i) => Number(i.servings) === n)) || !sets.every((w) => items.some((i) => String(i.name).includes(w)))) cmpHold = true;
+        else await caseCompareSubmit(last);
         return;
       }
       if (calcs.length) return;
@@ -346,9 +354,15 @@ async function mainTurn(req, res, turn, store) {
         chosen = hits.length === 1 && !/아니|말고|빼|대신|제외/.test(said) ? hits[0] : null;   // 부정이 섞인 말("간편세트는 아니고")은 확인 질문(독립 검수)
       }
       const out = chosen ? await calculateQuote({ ...chosen, userTexts: allUserTexts }) : null;
-      if (out && out.status === 'ok') calcs.push(Object.assign({}, out, { _input: chosen }));
+      if (out && out.status === 'ok') { calcs.push(Object.assign({}, out, { _input: chosen })); await caseCompareSubmit(calcs[calcs.length - 1]); }
       else cmpHold = true;
     };
+    // 새 계약 활성 상담: 옛 경로의 자동 진행 전달(화면 장부 기준) 대신 공통 접수기로 비교한 그 견적을 진행 접수(독립 재검수 N5) — 이번 턴에 이미 접수했으면 그대로
+    async function caseCompareSubmit(calc) {
+      if (!store || !turn || !turn.current || (store.out && (store.out.ok || store.out.error)) || !calc) return;
+      store.menuData = conv.menuData;
+      await store.submit({}, { calcs: [calc] });
+    }
     let followup;
     {
       const pl = inquiry.plan(allUserTexts, req.body && req.body.state);
@@ -590,7 +604,7 @@ async function mainTurn(req, res, turn, store) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      const previewOnly = leadBefore && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
+      const previewOnly = caseActive && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
       const { outState } = await buildNextState({ askedNow, calcs: previewOnly || cmpHold ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
       // 비교 견적 입력: 비교만 한 턴이면 서버가 실제로 계산한 입력 전체를 봉인해 남김. 계산·접수·변경·취소가 있었던 턴이면 버리고, 아무 일 없는 턴만 그대로 이어 줌(#113 v10 TC-04)
       { const lastText = (lastUser && lastUser.content) || '';
