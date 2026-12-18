@@ -77,6 +77,15 @@ function boardLink(sessionId) {
   if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base)) return '';
   return `${base}/index.html?chat=${encodeURIComponent(chatParam(sessionId))}`;
 }
+// 홈페이지 매니저 상담 화면(v2) 바로가기 — 새 상담(case) 문자에만. STAFF_LINK_URL(https 전체 주소)이 없거나 이상하면 빈 값 → 보드 링크
+// 되돌리기: STAFF_LINK_URL을 지우고 재배포하면 보드 링크로 돌아감(M0 04 §3·08 C4)
+function staffLink(caseId) {
+  let u;
+  try { u = new URL(String(process.env.STAFF_LINK_URL || '').trim()); } catch (e) { return ''; }
+  if (u.protocol !== 'https:' || u.username || u.password) return '';
+  u.searchParams.set('chat', chatParam(caseId));
+  return u.toString();
+}
 
 /**
  * 알림 내용 만들기(보낼지 말지는 부르는 쪽 — 기존 전달 판단 그대로)
@@ -98,7 +107,7 @@ function buildNotice(o = {}) {
     '#{금액}': o.subtotal != null && Number.isSafeInteger(sub) && sub > 0 ? `${won(sub)}원(부가세 별도)` : CHECK,
     '#{확인}': o.needsCheck ? '필요' : '없음',
   };
-  const link = boardLink(o.sessionId);
+  const link = (o.caseLink && staffLink(o.sessionId)) || boardLink(o.sessionId);
   // 문자(12-10 가독성 개선 승인): 출처 / 안내 문구 / 날짜·시간·지역·메뉴·수량 각 줄 / 보드 바로가기. 모르는 값은 "확인 필요"
   const d = o.eventDate === 'multiple' ? '여러 날짜(보드 확인)' : vars['#{행사일}'] === CHECK ? CHECK : vars['#{행사일}'].replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$1/$2');
   // 다회 행사(#262·#289 관찰 A): 계산기 항목이 없어 메뉴·수량이 늘 '확인 필요'였음 → 손님이 말해 서버가 정리한 값으로 장소 수와 장소당 수량을 나눠 씀(모르는 칸만 확인 필요)
@@ -189,4 +198,4 @@ async function sendStaffNotice(notice) {
     ...(settled ? {} : { logged: false }) };
 }
 
-module.exports = { buildNotice, sendStaffNotice, staffNoticeMode, boardLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };
+module.exports = { buildNotice, sendStaffNotice, staffNoticeMode, boardLink, staffLink, safeArea, safeDate, safeMenu, smsBytes, textType, recipients };
