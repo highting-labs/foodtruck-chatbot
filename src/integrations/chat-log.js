@@ -6,7 +6,7 @@ const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabas
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds';
 
 const { randomBytes } = require('node:crypto');
-const { turnStore } = require('../consult/chat-context.js');
+const { turnStore, caseMoneyReply } = require('../consult/chat-context.js');
 const { maskFreeText } = require('../consult/snapshot.js');
 function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) : s; }
 
@@ -38,6 +38,8 @@ async function logChat({ sessionId, page, userText, reply, meta, rk: fixedRk }) 
   // 새 계약 턴(홈페이지 대화): 연락처는 보드 상담 정보에만 — 대화 기록에는 전화·이메일 형식을 가려서 남김(GPT #346)
   const st = turnStore();
   if (st) {
+    const swapped = reply && caseMoneyReply(!/[가-힣]/.test(String(reply)), st);   // 독립 재검수 N2: 어느 경로의 기록이든 손님이 본 서버 문장과 같게
+    if (swapped) reply = swapped;
     userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply));
     if (st.out && st.out.ok && !st.out.replay) userText = '';   // 이번 턴 손님 글은 보드 접수(p_logs)가 이미 넣음 — 두 번 남기지 않음
     // 이번 턴에 보드 접수가 확정됐으면 어느 경로(일반·문의·다회·최소미달·대체 답)의 기록이든 답 행에 접수 키·회차 → 보드 이관 대조(B9)가 revision.client_key로 짝 지음
