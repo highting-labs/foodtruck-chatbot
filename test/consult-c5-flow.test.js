@@ -157,6 +157,11 @@ test('P1 멱등 순서: 첫 응답 유실 뒤 같은 키·같은 본문 재전�
   assert.equal(board.rev, 1);
   const again = await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
   assert.deepEqual([again.status, again.body.replay, again.body.rev, again.body.status, again.modelCalls], [200, true, 1, 'created', 0]);
+  // 첫 응답 유실(QA 저장 실패 ii): 재전송 응답에서 접수 답 행(meta.case) 1줄 — rk를 접수 키로 고정해 여러 번 받아도 보드가 한 번만 넣음
+  const replayRows = () => board.logs.flatMap((l) => l.p_rows || l).filter((r) => r && r.meta && r.meta.case && r.meta.case.replay);
+  assert.deepEqual(replayRows().map((r) => [r.role, r.meta.case.client_key, r.meta.case.rev]), [['assistant', 'ck-flow-replay-1', 1]]);
+  await run({ board, headers: H, body: JSON.parse(JSON.stringify(first)), script: [] });
+  assert.equal(new Set(replayRows().map((r) => r.meta.rk)).size, 1, '같은 접수 키의 재전송 답 행은 같은 rk');
   const other = await run({ board, headers: H, body: { ...JSON.parse(JSON.stringify(first)), messages: [...first.messages.slice(0, 2), { role: 'user', content: '견적서 받을 곳: 010-0000-0154' }] }, script: [] });
   assert.deepEqual([other.status, other.body.code], [409, 'idempotency_conflict']);
   const stale = await run({ board, headers: H, body: turn({ expected_rev: 0 }), script: [] });

@@ -30,7 +30,7 @@ async function addRows(key, rows) {
 // 상담 기록 저장. 실패하면 한 번만 다시 넣어 봄(시간 초과는 이미 들어갔을 수 있어 다시 넣지 않음 — 손님 대기도 늘지 않게)
 // 손님 답 행에는 이 기록 묶음 지문(meta.rk)을 붙임 — 저장 실패 뒤 복구로 같은 묶음이 다시 들어가도 보드가 같은 기록으로 알아보게(#292)
 // 실패하면 넣으려던 행을 같이 돌려줌 → 접수 턴은 암호화해 손님 화면에 맡겼다가 다시 저장(src/chat/log-recovery.js)
-async function logChat({ sessionId, page, userText, reply, meta }) {
+async function logChat({ sessionId, page, userText, reply, meta, rk: fixedRk }) {
   const key = process.env.CHAT_LOG_KEY;
   if (!key) return { ok: false, skipped: 'no key' };
   const sid = String(sessionId || '');
@@ -43,7 +43,7 @@ async function logChat({ sessionId, page, userText, reply, meta }) {
     // 이번 턴에 보드 접수가 확정됐으면 어느 경로(일반·문의·다회·최소미달·대체 답)의 기록이든 답 행에 접수 키·회차 → 보드 이관 대조(B9)가 revision.client_key로 짝 지음
     if (st.out && st.out.ok && st.turn) meta = { ...(meta || {}), case: { client_key: st.turn.clientKey, rev: st.out.rev, ...(st.out.replay ? { replay: true } : {}) } };
   }
-  const rows = [], rk = randomBytes(8).toString('hex');   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
+  const rows = [], rk = fixedRk || randomBytes(8).toString('hex');   // 고정 rk(재전송 답 행): 보드가 같은 상담·역할·rk를 한 번만 넣음   // 손님 말·답 두 행에 같은 지문(시간 초과로 처음 기록이 들어갔어도 복구 행과 짝 지음)
   if (userText) rows.push({ session_id: sid, role: 'user', content: cut(userText, 6000), meta: { rk }, page: cut(page, 30) || null });
   if (reply) rows.push({ session_id: sid, role: 'assistant', content: cut(reply, 6000), meta: { ...(meta || {}), rk }, page: cut(page, 30) || null });
   if (!rows.length) return { ok: false };

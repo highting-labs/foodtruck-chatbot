@@ -4,6 +4,7 @@
 // ★ ANTHROPIC_API_KEY 는 Vercel 환경변수. 프론트엔드에 절대 노출하지 않는다.
 
 const { logChat } = require('../src/integrations/chat-log.js');
+const { createHash } = require('crypto');
 const { capacityCheck, capacityGuide } = require('../src/integrations/capacity.js');
 const { checkRate, limitMessage } = require('../src/utils/rate-limit.js');
 const { PHONE_TEXT, isCompanyPhone } = require('../src/config/company-contact.js');
@@ -118,6 +119,10 @@ module.exports = async function handler(req, res) {
       if (rp.found) {   // 첫 응답이 유실된 같은 요청: 모델을 다시 부르지 않고 그 요청이 저장한 회차의 결과를 돌려줌
         const saved = rp.quote ? { quote: rp.quote, info: rp.info } : cur.data.rev === rp.rev ? cur.data : null;   // 보드가 그 회차 견적을 주면 그것, 아니면 최신이 그 회차일 때만
         const snap = saved ? publicView(saved.quote || {}, saved.info, { gate: 'open' }) : null;
+        // 첫 응답이 유실되면 접수 답 행(meta.case)을 남기지 못했을 수 있음(QA 저장 실패 ii, 477bf4c4) → 재전송 응답에서 답 행 1줄.
+        // rk를 접수 키로 고정해 재전송을 여러 번 받아도 보드가 한 번만 넣음(이관 대조 B9 기준 행)
+        if (rp.rev) await logChat({ sessionId: turn.sid, page: req.body.page, reply: REPLAY_REPLY, meta: { case: { client_key: turn.clientKey, rev: rp.rev, replay: true } },
+          rk: createHash('sha256').update('replay:' + turn.clientKey).digest('hex').slice(0, 16) }).catch(() => {});
         return res.status(200).json({ ok: true, replay: true, reply: REPLAY_REPLY, status: REPLAY_STATUS[rp.result] || 'noop', rev: rp.rev,
           quote_status: saved ? (saved.quote && saved.quote.quote_status) ?? null : null, notice_state: rp.notice_state || 'unknown',
           ...(snap ? { snapshot: snap, contact_masked: snap.contact_masked } : {}), ...(cur.data.rev !== rp.rev ? { latest_rev: cur.data.rev } : {}) });
