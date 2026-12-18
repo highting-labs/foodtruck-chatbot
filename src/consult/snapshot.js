@@ -203,9 +203,12 @@ function buildInfo(input = {}) {
       start: clean(event?.start) || null, end: clean(event?.end) || null,
       region: clean(event?.region), region_label: clean(event?.region_label),
       loc: clean(event?.loc), address: clean(event?.address),
+      // 간편견적 6탭(12-18): 행사 유형·인원 — 값이 있을 때만 칸을 둠(옛 회차의 지문·스냅샷이 그대로 같게)
+      ...(clean(event?.kind) ? { kind: clean(event.kind) } : {}), ...(clean(event?.people) ? { people: clean(event.people) } : {}),
     },
     power: { elec: powerValue(power?.elec), gas: powerValue(power?.gas) },
-    request: { inquiry: clean(request?.inquiry), offMenu: clean(request?.offMenu), note: clean(request?.note) },
+    request: { inquiry: clean(request?.inquiry), offMenu: clean(request?.offMenu), note: clean(request?.note),
+      ...(clean(request?.budget) ? { budget: clean(request.budget) } : {}) },
   };
 }
 

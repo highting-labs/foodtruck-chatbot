@@ -89,7 +89,7 @@ function readQuickInput(raw, data, now = Date.now()) {
     if (!int(v, 0, max)) add(`options.${key}`);
     normalizedOptions[key] = v;
   }
-  for (const [key, max] of Object.entries({ inquiry: 1000, offMenu: 500, note: 1000 })) {
+  for (const [key, max] of Object.entries({ inquiry: 1000, offMenu: 500, note: 1000, budget: 40 })) {
     normalizedRequest[key] = sized(request?.[key], max, `request.${key}`);
   }
 
@@ -146,8 +146,11 @@ function readQuickInput(raw, data, now = Date.now()) {
     const priced = row && ['ok', 'renamed', 'legacy_matched', 'below_min'].includes(status) && Number.isFinite(row.price) && row.price >= 0;
     picks.push({ line, row, priced, choices });
   }
-  const input = { items, event: { date, start, end, region, loc, address }, power: normalizedPower, options: normalizedOptions,
-    request: normalizedRequest, people: maskFreeText(sized(raw.people, 80, 'people')), from: text(raw.from) || 'direct' };
+  // 간편견적 6탭(12-18): 행사 유형·인원(예상·정확)은 event에. 옛 형식 최상위 people도 받음
+  const kind = maskFreeText(sized(event?.kind, 30, 'event.kind'));
+  const people = maskFreeText(sized(event?.people ?? raw.people, 80, event?.people != null ? 'event.people' : 'people'));
+  const input = { items, event: { date, start, end, region, loc, address, kind, people }, power: normalizedPower, options: normalizedOptions,
+    request: normalizedRequest, people, from: text(raw.from) || 'direct' };
   if (!['basket', 'case', 'coffee', 'snack', 'set', 'direct'].includes(input.from)) add('from');
   return { fields, input, regionLabel, picks };
 }
