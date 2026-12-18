@@ -574,12 +574,17 @@ test('X-P1b·P2-1·P2-2: 봉인된 300잔이 있는데 모델이 옛 200잔으�
   off();
 });
 
-test('X-P1c: 비교 봉인 상태에서 진행 버튼(proceed:true)과 진행 의도로 안 읽히는 글 → 옛 200잔 접수 없음, 300잔으로 접수', async () => {
+test('X-P1c(5차 F1 기준 반영): 비교 봉인 상태의 진행 버튼(proceed:true) — 단순 진행 글이면 300잔 접수, 단순 진행이 아닌 글("그걸로요")이면 옛 200잔도 봉인 재계산도 접수 없이 확인 질문', async () => {
   on();
   const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
   const ask = await cmpAsk(board, '300잔이면 얼마예요?');
-  await run({ board, headers: H, body: goTurn(ask, '그걸로요', { proceed: true }), script: [tool('submit_lead', {}), text('전달했어요.')] });
+  await run({ board, headers: H, body: goTurn(ask, '진행할게요', { proceed: true }), script: [tool('submit_lead', {}), text('전달했어요.')] });
   assert.deepEqual(board.submits.map(qtyOf), [300]);
+  const b2 = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask2 = await cmpAsk(b2, '300잔이면 얼마예요?');
+  const r2 = await run({ board: b2, headers: H, body: goTurn(ask2, '그걸로요', { proceed: true }), script: [tool('submit_lead', {}), text('전달했어요.')] });
+  assert.equal(b2.submits.length, 0);
+  assert.match(r2.body.reply || '', /메뉴와 수량을 한 번 더/);
   off();
 });
 
@@ -593,5 +598,31 @@ test('X-P2-3: 비교 접수가 503으로 실패한 턴의 대화 기록 답 행�
   const rows = board.logs.flatMap((l) => l.p_rows || []).filter((r) => r.role === 'assistant');
   assert.ok(rows.length >= 1, '답 행은 남음');
   assert.ok(rows.every((r) => !/전달했어요|원/.test(r.content) && /접수되지 않았어요/.test(r.content)), JSON.stringify(rows.map((r) => r.content)));
+  off();
+});
+
+// ── 재검수 5차(12-18) F1: 비교 대기 중 "조건 변경 + 진행"은 봉인된 옛 조건으로 서버가 접수하지 않음 ──
+test('F1(a): 봉인 300잔 상태에서 "장소는 수원으로 해서 진행해 주세요" + 모델 계산 없이 submit_lead만 → 봉인 재계산 접수 0건, 확인 질문', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  const go = await run({ board, headers: H, body: goTurn(ask, '장소는 수원으로 해서 진행해 주세요'), script: [tool('submit_lead', {}), text('전달했어요.')] });
+  assert.equal(board.submits.length, 0, JSON.stringify(board.submits.map(qtyOf)));
+  assert.match(go.body.reply || '', /메뉴와 수량을 한 번 더/);
+  off();
+});
+
+test('F1(b)·(c): 같은 문장에 모델이 수원으로 계산하면 그 계산으로 접수 1건, "네 진행해 주세요"는 봉인 300잔 접수 1건', async () => {
+  on();
+  const b1 = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const a1 = await cmpAsk(b1, '300잔이면 얼마예요?');
+  await run({ board: b1, headers: H, body: goTurn(a1, '장소는 수원으로 해서 진행해 주세요'),
+    script: [tool('calculate_quote', { ...PREV_INPUT, region: '수원시', items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] }), tool('submit_lead', {}), text('전달했어요.')] });
+  assert.deepEqual(b1.submits.map(qtyOf), [300]);
+  assert.equal(b1.submits[0].p_quote.calc_input.region, '수원시', '봉인된 강남이 아닌 손님이 말한 수원 계산으로 접수');
+  const b2 = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const a2 = await cmpAsk(b2, '300잔이면 얼마예요?');
+  await run({ board: b2, headers: H, body: goTurn(a2, '네 진행해 주세요'), script: [text('전달했어요.')] });
+  assert.deepEqual(b2.submits.map(qtyOf), [300]);
   off();
 });
