@@ -30,9 +30,10 @@ function caseMoneyReply(english, store = turnStore()) {
   const out = store && store.out;
   if (!out || !out.ok) return null;
   const mismatch = out.quote && out.quote.verify_state === 'mismatch';
-  if (!out.repriced && !mismatch) return null;
+  if (!out.repriced && !mismatch && !store.fixedReply) return null;
   const lang = english ? 'en' : 'ko';
   const base = (CASE_REPLY[out.status] || CASE_REPLY.noop)[lang];
+  if (!out.repriced && !mismatch) return base;   // 비교 견적으로 접수한 턴: 서버 문장만(교차 검수 P2-1)
   if (mismatch) return english ? `${base} The amount will be confirmed and shared by our staff.` : `${base} 금액은 담당자가 확인해 안내해 드릴게요.`;
   return english ? `The menu prices were just updated, so we re-calculated with the latest prices. ${base} Please check the amounts in the quote card.`
     : `메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산했어요. ${base} 금액은 견적 카드에서 확인해 주세요.`;

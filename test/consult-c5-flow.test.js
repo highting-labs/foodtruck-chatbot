@@ -540,3 +540,58 @@ test('R2(독립 재검수 4차): 비교 대기 턴의 모델 안내에 "이전 �
   assert.match(caseNoteText(cur, false, true), /비교.*확인 대기.*다시 계산하거나 접수하지 말고/);
   assert.doesNotMatch(caseNoteText(cur, false), /확인 대기/);
 });
+
+// ── 교차 검수(12-18, Codex 대신) P1-a·b·c, P2-1·2·3 ──
+const qtyOf = (a) => a.p_quote.lines.find((l) => /베이직/.test(l.name)).qty;
+const cmpAsk = async (board, said) => run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: said }] }),
+  script: [tool('calculate_quote', { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] }), text('300잔이면 이렇게 돼요. 이대로 할까요?')] });
+const goTurn = (ask, said, extra = {}) => turn({ expected_rev: 1, state: ask.body.state, ...extra,
+  messages: [{ role: 'user', content: '300잔이면요?' }, { role: 'assistant', content: ask.body.reply }, { role: 'user', content: said }] });
+
+test('X-P1a: "300잔이면요?"(견적 문의 표현 아님)로 계산만 한 턴도 비교 봉인 → "네 진행해 주세요"는 200잔 선접수 0건, 300잔 접수 1건', async () => {
+  on();
+  for (const q of ['300잔이면요?', '300잔으로 하면 어떻게 돼요?']) {
+    const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const ask = await cmpAsk(board, q);
+    assert.equal(board.submits.length, 0);
+    await run({ board, headers: H, body: goTurn(ask, '네 진행해 주세요'), script: [text('진행 요청을 전달했어요.')] });
+    assert.deepEqual(board.submits.map(qtyOf), [300], q);
+  }
+  off();
+});
+
+test('X-P1b·P2-1·P2-2: 봉인된 300잔이 있는데 모델이 옛 200잔으로 계산·접수해도 300잔으로 접수, 답은 서버 문장, 모델 접수 입력(메모) 유지', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  const go = await run({ board, headers: H, body: goTurn(ask, '이대로 진행해 주세요'),
+    script: [tool('calculate_quote', PREV_INPUT), tool('submit_lead', { note: '[시험] 주차 안내 필요' }), text('200잔 1,000,000원으로 진행 요청을 전달했어요.')] });
+  assert.equal(go.status, 200, JSON.stringify(go.body));
+  assert.deepEqual(board.submits.map(qtyOf), [300]);
+  assert.doesNotMatch(go.body.reply, /200잔|1,000,000/);
+  assert.match(go.body.reply, /접수했어요/);
+  assert.match(JSON.stringify(board.submits[0].p_info || {}), /주차 안내/, '모델이 넣은 메모가 비교 접수에도 들어감');
+  off();
+});
+
+test('X-P1c: 비교 봉인 상태에서 진행 버튼(proceed:true)과 진행 의도로 안 읽히는 글 → 옛 200잔 접수 없음, 300잔으로 접수', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  await run({ board, headers: H, body: goTurn(ask, '그걸로요', { proceed: true }), script: [tool('submit_lead', {}), text('전달했어요.')] });
+  assert.deepEqual(board.submits.map(qtyOf), [300]);
+  off();
+});
+
+test('X-P2-3: 비교 접수가 503으로 실패한 턴의 대화 기록 답 행은 실패 문장(완료 문구·손님이 못 본 금액 없음)', async () => {
+  on();
+  const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const ask = await cmpAsk(board, '300잔이면 얼마예요?');
+  board.submitError = { error: 'whatever' }; board.logs.length = 0;
+  const go = await run({ board, headers: H, body: goTurn(ask, '이대로 진행해 주세요'), script: [text('진행 요청을 담당자에게 전달했어요.')] });
+  assert.equal(go.status, 503);
+  const rows = board.logs.flatMap((l) => l.p_rows || []).filter((r) => r.role === 'assistant');
+  assert.ok(rows.length >= 1, '답 행은 남음');
+  assert.ok(rows.every((r) => !/전달했어요|원/.test(r.content) && /접수되지 않았어요/.test(r.content)), JSON.stringify(rows.map((r) => r.content)));
+  off();
+});
