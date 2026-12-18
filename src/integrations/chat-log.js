@@ -40,7 +40,8 @@ async function logChat({ sessionId, page, userText, reply, meta, rk: fixedRk }) 
   if (st) {
     const swapped = reply && caseMoneyReply(!/[가-힣]/.test(String(reply)), st);   // 독립 재검수 N2: 어느 경로의 기록이든 손님이 본 서버 문장과 같게
     if (swapped) reply = swapped;
-    if (st.out && st.out.error && reply) reply = '(이번 요청은 접수되지 않았어요 — 손님 화면에는 오류 안내가 나갔어요)';   // 손님이 보지 못한 답·금액을 기록에 남기지 않음(교차 검수 P2-3)
+    if (st.out && st.out.error && reply) reply = '(이번 요청은 접수되지 않았어요 — 손님 화면에는 오류 안내가 나갔어요)';
+    if (st.out && st.out.error && meta) { const { tools, card, cards, quote, ...rest } = meta; meta = { ...rest, case_error: st.out.error.code || 'error' }; }   // 미확정 금액(도구 결과·카드)은 남기지 않음(Codex C6)   // 손님이 보지 못한 답·금액을 기록에 남기지 않음(교차 검수 P2-3)
     userText = userText && maskFreeText(String(userText)); reply = reply && maskFreeText(String(reply));
     if (st.out && st.out.ok && !st.out.replay) userText = '';   // 이번 턴 손님 글은 보드 접수(p_logs)가 이미 넣음 — 두 번 남기지 않음
     // 이번 턴에 보드 접수가 확정됐으면 어느 경로(일반·문의·다회·최소미달·대체 답)의 기록이든 답 행에 접수 키·회차 → 보드 이관 대조(B9)가 revision.client_key로 짝 지음

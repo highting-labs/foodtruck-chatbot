@@ -159,7 +159,10 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
     if (!contact || !(contact.phone || contact.email) || (turn.state !== 'active' && !turn.consent)) return { need: 'contact' };
 
     const userTexts = (messages || []).filter((m) => m && m.role === 'user').map((m) => String(m.content || ''));
-    const info = chatInfo(input, contact, previous && previous.info);
+    // 행사 지역·날짜·시간은 이번 턴 마지막 유효 계산을 따름(견적과 행사 정보가 어긋나지 않게, Codex C5)
+    const ci = ([...(calcs || [])].reverse().find((c) => c && c.status === 'ok') || {})._input || null;
+    const info = chatInfo(ci ? { ...input, region: ci.region || input.region, eventDate: ci.eventDate || input.eventDate,
+      ...(ci.startTime && ci.endTime ? { serveTime: `${ci.startTime}~${ci.endTime}` } : {}) } : input, contact, previous && previous.info);
     const lastUser = [...(messages || [])].reverse().find((m) => m && m.role === 'user');
     const proceed = turn.proceed || proceedIntent(lastUser ? String(lastUser.content) : '');
     let quote, d, repriced = false;
@@ -215,7 +218,7 @@ const stem = (n) => String(n || '').replace(/\(.*$/, '').replace(/세트$/, '').
 // 진행 요청 화이트리스트(독립 재검수 N1, 12-18): 진행 문구와 허용 군말을 지운 나머지가 비어 있을 때만 "단순 진행" → 서버 선접수.
 // 그 밖(지역·시간·음료·수량·메뉴·비교 선택 등 무엇이든 덧붙은 말)은 모두 모델 경로(위·앞·방금 견적은 비교 선택이라 군말 아님, 독립 재검수 N6) — 블랙리스트는 "수원으로 해서 진행" 같은 변경을 놓쳤음
 const PROCEED_WORDS = /(?:진행|예약)\s*(?:을|를)?\s*(?:해\s*(?:주세요|주십시오|주시겠어요|주실\s*수\s*있을까요|줘요|줘)|부탁\s*(?:드립니다|드려요|드릴게요|해요|합니다)?|할게요|할게|하겠습니다|하겠어요|합시다|해요|하죠)|please\s+proceed|go\s+ahead(?:\s+with\s+(?:it|this|that))?/gi;
-const PROCEED_FILLER = /(?:이|지금|현재|말씀드린)\s*(?:견적|내용|조건)\s*(?:으로|대로|그대로)?|그대로|이대로|이걸로|이것으로|이거로|네|넵|예|좋아요|좋습니다|좋네요|그럼|그러면|감사합니다|고맙습니다|부탁드려요|부탁드립니다|\b(?:ok(?:ay)?|yes|sure|thanks?|thank\s+you|please)\b/gi;
+const PROCEED_FILLER = /(?:이|지금|현재)\s*(?:견적|내용|조건)\s*(?:으로|대로|그대로)?|그대로|이대로|이걸로|이것으로|이거로|네|넵|예|좋아요|좋습니다|좋네요|그럼|그러면|감사합니다|고맙습니다|부탁드려요|부탁드립니다|\b(?:ok(?:ay)?|yes|sure|thanks?|thank\s+you|please)\b/gi;
 const simpleProceed = (text) => String(text || '').replace(PROCEED_WORDS, ' ').replace(PROCEED_FILLER, ' ').replace(/[\s.,!?~…·ㅎㅋ^]+/g, '') === '';
 // 이전 이름 유지(api/chat.js 호출부): 단순 진행이 아니면 변경·선택이 섞였다고 봄
 function changeInProceed(text) { return !simpleProceed(text); }
@@ -247,6 +250,7 @@ function leadShape(out) {
 function coordinator(store) {
   return async (input, ctx = {}) => {
     if (store.out && (store.out.ok || store.out.error)) return leadShape(store.out);
+    if (store.guard && store.guard(ctx)) return { status: 'not_sent', fields: null, skippedQuestion: true };   // 관문(api/chat.js, Codex C2)
     if (store.pending) return leadShape(await store.pending);   // 같은 턴에 동시에 들어온 두 번째 호출은 진행 중인 접수를 같이 기다림(보드 접수 1회)
     const calcs = Array.isArray(ctx.calcs) && ctx.calcs.length ? ctx.calcs : store.calcs;
     store.pending = submitChatCase({ turn: store.turn, input, calcs, menuData: store.menuData, messages: store.messages })
