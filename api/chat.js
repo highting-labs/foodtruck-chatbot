@@ -48,7 +48,7 @@ const { runTurn } = require('../src/consult/chat-context.js');   // 견적 통�
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
 const { resumeCheck, caseCurrent, caseReplay } = require('../src/consult/board-rpc.js');
-const { coordinator, caseFields, caseNoteText, changeInProceed } = require('../src/consult/chat-submit.js');
+const { coordinator, caseFields, caseNoteText, changeInProceed, simpleProceed } = require('../src/consult/chat-submit.js');
 const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛 경로)
 // 답 글의 전화번호는 끝 4자리만(가린 연락처 칸과 같은 모양), 그 밖 연락처 형식(이메일 등)은 [연락처 가림]
 const maskReply = (t) => maskFreeText(t.replace(/(?<!\d)0\d{1,2}[-.\s]?\d{3,4}[-.\s]?(\d{4})(?!\d)/g, '***-****-$1'));
@@ -360,6 +360,16 @@ async function mainTurn(req, res, turn, store) {
         }
       }
       cmpDone = true;
+      // 서버가 봉인 견적을 다시 계산해 접수하는 건 손님 말이 단순 진행일 때만(진행 버튼은 글이 비었거나 단순 진행) —
+      // "장소는 수원으로 해서 진행해 주세요"처럼 조건이 덧붙었는데 모델이 계산을 건너뛰면 옛 조건으로 접수하지 않고 확인 질문(재검수 5차 F1)
+      { let said = String((lastUser && lastUser.content) || '');
+        // 구성 후보 여럿을 비교했으면 고르는 이름("간편세트로")은 빼고 나머지가 단순 진행인지 봄
+        if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) for (const inp of cmpOpen.input.multi) for (const it of inp.items || []) {
+          const k = String(it.name || '').split('(')[0].trim().replace(/세트$/, '');
+          if (k.length >= 2) said = said.split(k).join(' ');
+        }
+        if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) said = said.replace(/세트\s*(?:으로|로)?|(?:으로|로)\s*(?=진행|예약)/g, ' ');
+        if (!simpleProceed(said) && !(turn && turn.proceed && !said.trim())) { cmpHold = true; return; } }
       let chosen = cmpOpen.input;
       if (chosen && Array.isArray(chosen.multi)) {
         // 비교한 후보 가운데 손님 진행 말에 이름이 나온 구성 하나만(둘 다·하나도 없으면 전달하지 않고 확인 질문)

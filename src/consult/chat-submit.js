@@ -266,4 +266,4 @@ function caseFields(out) {
   return {};
 }
 
-module.exports = { deps, calcInputOf, changeInProceed, caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
+module.exports = { deps, calcInputOf, simpleProceed, changeInProceed, caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
