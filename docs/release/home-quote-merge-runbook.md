@@ -7,8 +7,8 @@
 | 항목 | 값 |
 |---|---|
 | 최종 통합 PR | `feat/home-quote-m1-integration` → `dev` |
-| 고정 SHA | **챗봇 코드 `538205b`** — 이 런북 갱신 커밋이 PR 머리(문서만). 머리가 PR 본문의 고정 SHA가 아니면 병합하지 않는다 |
-| 세 저장소 공동 확정(12-17) | 보드 #295 `afa4345` · 챗봇 #347 `538205b`(+ 문서 머리) · 홈페이지 #173 `2589ac8`, #174 `66c418e`(#148 위) |
+| 고정 SHA | **챗봇 코드 `6772b25`**(GPT 재검수 P1-01~03 반영) — 그 뒤 런북 갱신 커밋만 PR 머리(문서만). 머리가 PR 본문의 고정 SHA가 아니면 병합하지 않는다 |
+| 세 저장소 공동 확정 | 12-18 재확정 대기(보드 P1-04 수정 뒤): 보드 #295 · 챗봇 #347 `6772b25` · 홈페이지 #173 `fbb3617`, **#176** `b90ccf7`(독립, #148 없음 — 옛 #174는 닫힘). 12-17 값(afa4345·538205b·2589ac8·66c418e)은 폐기 |
 | 포함 PR(검수 이력) | #339 C1 · #340 C3 · #341 C6 · #342 C2 · #343 C7 · #344 C4 · #345 C8 · #346 C5 — 통합 PR이 병합되면 GitHub가 각 PR을 병합됨으로 표시한다(head 커밋이 dev에 포함됨) |
 | 제외 | #278(GPT 담당, 수정 금지), #312(공통 메뉴 계약, 출시 뒤 결정) |
 | 충돌 | 통합 브랜치는 `origin/dev`(= main 8031cc8 내용)를 포함한다. 충돌 없음 |
@@ -42,8 +42,8 @@
 | `OPS_ALERT` · `SMS_RELAY_*` · `SOLAPI_*` | 있음 | **바꾸지 않음** | 문자 경로·Lightsail 중계 유지 |
 
 ## 4. 운영 DB(보드 Supabase) — 보드 세션 확정 순서(보드 통합 PR #295)
-보드가 가장 먼저 적용한다. 되돌리기는 각 `*_down.sql`을 역순으로(시험 DB에서 거래 안 실행·롤백 확인, 기존 표 유지).
-1. `chat_case_v1` → fix1 ~ fix7 (fix6: site_menus 뷰 원복 검사·`site_menus_read`·서비스 87·88 / fix7: 메뉴·가격 판 `site_menus_version()`·`site_menus_read` version 칸·접수 reprice·verify_state 응답, GPT 최종 P1-1·P1-3)
+보드가 가장 먼저 적용한다. 되돌리기는 6장(최초 설치 실패와 운영 롤백 구분)과 보드 `docs/chat-case-m1-release.md` 2장·7장.
+1. `chat_case_v1` → fix1 ~ fix8 (fix6: site_menus 뷰 원복 검사·`site_menus_read`·서비스 87·88 / fix7: 메뉴·가격 판 `site_menus_version()`·`site_menus_read` version 칸·접수 reprice·verify_state 응답, GPT 최종 P1-1·P1-3 / fix8: 가격 미정만 있는 견적은 unverified(금액 불일치로 판정하지 않음))
 2. `outbox_v1` → fix1
 3. **챗봇** `docs/integrations/ops-alerts-outbox-stale.sql` (되돌리기 `ops-alerts-outbox-stale.rollback.sql`, 해당 행이 있으면 멈춤)
 4. `outbox_stale_v1`
@@ -58,7 +58,7 @@
 1. 보드 운영 DB 마이그레이션(4장 1~9) — 보드 세션 `docs/chat-case-m1-release.md`
 2. 보드 #295 병합(`feat/chat-case-m1-integration` → main) — 병합 즉시 보드 Vercel 운영 자동 배포. 새 화면은 `chatcase_v2` 스위치(기본 꺼짐) 뒤라 직원 화면 그대로. 되돌리기는 Vercel Instant Rollback
 3. 챗봇 #347 → dev → main(운영 자동 배포, 스위치 꺼짐 — 기존 동작 유지)
-4. 홈페이지 #148 → #173 → #174 → dev → main(카페24 자동 반영, `quote_mode` 기본 board라 화면 그대로)
+4. 홈페이지 #173 → #176 → dev → main(카페24 자동 반영, `quote_mode` 기본 board라 화면 그대로). #176은 #148 없이 독립(옛 #174 대체·닫힘)
 5. 운영 스위치 켜기(별도 승인): 챗봇 `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS=https://foodtruckhouse.com` → 홈페이지 `quote_mode` 전환
 - 되돌리기(서비스 전환 뒤 운영): 홈페이지 `quote_mode=board`(즉시) → 챗봇 `HOME_QUOTE_V2` 제거(밀린 문자 회수만 남길 때 `HOME_QUOTE_OUTBOX=on`) → 코드 롤백(6장) → DB는 **표를 지우지 않음**: 보드 `db/chat_case_rollback_v1.sql`(발송 멈춤 `chat_case_outbox_stop` → 역동기화). 운영 상담이 있으면 파괴적 `*_down.sql`은 첫 블록에서 멈춤(보드 P1-4)
 - 운영에서 홈페이지는 브라우저가 챗봇을 직접 부름(CORS). 홈페이지 중계(fth-api.php)는 미리보기·E2E 전용이라 운영에서는 꺼 둠
@@ -87,12 +87,11 @@ gh pr merge <릴리스PR> -R highting-labs/foodtruck-chatbot --merge
 - git: `dev`·`main`은 머지 커밋으로만 들어가므로 `git revert -m 1 <머지커밋>` PR로 되돌릴 수 있다(force push 안 함).
 
 ## 7. 사용자 승인이 남은 항목(병합 지시와 별개)
-- **홈페이지 #174는 #148(GPT·Codex 담당) 위**: #148이 dev에 들어가야 #174 병합 가능. #148 CI는 12-10 실행이 실패 상태로 남아 있음(담당 세션 확인 필요)
+- 홈페이지 #148 의존 해소: #176이 #148 없이 #174를 대체(CI 통과, #174 닫음). #148은 이번 병합 대상 아님
 - **병합 = 운영 배포(분리 안 됨)**: 보드 #295 main 병합과 챗봇 dev→main 병합은 즉시 운영 자동 배포(2-1). 분리하려면 2-1의 (가)·(나) 중 선택 승인
 - 홈페이지 저장소 변수 `DEPLOY_ON_PUSH=false` 설정(병합·배포 분리)
 - 운영 스위치 켜기: `HOME_QUOTE_V2=1`·`HOME_QUOTE_ORIGINS` 운영 환경변수 추가와 재배포
 - 운영 보드 DB 마이그레이션 실행(보드 세션 순서)
-- 홈페이지 E2E용 미리보기 보호 우회 값 사용(홈페이지 시험 서버에만)
 - 보드 `quote_menus.pick_count` 채우기
 - 홈페이지 운영 설정 `quote_mode`·HSTS·엑셀 양식 등(홈페이지 세션 목록)
 
@@ -101,7 +100,9 @@ gh pr merge <릴리스PR> -R highting-labs/foodtruck-chatbot --merge
 - 전체 회귀 시험 통과(모델 없이 모의 도구 호출 포함: 공통 접수, 재전송·stale·충돌, 동시 접수, 오류 응답, 동의, 문의·다회·최소미달 경로, 기록 중복·가림, meta.case)
 - 통합 미리보기(시험 DB) 연결 시험: 메뉴·미리보기·간편 접수·재전송·충돌·stale·변경·자격 폐기, 대화상담 모델 전 경로, 지연 경보·중복 방지
 - 실제 모델 R1~R10: 시험장 세션 결과(#346) + P1 재시험(538205b, 모델 1회, 보드 대조 통과)
+- GPT 최종(12-18) P1-1~5와 재검수 P1-01~03: 재현 시험이 수정 전 코드(ff1d612·ca6a060)에서 실패, 수정 뒤 통과. 시험 DB 실경로 가격 변경 재접수 양방향(3500↔3501) 통과
 - 홈페이지 → 챗봇 → 보드 E2E: M5 시나리오 1~10·12 통과, 11 일부(새로고침 복원·다른 탭·조용한 복구). 보드 대조(회차·client_key·outbox·meta.case·음료 7종) 일치
-- 오프라인 회귀 916/916(538205b), CI Node 22·24·26 통과
+- 오프라인 회귀 929/929(6772b25), CI Node 22·24·26 — 최종 SHA 확정 때 갱신
 - 미리보기 보호 우회 값: 시험 뒤 revoke 완료(같은 값 302 확인), 노출 0건
-- 미검증(최종 승인 때 결정): 홈페이지 X3(both 동시 접수 알림 중복)·X5(재전환 뒤 이어짐) 실연, X4 발송기 켠 끝에서 끝까지 — 실제 문자 금지·우회 값 폐기로 미실시
+- X3·X4·X5와 간편 저장 실패 (i)(ii): 홈페이지 격리 컨테이너(인터넷 없음, 모의 문자 수신기)에서 통과 — 문자 중복 0, 실제 발송 0. X4 단계는 6장 운영 롤백 절차와 대조(보드)
+- 대화상담 저장 실패 (i)(ii): QA 환경에서 진행 — 결과로 갱신
