@@ -380,7 +380,7 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
   <!-- 탭 -->
   <nav class="tabs">
     <button class="tab active" id="tab-simple" type="button" onclick="switchTab('simple')">간편 견적<span class="desc">메뉴 고르면 바로</span></button>
-    <button class="tab" id="tab-chat" type="button" onclick="switchTab('chat')">대화 상담<span class="desc">자세히 물어보기</span></button>
+    <button class="tab" id="tab-chat" type="button" onclick="switchTab('chat')">AI 상담<span class="desc">자세히 물어보기</span></button>
   </nav>
 
   <!-- ===== 뷰1: 선택형(간편견적) ===== -->
@@ -519,7 +519,7 @@ select:focus,input:focus,.body textarea:focus{outline:none;border-color:var(--bl
       </div>
 
       <button class="cta" id="calc">견적 확인하기</button>
-      <button type="button" class="tochat" onclick="switchTab('chat')">찾는 메뉴가 없거나 더 궁금한 점이 있나요?<br><b>대화 상담으로 편하게 물어보기 →</b></button>
+      <button type="button" class="tochat" onclick="switchTab('chat')">찾는 메뉴가 없거나 더 궁금한 점이 있나요?<br><b>AI 상담으로 편하게 물어보기 →</b></button>
     </div>
 
     <div class="result" id="result" style="display:none"></div>
@@ -612,7 +612,7 @@ async function loadSiteMenu(){
     document.querySelectorAll('.mrow .msel').forEach(sel=>{ const old=sel.dataset.name||''; sel.innerHTML=menuOptions(); if(old){ const i=MENU.findIndex(m=>m.n===old); if(i>=0) sel.value=String(i); } });
     fillFeeTexts(); if(typeof updTimePreview==='function') updTimePreview();
   }catch(e){
-    document.querySelectorAll('.mrow .msel').forEach(sel=>{ sel.innerHTML='<option value="">메뉴를 불러오지 못했어요 — 새로고침하거나 대화 상담·전화('+COMPANY_PHONE+')로 문의해 주세요</option>'; });
+    document.querySelectorAll('.mrow .msel').forEach(sel=>{ sel.innerHTML='<option value="">메뉴를 불러오지 못했어요 — 새로고침하거나 AI 상담·전화('+COMPANY_PHONE+')로 문의해 주세요</option>'; });
   }
 }
 
@@ -1005,7 +1005,7 @@ document.getElementById('calc').onclick=()=>{
   const oldRec = makeOldRec({ load: function(){ try { return localStorage.getItem('ftq_rec_old'); } catch (e) { return null; } }, save: function(v){ try { localStorage.setItem('ftq_rec_old', v); } catch (e) {} },
     post: function(b){ return fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b), keepalive: true }).then(function(r){ return r.json(); }); } });
 
-  const GREETING = '안녕하세요! 푸드트럭하우스 견적 도우미예요 🚚\n행사에 필요하신 메뉴나 인원, 지역을 알려주시면 정확한 견적을 안내해 드릴게요.\n\n※ 상담 내용은 담당자 확인을 위해 1년간 보관돼요.';
+  const GREETING = '안녕하세요! 푸드트럭하우스 AI 견적 도우미예요 🚚\n행사에 필요하신 메뉴나 인원, 지역을 알려주시면 정확한 견적을 안내해 드릴게요.\n\n※ 상담 내용은 담당자 확인을 위해 1년간 보관돼요.';
   const QUICK = [
     { label: '견적 받아보고 싶어요' },
     { label: '메뉴가 궁금해요' },

@@ -117,7 +117,7 @@ function buildNotice(o = {}) {
   const itemLines = m ? [`메뉴: ${one(m.menu) || CHECK}`, `장소 수: ${Number.isSafeInteger(m.sites) && m.sites > 0 ? m.sites + '곳' : CHECK}`,
     `수량: ${Number.isSafeInteger(m.perSite) && m.perSite > 0 ? '장소당 ' + m.perSite + (m.unit === '인분' ? '인분' : m.unit === '잔' ? '잔' : one(m.unit)) : CHECK}`] : menuLines(o.items);
   const time = safeTime(o.time);
-  const from = o.source === 'quick' ? '간편 견적' : '챗봇 상담';
+  const from = o.source === 'quick' ? '간편 견적' : 'AI 상담';
   const text = [`[푸드트럭 ${from}]`, '', `${KIND[kind]}${KIND_TAIL}`, '', `날짜: ${d}`, `시간: ${time || CHECK}`, `지역: ${area}`,
     ...itemLines, ...(o.menuCheck ? ['※ 금액 확인 필요(화면 금액과 서버 계산이 다름)'] : []),
     // 실무 요청 089: 가스 사용 불가는 담당자 문자에도 표시(서버가 판정한 고정 문구만 — 손님 글은 넣지 않음)

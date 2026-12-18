@@ -81,7 +81,7 @@ test('같은 요청에서 첫 접수 뒤 실제 조건(날짜)을 정정하면 �
       tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', eventDate: '2026-12-24', menu: '베이직 200' }),
       tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', eventDate: '2026-12-26', isUpdate: true }), text('**합계 800,000원** (확정 전 예상 금액)')] });
   assert.equal(r.calls.sms.length, 1);
-  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);   // 신규 1건
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 AI 상담 신청\]/);   // 신규 1건
   assert.match(r.calls.sms[0], /날짜·시간: 2026-12-26/);
   assert.doesNotMatch(r.calls.sms[0], /2026-12-24/);
   const lead = r.meta.tools.filter((t) => t.name === 'submit_lead');
@@ -128,7 +128,7 @@ test('테스터 G18: 알림만 실패한 뒤 같은 말을 다시 보내고 모�
   const r = await run({ messages: [U(G18), A(first.reply), U(G18)], state: first.body.state,
     script: [G18_CALC, tool('submit_lead', Object.assign({}, G18_LEAD, { isUpdate: true })), text('**합계 800,000원** (확정 전 예상 금액)')] });
   assert.equal(r.calls.sms.length, 1);
-  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);   // 담당자는 아직 이 손님을 모르므로 '추가 정보'가 아니라 신규
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 AI 상담 신청\]/);   // 담당자는 아직 이 손님을 모르므로 '추가 정보'가 아니라 신규
   assert.ok(!r.meta.tools.some((t) => t.resent || t.duplicate));
   assert.match(r.reply, /담당자에게 전달됐어요$/);
   assert.ok(r.body.state.snap);
@@ -150,7 +150,7 @@ test('테스터 G18: 알림만 실패한 뒤 다른 말("접수됐나요?")에�
   const first = await g18First();
   const r = await run({ messages: [U(G18), A(first.reply), U('혹시 접수됐나요?')], state: first.body.state, script: [tool('submit_lead', G18_LEAD), text('네, 접수돼 있어요.')] });
   assert.equal(r.calls.sms.length, 1);
-  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 챗봇 상담 신청\]/);
+  assert.match(r.calls.sms[0], /^\[푸드트럭하우스 AI 상담 신청\]/);
 });
 
 test('정규화 상태 비교: 금액이 같아도 전기가 바뀌면 보내고, 성함만 새로 생겨도 보냄', async () => {

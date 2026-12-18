@@ -46,12 +46,12 @@ function mockFetch({ solapi, db }) {
 test('#264 알림 내용: 검증된 값만(날짜 형식·지역 목록 지명·서버 계산 메뉴), 손님 글은 넣지 않음', withEnv({}, () => {
   const n = buildNotice({ kind: 'change', eventDate: '2026-12-24', region: '서울 강남구 테헤란로 123 5층', items: [{ name: '간편세트(커피음료 4종)', servings: 300 }, { name: '츄러스(30cm)', servings: 100, unit: '인분' }],
     subtotal: 1090000, needsCheck: true, sessionId: 'aaaaaaaa-1111-2222-3333-444444444444', now: new Date('2026-12-08T07:05:00Z') });
-  assert.equal(n.text, '[푸드트럭 챗봇 상담]\n\n상담 변경 요청이 접수되었습니다.\n\n날짜: 12/24\n시간: 확인 필요\n지역: 서울\n메뉴·수량:\n- 간편세트(커피음료 4종): 300잔\n- 츄러스(30cm): 100인분\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '여러 메뉴는 메뉴마다 수량');
+  assert.equal(n.text, '[푸드트럭 AI 상담]\n\n상담 변경 요청이 접수되었습니다.\n\n날짜: 12/24\n시간: 확인 필요\n지역: 서울\n메뉴·수량:\n- 간편세트(커피음료 4종): 300잔\n- 츄러스(30cm): 100인분\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=aaaaaaaa-1111-2222-3333-444444444444', '여러 메뉴는 메뉴마다 수량');
   assert.match(n.eventKey, /^[0-9a-f]{40}$/);
   const leak = buildNotice({ kind: 'new', region: '홍길동 010-5555-0199 우리집 앞', eventDate: '홍길동 생일 다음날', items: [], subtotal: null, sessionId: 'x' });
   const all = JSON.stringify(leak);
   for (const pii of ['홍길동', '5555', '우리집', '생일']) assert.ok(!all.includes(pii), pii);
-  assert.equal(leak.text, '[푸드트럭 챗봇 상담]\n\n신규 상담이 접수되었습니다.\n\n날짜: 확인 필요\n시간: 확인 필요\n지역: 확인 필요\n메뉴: 확인 필요\n수량: 확인 필요\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=all');
+  assert.equal(leak.text, '[푸드트럭 AI 상담]\n\n신규 상담이 접수되었습니다.\n\n날짜: 확인 필요\n시간: 확인 필요\n지역: 확인 필요\n메뉴: 확인 필요\n수량: 확인 필요\n\n보드 상담 바로가기\nhttps://board.test/index.html?chat=all');
   // 12-09: 어디서 온 상담인지(챗봇 상담·간편 견적)와 배식 시간 — 시간은 "HH:MM~HH:MM" 모양일 때만, 그 밖(미정·손님 글)은 생략
   const quick = buildNotice({ kind: 'new', eventDate: '2026-12-24', time: '11:00 ~ 14:00', region: '강남구', items: [], source: 'quick', sessionId: 'x' });
   assert.equal(quick.text.split('\n').slice(0, 7).join('\n'), '[푸드트럭 간편 견적]\n\n신규 상담이 접수되었습니다.\n\n날짜: 12/24\n시간: 11:00~14:00\n지역: 강남');
