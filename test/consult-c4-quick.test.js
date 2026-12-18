@@ -514,3 +514,43 @@ test('판 일치(홈페이지 격리 X3): /api/menus version = 미리보기·접
   const other = await call(submit, body({ client_key: 'test-key-0009', expected_rev: 1, contact_mode: 'keep', consent: undefined, menu_version: 'old-version', input: input({ request: { note: '변경' } }) }));
   assert.equal(other.body.price_changed, true);
 });
+
+test('간편견적 6탭(12-18): 행사 유형·인원·예산이 보드 상담 정보로, 바꾸면 변경 회차, 옛 형식(최상위 people)·빈 값은 칸 없음', async () => {
+  const b = body();
+  b.input.event = { ...b.input.event, kind: '기업 행사', people: `예상 200명 / 정확 180명 ${FREE_PHONE}` };
+  b.input.request = { budget: '200~300만원' };
+  const r = await call(submit, b);
+  assert.equal(r.body.status, 'created');
+  const [a] = board.submissions();
+  assert.equal(a.p_info.event.kind, '기업 행사');
+  assert.match(a.p_info.event.people, /^예상 200명 \/ 정확 180명/);
+  assert.doesNotMatch(a.p_info.event.people, /010-0000-01/, '인원 칸 자유 글의 전화번호는 가림');
+  assert.equal(a.p_info.request.budget, '200~300만원');
+  assert.equal(r.body.snapshot.event.kind, '기업 행사');
+  assert.equal(r.body.snapshot.request.budget, '200~300만원');
+  // 예산만 바꿔도 변경 회차(담당자가 알아야 함)
+  const next = { ...b, client_key: 'test-key-0002', expected_rev: 1, contact_mode: 'keep', consent: undefined,
+    input: { ...b.input, request: { budget: '300~500만원' } } };
+  delete next.input.contact;
+  const ch = await call(submit, next);
+  assert.equal(ch.body.status, 'changed', JSON.stringify(ch.body));
+  // 길이 초과는 400
+  const long = body({ client_key: 'test-key-0009' });
+  long.input.event = { ...long.input.event, kind: 'x'.repeat(31) };
+  long.input.request = { budget: 'y'.repeat(41) };
+  const bad = await call(submit, long);
+  assert.equal(bad.status, 400);
+  assert.deepEqual(bad.body.fields.map((f) => f.field).sort(), ['event.kind', 'request.budget']);
+});
+
+test('간편견적 6탭: 새 칸이 없는 옛 형식 접수는 상담 정보·지문이 예전과 같음(최상위 people은 event.people로)', async () => {
+  const b = body({ input: input({ contact: { name: '시험 담당', phone: PHONE }, people: '약 100명' }) });
+  assert.equal((await call(submit, b)).body.status, 'created');
+  const [a] = board.submissions();
+  assert.equal(a.p_info.event.people, '약 100명');
+  assert.ok(!('kind' in a.p_info.event) && !('budget' in a.p_info.request), '빈 값은 칸 없음');
+  const { buildInfo, semanticFp } = require('../src/consult/snapshot.js');
+  const old = { event: { date: '2027-01-01', start: '11:00', end: '14:00' }, request: { note: 'x' } };
+  assert.deepEqual(Object.keys(buildInfo(old).event).sort(), ['address', 'date', 'date_tbd', 'end', 'loc', 'region', 'region_label', 'start']);
+  assert.equal(semanticFp([], old), semanticFp([], { ...old, event: { ...old.event, kind: '' }, request: { ...old.request, budget: '  ' } }));
+});
