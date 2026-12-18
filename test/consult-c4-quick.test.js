@@ -503,3 +503,14 @@ test('보드 금액 판정(GPT 최종 P1-3): mismatch면 고객 응답에 금액
   assert.match(JSON.stringify(good.body.snapshot), /"subtotal"/);
   assert.doesNotMatch(sent[1].text, /견적 확인 필요/);
 });
+
+test('판 일치(홈페이지 격리 X3): /api/menus version = 미리보기·접수 menu_version — 그 값을 보낸 접수는 price_changed 없음', async () => {
+  const { menusView } = require('../src/consult/menus-view.js');
+  const v = menusView(data).version;
+  assert.equal(v, 'menu-v1');
+  const r = await call(submit, body({ menu_version: v }));
+  assert.equal(r.body.status, 'created');
+  assert.ok(!('price_changed' in r.body));
+  const other = await call(submit, body({ client_key: 'test-key-0009', expected_rev: 1, contact_mode: 'keep', consent: undefined, menu_version: 'old-version', input: input({ request: { note: '변경' } }) }));
+  assert.equal(other.body.price_changed, true);
+});

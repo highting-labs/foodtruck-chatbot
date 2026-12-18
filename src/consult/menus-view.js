@@ -4,7 +4,7 @@
 // - pick_count·choices·composition: 커피세트 음료 정책(src/consult/set-choices.js, 사용자 확정 12-17)
 //   커피세트에만 selection_mode: 'pick'(베이직 — pick_count 7 + choices) | 'fixed'(실속·간편) | 'all'(클래식). composition = 챗봇 확정 기본 구성 문구
 // - regions: 출장비 행 이름으로 만든 출장 지역 목록(금액 없음)
-// - version: 메뉴·가격 판(가격 자체는 내보내지 않고 바뀌었는지만 알림 — 제출 때 price_changed 판정에 씀)
+// - version: 메뉴·가격 판(보드 판이 있으면 그 값, 없으면 catalogVersion). 가격은 내보내지 않고 바뀌었는지만 알림 — 제출 때 price_changed 판정에 씀
 const { catalogVersion } = require('./catalog.js');
 const { pickCountOf, choicesOf, selectionMode } = require('./set-choices.js');
 
@@ -12,7 +12,8 @@ const EA = /\s*\(\s*\d+\s*ea\s*\)\s*$/i;
 const groupOf = (name) => { const g = String(name).replace(EA, '').trim(); return g !== name ? g : null; };
 
 // 판 계산은 snapshot과 같은 함수(src/consult/catalog.js) 하나 — GET menus → preview → submit 판이 어긋나지 않게(GPT #340)
-const menusVersion = (data) => catalogVersion(data);
+// 보드 판(site_menus_read version)이 있으면 그 값 — 견적 미리보기·접수 스냅샷 menu_version(quick-input·snapshot)과 같은 값이어야 price_changed가 맞음(홈페이지 격리 시험 X3 결함, 12-18)
+const menusVersion = (data) => (typeof data.version === 'string' && data.version ? data.version : catalogVersion(data));
 
 function menusView(data) {
   const menus = (data.menus || []).map((m) => {
