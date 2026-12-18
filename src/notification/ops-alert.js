@@ -9,10 +9,10 @@
 // 상태 두 가지를 따로 돌려줌: state = 문자 사업자 결과(accepted는 "사업자 접수"이지 수신 완료가 아님) / record = DB 결과 기록 성공('ok'|'fail')
 // 문자·DB·로그에 넣는 것: 장애 종류·경로 코드·사유 코드·보드 링크. 넣지 않는 것: 손님 이름·전화·대화·상담 id·오류 원문·인증 정보
 const { sendOne, relay } = require('./solapi.js');
-const { opsClaim, opsLeadFailClaim, opsSettle } = require('../integrations/notice-log.js');
+const { opsClaim, opsLeadFailClaim, opsOutboxStaleClaim, opsSettle } = require('../integrations/notice-log.js');
 const { textType } = require('./staff-notice.js');
 
-const KIND_LABEL = { error: '손님에게 오류 답', store: '상담 저장 실패', lead_fail: '직원 접수 문자 실패·불명' };
+const KIND_LABEL = { error: '손님에게 오류 답', store: '상담 저장 실패', lead_fail: '직원 접수 문자 실패·불명', outbox_stale: '접수 알림 처리 지연' };
 // 경로: 부르는 곳의 고정 문구 → 허용 코드(그 밖은 other). 문자에는 코드에 맞는 짧은 이름만
 const PLACE = {
   'AI 호출': 'ai_call', 'AI 호출(문의 유형)': 'ai_classify', '서버 예외': 'server_exception', '도구 반복 끝(답 없음)': 'tool_loop_end',
@@ -39,8 +39,9 @@ const opsTo = () => { const d = digits(process.env.OPS_ALERT_TO); return /^01\d{
 
 function opsText(kind, place, count) {
   const base = String(process.env.BOARD_URL || '').trim().replace(/\/+$/, '');
-  return [kind === 'lead_fail' ? `[챗봇 장애] ${KIND_LABEL.lead_fail} ${Number(count) || 0}건` : `[챗봇 장애] ${KIND_LABEL[kind]}`,
-    ...(kind === 'lead_fail' ? [] : [`경로: ${PLACE_LABEL[place] || PLACE_LABEL.other}`]),
+  const counted = kind === 'lead_fail' || kind === 'outbox_stale';
+  return [counted ? `[챗봇 장애] ${KIND_LABEL[kind]} ${Number(count) || 0}건` : `[챗봇 장애] ${KIND_LABEL[kind]}`,
+    ...(counted ? [] : [`경로: ${PLACE_LABEL[place] || PLACE_LABEL.other}`]),
     /^https:\/\//.test(base) ? `${base}/index.html?chat=all` : '보드 상담 목록 확인'].join('\n');
 }
 
@@ -121,4 +122,24 @@ async function leadFailDigest() {
   }
 }
 
-module.exports = { sendOps, leadFailDigest, opsText, placeCode, reasonCode, opsSendOn };
+// 정기 점검(Cron, C8): 처리 안 된 접수 알림(outbox — 10분 넘은 대기·리스 끝난 선점·보류) 경보. 집계·선점·1시간 1통은 보드 DB가 정함
+const nonNeg = (v) => Number.isSafeInteger(v) && v >= 0;
+async function outboxStaleAlert() {
+  try {
+    const c = await opsOutboxStaleClaim({ send: opsSendOn() });
+    if (c && c.ok && Array.isArray(c.data) && c.data.length === 0) return { ok: true, count: 0, state: 'none' };   // 합이 0이면 행 없음
+    const row = c && c.ok && Array.isArray(c.data) && c.data.length === 1 ? c.data[0] : null;
+    if (!row || typeof row.claimed !== 'boolean' || ![row.pending_old, row.claimed_old, row.held].every(nonNeg)) return { ok: false };
+    const count = row.pending_old + row.claimed_old + row.held;
+    const rows = { pending_old: row.pending_old, claimed_old: row.claimed_old, held: row.held };
+    if (!row.claimed) return { ok: true, count, rows, state: count ? 'duplicate' : 'none' };
+    if (!posInt(row.id) || !STATES.includes(row.send_state)) return { ok: false };
+    if (row.send_state !== 'sending') return { ok: true, count, rows, state: row.send_state, record: 'ok' };
+    return { ok: true, count, rows, ...(await deliver(row, 'outbox_stale', 'cron', count)) };
+  } catch (e) {
+    console.warn('ops outbox alert failed:', (e && e.name) || 'error');
+    return { ok: false };
+  }
+}
+
+module.exports = { sendOps, leadFailDigest, outboxStaleAlert, opsText, placeCode, reasonCode, opsSendOn };
