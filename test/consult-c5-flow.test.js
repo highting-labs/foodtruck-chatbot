@@ -23,7 +23,7 @@ const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직
 const MENU_ROWS = require('../src/menu/menu-snapshot.json').rows.map((r, i) => ({ ...r, id: r.id ?? 5000 + i, version: 'menu-test-v1' }));
 // 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
 function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false, noop = false, menuVersion = null, bump = 0, verify = null } = {}) {
-  const b = { state, rev, quote, info, menuVersion, bump, verify, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
+  const b = { repriced: 0, state, rev, quote, info, menuVersion, bump, verify, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
   b.handle = (name, a) => {
     b.calls.push(name);
     if (name === 'chat_resume_check') return [{ valid: true, state: b.state, case_id: b.state === 'active' ? 'case-1' : null }];
@@ -34,10 +34,11 @@ function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submit
     }
     if (name === 'chat_case_submit') {
       b.submits.push(a);
-      if (submitError) return submitError;
+      if (b.submitError || submitError) return b.submitError || submitError;
       const k = b.keys.get(a.p_client_key);
       if (k) return k.fp === a.p_body_fp ? { ok: true, result: k.result, rev: k.rev, case_id: 'case-1', replay: true, notice_key: k.notice } : { error: 'idempotency_conflict' };
       if (a.p_expected_rev !== b.rev) return { error: 'stale', rev: b.rev, latest: b.quote, latest_info: b.info };
+      if (b.repriceAlways) { b.menuVersion = 'menu-test-r' + (++b.repriced); return { error: 'reprice', version: b.menuVersion }; }   // 판이 계속 바뀜(두 번 연속 reprice)
       if (b.menuVersion && a.p_menu_version !== b.menuVersion) return { error: 'reprice', version: b.menuVersion };   // 보드 fix7 판 확인(아무것도 쓰지 않음)
       if (noop) { b.keys.set(a.p_client_key, { fp: a.p_body_fp, result: 'noop', rev: b.rev }); b.logs.push(...(a.p_logs || [])); return { ok: true, result: 'noop', rev: b.rev, case_id: 'case-1' }; }
       const result = b.rev === 0 ? 'new' : 'change';
@@ -514,4 +515,28 @@ test('N5(b)·N6: 직전 답이 비교 확인 질문이면 "진행해 주세요" 
   await run({ board: plain, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '네 진행해 주세요' }] }), script: [text('전달했어요.')] });
   assert.equal(plain.submits.length, 1);
   off();
+});
+
+test('R1(독립 재검수 4차): 비교 견적 뒤 "이대로 진행"의 접수가 실패하면 오류 응답 — 두 번 연속 reprice는 409 price_changed, 보드 장애는 503, 접수 완료 문구 없음', async () => {
+  on();
+  for (const [setup, status, code] of [[(b) => { b.repriceAlways = true; }, 409, 'price_changed'], [(b) => { b.submitError = { error: 'whatever' }; }, 503, 'store_unavailable']]) {
+    const board = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const ask = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '300잔이면 얼마예요?' }] }),
+      script: [tool('calculate_quote', { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] }), text('300잔이면 이렇게 돼요.')] });
+    assert.equal(ask.status, 200);
+    setup(board);
+    const go = await run({ board, headers: H, body: turn({ expected_rev: 1, state: ask.body.state,
+      messages: [{ role: 'user', content: '300잔이면 얼마예요?' }, { role: 'assistant', content: ask.body.reply }, { role: 'user', content: '이대로 진행해 주세요' }] }),
+      script: [text('진행 요청을 담당자에게 전달했어요.')] });
+    assert.deepEqual([go.status, go.body.code], [status, code], JSON.stringify(go.body));
+    assert.doesNotMatch(JSON.stringify(go.body), /전달했어요|접수했어요/, '접수 완료 문구 없음');
+  }
+  off();
+});
+
+test('R2(독립 재검수 4차): 비교 대기 턴의 모델 안내에 "이전 회차로 다시 계산·접수하지 말 것", 평소 턴에는 없음', () => {
+  const { caseNoteText } = require('../src/consult/chat-submit.js');
+  const cur = { rev: 1, quote: { lines: [{ type: 'set', name: '베이직세트', qty: 200, unit: '잔' }] }, info: {} };
+  assert.match(caseNoteText(cur, false, true), /비교.*확인 대기.*다시 계산하거나 접수하지 말고/);
+  assert.doesNotMatch(caseNoteText(cur, false), /확인 대기/);
 });
