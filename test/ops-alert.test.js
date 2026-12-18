@@ -12,7 +12,7 @@ Object.assign(process.env, {
   SMS_RELAY_URL: 'https://relay.test', SMS_RELAY_TOKEN: 'x'.repeat(40), STAFF_ALERT_TO: '010-0000-0901',
 });
 const { alertFailure } = require('../src/notification/slack-alert.js');
-const { sendOps, leadFailDigest, placeCode, reasonCode } = require('../src/notification/ops-alert.js');
+const { sendOps, leadFailDigest, outboxStaleAlert, placeCode, reasonCode } = require('../src/notification/ops-alert.js');
 
 const MIN = 60e3, HOUR = 60 * MIN;
 const SEND_STATES = ['sending', 'accepted', 'failed', 'unknown'];
@@ -312,4 +312,29 @@ test('접수 문자 실패 요약: 장애 문자 꺼짐(기록만)·상한이어
   assert.equal(db.rows.length, 1, '1시간 동안 기록만 1행');
   db.tick(6 * MIN);
   assert.deepEqual(await leadFailDigest(), { ok: true, count: 2, state: 'recorded', record: 'ok' });
+}));
+
+test('접수 알림 지연 경보(C8, 보드 chat_outbox_stale_claim): 0건 행 없음, 선점 1통·결과 기록, 1시간 안 재선점 없음, 이상 응답은 안 보냄', () => withEnv(ON, async () => {
+  const { db, calls } = mock();
+  const base = global.fetch;
+  let reply = [], sent = [];
+  global.fetch = async (url, opt) => {
+    if (String(url).endsWith('/chat_outbox_stale_claim')) { sent.push(JSON.parse(opt.body)); return { ok: true, status: 200, json: async () => reply }; }
+    return base(url, opt);
+  };
+  assert.deepEqual(await outboxStaleAlert(), { ok: true, count: 0, state: 'none' });
+  assert.equal(sent[0].p_send, true);
+  db.rows.push({ id: 900, group_key: 'outbox_stale', kind: 'outbox_stale', place: 'cron', send_state: 'sending', hit_count: 1, at: db.now() });
+  reply = [{ claimed: true, send_state: 'sending', id: 900, pending_old: 4, claimed_old: 1, held: 1 }];
+  const a = await outboxStaleAlert();
+  assert.deepEqual([a.count, a.state, a.record], [6, 'accepted', 'ok']);
+  assert.equal(calls.relaySend.length, 1);
+  assert.equal(calls.relaySend[0].text, '[챗봇 장애] 접수 알림 처리 지연 6건\nhttps://board.test/index.html?chat=all');
+  assert.equal(db.rows.find((r) => r.id === 900).send_state, 'accepted');
+  reply = [{ claimed: false, send_state: 'accepted', id: 900, pending_old: 6, claimed_old: 0, held: 0 }];
+  assert.equal((await outboxStaleAlert()).state, 'duplicate');
+  for (const bad of [[{ claimed: true, send_state: 'sending', id: 901, pending_old: -1, claimed_old: 0, held: 0 }], [{ claimed: true, send_state: 'odd', id: 901, pending_old: 1, claimed_old: 0, held: 0 }], [{}, {}]]) {
+    reply = bad; assert.deepEqual(await outboxStaleAlert(), { ok: false }, JSON.stringify(bad));
+  }
+  assert.equal(calls.relaySend.length, 1, '두 번째·이상 응답은 보내지 않음');
 }));

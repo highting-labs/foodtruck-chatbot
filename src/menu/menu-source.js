@@ -6,6 +6,7 @@
 const SB_URL = process.env.SUPABASE_URL || 'https://vopoinbleggjqdbrxwpc.supabase.co';          // 운영 보드 DB
 const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_HDlbxhnF0l4okkeZXmg7wg_m_Krjqds'; // 공개용(publishable) 키 — 원래 공개해도 되는 키
 const TTL_MS = 5 * 60 * 1000;   // 5분마다 새로 읽음
+const { apiOn } = require('../consult/switch.js');   // 새 메뉴 함수(site_menus_read)는 스위치가 켜졌을 때만
 
 // 메뉴판 분류 → 홈페이지 표시 이름 · 메뉴별 최소 인분
 const CAT_INFO = {
@@ -88,12 +89,16 @@ let cache = null, cachedAt = 0;
 
 function build(rows, source) {
   const menus = [], cats = [], travel = {}, fees = {}, feeNotes = {}, extras = [];
+  const travelIds = {}, feeIds = {}, serviceIds = {};   // 견적 통합 개편: 보드 quote_menus id(site_menus에 id 칸이 있을 때만, 없으면 null — M0 C3)
   for (const r of rows) {
     if (FEE_CATS.includes(r.category)) {
-      if (r.category === '출장비') travel[r.name] = r.unit_price;   // null = 별도 안내(제주 등)
+      if (r.category === '출장비') { travel[r.name] = r.unit_price; travelIds[r.name] = r.id ?? null; }   // null = 별도 안내(제주 등)
+      if (r.category === '서비스') serviceIds[r.name] = r.id ?? null;   // 무상 서비스 행(현수막 서비스 87 등) — 스냅샷 qid용, 계산에는 안 씀
       if (r.category === '기타비용') {
         const k = (FEE_KEYS.find(([, re]) => re.test(r.name)) || [])[0];
-        if (k && fees[k] == null) { fees[k] = r.unit_price; feeNotes[k] = { name: r.name, spec: r.spec, note: r.note }; }
+        if (k && fees[k] == null) { fees[k] = r.unit_price; feeNotes[k] = { name: r.name, spec: r.spec, note: r.note }; feeIds[k] = r.id ?? null; }
+        // 최소 주문 금액 맞춤 줄(계산 키 아님): 스냅샷 qid·정규명만 씀(M0 C2, 보드 export 차단은 보드 몫)
+        else if (!k && /최소\s*주문\s*금액\s*맞춤/.test(r.name) && feeIds.minFill == null) { feeIds.minFill = r.id ?? null; feeNotes.minFill = { name: r.name, spec: r.spec, note: r.note }; }
       }
       continue;
     }
@@ -105,9 +110,11 @@ function build(rows, source) {
     if (!isBasic(r.name)) { extras.push({ name: r.name, cat: r.category }); continue; }
     const ci = catInfo(r.category);
     if (!cats.find(c => c.cat === r.category)) cats.push({ cat: r.category, label: ci.label, min: ci.min });
-    menus.push({ name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '' });
+    menus.push({ id: r.id ?? null, name: LEGACY_NAME[r.name] || r.name, price: r.unit_price, cat: r.category, label: ci.label, min: ci.min, spec: r.spec || '인', note: SET_NOTES[r.name] || r.note || '', ...(r.pick_count !== undefined ? { pick_count: r.pick_count } : {}) });   // pick_count: 보드 구조화 칸이 생기면 그대로(없으면 칸 없음)
   }
-  return { source, at: new Date().toISOString(), menus, cats, travel, fees, feeNotes, extras };
+  // 보드 판(version): site_menus_read가 모든 행에 같은 값으로 줌(가격·출장비·비용 행의 지문, GPT 최종 P1-1). 공개 뷰·사본에는 없음 → 새 경로 접수는 막음
+  const boardVersion = (rows.find((r) => typeof r.version === 'string' && r.version) || {}).version;
+  return { source, at: new Date().toISOString(), ...(boardVersion ? { version: boardVersion } : {}), menus, cats, travel, fees, feeNotes, extras, travelIds, feeIds, serviceIds };
 }
 
 // 추가 요청 메뉴 찾기: 이름이 같거나(띄어쓰기 무시) 괄호 앞 이름이 같은 것("팝콘" → "팝콘(소)")
@@ -122,6 +129,15 @@ function findExtra(data, name) {
 async function fetchLive() {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
   try {
+    // 보드 id(qid)·서비스 분류는 공개 뷰가 아니라 열쇠 확인 함수(site_menus_read)로만 줌(#93 보안 유지, 보드 안 C).
+    // 열쇠가 없거나 함수가 아직 없으면(배포 순서) 공개 뷰로 — 이때 id는 null(옛 경로는 id 없이도 동작)
+    // 스위치(HOME_QUOTE_V2)가 꺼져 있으면 새 함수를 부르지 않고 예전과 똑같이 공개 뷰만 읽음(GPT 최종 검수 P1-5: 꺼짐 = 기존 동작 그대로)
+    const key = process.env.CHAT_LOG_KEY;
+    if (key && apiOn()) {
+      const rr = await fetch(`${SB_URL}/rest/v1/rpc/site_menus_read`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ p_key: key }), signal: ctl.signal }).catch(() => null);
+      const rows = rr && rr.ok ? await rr.json().catch(() => null) : null;
+      if (Array.isArray(rows) && rows.length) return rows;
+    }
     const r = await fetch(`${SB_URL}/rest/v1/site_menus?select=*&order=sort_order`, { headers: { apikey: SB_KEY }, signal: ctl.signal });
     if (!r.ok) throw new Error('메뉴판 응답 ' + r.status);
     const rows = await r.json();
@@ -131,10 +147,13 @@ async function fetchLive() {
 }
 
 // 메뉴판 읽기 (5분 캐시 → 실패하면 직전 값 → 그것도 없으면 사본)
-async function getMenuData() {
-  if (cache && Date.now() - cachedAt < TTL_MS) return cache;
+// fresh: 보드가 판이 바뀌었다고 접수를 거절(reprice)했을 때 캐시를 건너뛰고 다시 읽음
+async function getMenuData({ fresh = false } = {}) {
+  if (!fresh && cache && Date.now() - cachedAt < TTL_MS) return cache;
   try {
     cache = build(await fetchLive(), 'live'); cachedAt = Date.now();
+    // 스위치가 켜졌는데 판(version) 없이 공개 뷰로 대신 읽었으면(site_menus_read 일시 실패) 5분이 아니라 30초 뒤 다시 시도
+    if (apiOn() && !cache.version) cachedAt = Date.now() - TTL_MS + 30000;
   } catch (e) {
     if (!cache) { const snap = require('./menu-snapshot.json'); cache = build(snap.rows || [], 'snapshot'); cachedAt = Date.now() - TTL_MS + 30000; }  // 30초 뒤 다시 시도
   }
