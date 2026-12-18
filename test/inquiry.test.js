@@ -102,7 +102,7 @@ test('일반판매: 유형이 여러 턴 유지되고(분류 호출 없음), 정
   const r3 = await run({ messages: turn3, state: { type: 'sales' }, script: [tool('note_inquiry', full), tool('submit_lead', { contactName: '미기재', phone: '010-5555-0199', eventDate: '2026-12-20', quote: '3,500,000원' }), text('일반판매 문의로 접수했어요. 담당자가 검토 후 연락드릴게요.')] });
   assert.equal(r3.calls.sms.length, 1);
   const sms = r3.calls.sms[0];
-  assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 신청 · 일반판매\(방문객 직접 구매\)\]/);
+  assert.match(sms, /^\[푸드트럭하우스 AI 상담 신청 · 일반판매\(방문객 직접 구매\)\]/);
   assert.match(sms, /문의 유형: 일반판매\(방문객 직접 구매\) — 케이터링 견적 아님/);
   assert.match(sms, /희망 트럭 대수와 메뉴 유형·규모: 3대 희망\(커피·간식·분식\)/);
   assert.match(sms, /운영 시간: 10:00~19:00/);

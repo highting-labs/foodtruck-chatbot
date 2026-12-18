@@ -44,6 +44,7 @@ const { EMAIL_RE, vetContact } = require('../src/inquiry/contact.js');
 const { sealChatState, openChatState, ledgerFromOutcome, deliveriesOf, cleanLedger, sealCompare, openCompare } = require('../src/chat/state-trust.js');
 const { sealRec, openRec, recoverRec } = require('../src/chat/log-recovery.js');
 const { readTurn, maskTurn, cardsFor, turnFp } = require('../src/consult/chat-turn.js');
+const { readDraft, draftNote } = require('../src/consult/opening.js');
 const { runTurn } = require('../src/consult/chat-context.js');   // 견적 통합 개편 C5
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
@@ -259,6 +260,10 @@ async function mainTurn(req, res, turn, store) {
         if (store.out && store.out.error) return res.json({});   // 응답 감싸기가 오류 상태·칸으로 바꿈
       }
       leadNote.unshift({ type: 'text', text: caseNoteText(turn.current, proceeded && store.out && store.out.ok, !!cmpPending) });
+    }
+    else if (store && req.body.draft !== undefined) {   // 접수 전: 간편견적에서 고른 내용을 모델 메모로(고른 것을 다시 묻지 않게, 사용자 결정 12-18)
+      const note = draftNote(readDraft(req.body.draft, conv.menuData || {}).draft || {});
+      if (note) leadNote.unshift({ type: 'text', text: note });
     }
     if (urgentDays !== null) res.phoneOk = true;   // 급건 행사(오늘~모레) 대표번호 안내는 서버가 날짜로 확인한 상황
     let { leadSent } = conv;

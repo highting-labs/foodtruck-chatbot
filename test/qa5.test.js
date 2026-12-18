@@ -67,7 +67,7 @@ test('#113 TC-04: 자동 수량 변경(모델이 접수하지 않음)도 "변경
     script: [CALC(300, { extras: undefined }), text('**합계 2,000,000원** (확정 전 예상 금액)')] });   // 모델이 재계산에서 X배너를 빠뜨려도 직전 옵션 유지(c3f4de7)
   assert.equal(r.calls.sms.length, 1);
   const sms = r.calls.sms[0];
-  assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 · 변경 요청/);
+  assert.match(sms, /^\[푸드트럭하우스 AI 상담 · 변경 요청/);
   assert.match(sms, /바뀐 내용: [^\n]*간편세트\(커피음료 4종\): 400잔 → 300잔/);
   assert.match(sms, /츄러스\(30cm\): 400인분 → 300인분/);
   assert.match(sms, /- X배너 2개: 40,000원/);
@@ -81,7 +81,7 @@ test('#113 TC-06: 계산 없는 추가 정보(할인 문의)에도 전기·현�
     script: [tool('submit_lead', { contactName: '미기재', phone: PHONE, isUpdate: true, note: '할인 가능 여부 문의' }), text('할인 여부는 담당자가 확인해서 안내드려요.')] });
   assert.equal(r.calls.sms.length, 1);
   const sms = r.calls.sms[0];
-  assert.match(sms, /^\[푸드트럭하우스 챗봇 상담 · 추가 정보/);   // 금액·구성 변화 없음 → 추가 정보
+  assert.match(sms, /^\[푸드트럭하우스 AI 상담 · 추가 정보/);   // 금액·구성 변화 없음 → 추가 정보
   assert.match(sms, /전기: 있음/);   // 손님 말(전기 돼요) 기준
   assert.match(sms, /현수막: /);
   assert.match(sms, /견적 명세\(직전 견적 기준\):/);

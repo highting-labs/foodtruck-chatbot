@@ -61,7 +61,7 @@ async function sendSms(text) {
     to, from,
     text: String(text || '새 상담 리드가 접수되었습니다.').slice(0, 2000),
     type: 'LMS',
-    subject: '푸드트럭 챗봇 상담 리드',
+    subject: '푸드트럭 AI 상담 리드',
   };
 
   try {

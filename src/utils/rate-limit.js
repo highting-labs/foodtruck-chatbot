@@ -82,7 +82,7 @@ async function checkRate(kind, req) {
 const PHONE = PHONE_TEXT;   // 대표번호 공통 설정(이슈 #182)
 function limitMessage(why) {
   if (why === 'min') return `메시지가 너무 빠르게 이어지고 있어요. 잠시(1분 정도) 뒤에 다시 보내 주세요. 급하시면 대표번호 ${PHONE}로 전화 주세요.`;
-  return `오늘은 상담 요청이 많아 대화 상담을 잠시 쉬고 있어요. 대표번호 ${PHONE}로 전화 주시면 바로 도와드릴게요.`;
+  return `오늘은 상담 요청이 많아 AI 상담을 잠시 쉬고 있어요. 대표번호 ${PHONE}로 전화 주시면 바로 도와드릴게요.`;
 }
 
 module.exports = { checkRate, limitMessage, LIMITS, clientIp };

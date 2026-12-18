@@ -11,6 +11,7 @@ const { stableJson } = require('./catalog.js');
 const { apiOn } = require('./switch.js');
 const { buildSnapshot } = require('./snapshot.js');
 const { quoteCard, validCard } = require('./card.js');
+const { readDraft } = require('./opening.js');
 
 const CONSENT_VERSION = 'privacy-2025-12-04/consent-v1';
 const VIA = ['home_chat', 'chatbot_direct', 'unknown'];
@@ -37,6 +38,7 @@ function readTurn(req) {
   if (!VIA.includes(via)) bad('via');
   if (!['keep', 'replace'].includes(b.contact_mode)) bad('contact_mode');
   if (b.contact_mode === 'keep' && b.input && b.input.contact) bad('contact', 'not_allowed');
+  if (b.draft !== undefined) fields.push(...(readDraft(b.draft).fields || []));   // 간편견적 초안: 개인정보·모르는 칸이면 거부(opening.js)
   if (fields.length) return { ok: false, status: 400, code: 'invalid', fields };
   if (b.consent !== undefined && (!b.consent || b.consent.version !== CONSENT_VERSION)) return { ok: false, status: 400, code: 'consent_version_invalid' };
   if (b.contact_mode === 'replace' && b.input && b.input.contact && !b.consent) return { ok: false, status: 400, code: 'consent_required' };
