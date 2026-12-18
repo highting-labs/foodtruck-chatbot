@@ -42,3 +42,8 @@ sudo mkdir -p /opt/sms-relay && sudo useradd -r -s /usr/sbin/nologin smsrelay ||
 - 로그: `journalctl -u sms-relay -n 50` (번호·본문은 남기지 않음)
 - 토큰 바꾸기: 서버 env와 Vercel 값을 같이 바꾸고 `sudo systemctl restart sms-relay`
 - 담당자 번호 바꾸기: 서버 env의 `STAFF_TO`만 바꾸고 재시작
+- 담당자 여러 명(12-18, 매니저 3명): `STAFF_TO=01000000001,01000000002,01000000003`처럼 쉼표로 이어 적음(하이픈·공백 허용, 휴대폰 번호만, 최대 5명, 중복은 한 번)
+  - 받는 사람마다 따로 보냄. 챗봇에 돌려주는 결과는 **첫 번호** 것 → 보드 문자 결과(수신 완료·직접 확인)도 첫 번호 기준. 첫 번호는 늘 받는 사람으로
+  - 나머지 번호 실패는 로그에 건수만(`staff extra send failed: 1/2`). 시간당 한도는 접수 건 단위(받는 사람 수로 곱하지 않음), 솔라피 요금은 받는 사람 수만큼
+  - 휴대폰 번호(01로 시작) 아닌 값만 있으면 서버가 시작하지 않음 → 재시작 뒤 `systemctl status`로 확인
+- 서버 코드 바꾸기: 저장소 `ops/sms-relay/server.js` 내용을 `/opt/sms-relay/server.js`에 덮어쓰고(이전 파일은 `server.js.bak`으로 남김) `sudo systemctl restart sms-relay` → `curl https://<고정IP>.sslip.io/health`
