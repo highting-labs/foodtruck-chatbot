@@ -16,7 +16,7 @@ function noticeFor(row) {
   // verify_state는 그 회차 revision.quote에 보드가 확정해 넣은 값(GPT 최종 P1-3) — 엑셀(verified만)과 같은 기준
   const confirmed = q.quote_status === 'ok' && q.amount_state === 'final' && q.verify_state === 'verified';
   const n = staff.buildNotice({
-    kind: row.kind, source: row.source === 'quick' ? 'quick' : 'chat', sessionId: row.case_id,
+    kind: row.kind, source: row.source === 'quick' ? 'quick' : 'chat', sessionId: row.case_id, caseLink: true,
     eventDate: ev.date_tbd ? '' : ev.date, time: ev.start && ev.end ? `${ev.start}~${ev.end}` : ev.start,
     region: ev.region_label || ev.region, items, subtotal: confirmed ? q.subtotal : null, needsCheck: !confirmed,
   });
