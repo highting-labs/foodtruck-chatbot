@@ -12,8 +12,8 @@ const { readTurn } = require('../src/consult/chat-turn.js');
 
 const MENUS = {
   menus: [
-    { id: 11, name: '베이직세트', unit: '잔', active: true },
-    { id: 12, name: '츄러스', unit: '인분', active: true },
+    { id: 11, name: '베이직세트', spec: '잔', active: true },
+    { id: 12, name: '츄러스', spec: '인분', active: true },
     { id: 13, name: '판매 끝난 메뉴', unit: '개', active: false },
   ],
   travel: { '서울': 0, '용인': 50000 }, travelIds: { '서울': 101, '용인': 102 },

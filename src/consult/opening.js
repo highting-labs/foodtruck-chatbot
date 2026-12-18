@@ -42,7 +42,7 @@ function readDraft(raw, data = {}) {
     if (!row || items.some((x) => x.id === row.id)) continue;
     const qty = Number.isSafeInteger(it.qty) && it.qty >= 1 && it.qty <= 100000 ? it.qty : null;
     const choices = Array.isArray(it.choices) ? it.choices.map((c) => text(c, 80)).filter(Boolean).slice(0, 10) : [];
-    items.push({ id: row.id, name: String(row.name), ...(qty ? { qty, unit: String(row.unit || '') } : {}), ...(choices.length ? { choices } : {}) });
+    items.push({ id: row.id, name: String(row.name), ...(qty ? { qty, unit: String(row.spec || row.unit || '') } : {}), ...(choices.length ? { choices } : {}) });
   }
   if (items.length) d.items = items;
   return { draft: d };
