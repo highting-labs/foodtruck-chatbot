@@ -212,12 +212,13 @@ const { looksLikeChange } = require('../chat/lead-marks.js');
 const KO_QTY = /[일이삼사오육칠팔구십백천만]+\s*(?:잔|명|인분|개|시간)/;
 const PICK = /[A-Ca-c]\s*안|[1-9]\s*번|첫\s*번째|두\s*번째|세\s*번째|(?:쪽|걸)\s*으?로|(?:앞|뒤|위|아래)(?:의|에)?\s*(?:견적|것|거)/;
 const stem = (n) => String(n || '').replace(/\(.*$/, '').replace(/세트$/, '').trim();
-function changeInProceed(text, prevQuote, menuData) {
-  const t = String(text || '');
-  if (/\d/.test(t) || KO_QTY.test(t) || looksLikeChange(t) || PICK.test(t) || /바꿔|바꾸|변경|추가|빼|말고|대신/.test(t)) return true;
-  const prev = new Set(((prevQuote && prevQuote.lines) || []).map((l) => stem(l.name)));
-  return ((menuData && menuData.menus) || []).map((m) => stem(m.name)).some((n) => n.length >= 2 && t.includes(n) && !prev.has(n));
-}
+// 진행 요청 화이트리스트(독립 재검수 N1, 12-18): 진행 문구와 허용 군말을 지운 나머지가 비어 있을 때만 "단순 진행" → 서버 선접수.
+// 그 밖(지역·시간·음료·수량·메뉴·비교 선택 등 무엇이든 덧붙은 말)은 모두 모델 경로 — 블랙리스트는 "수원으로 해서 진행" 같은 변경을 놓쳤음
+const PROCEED_WORDS = /(?:진행|예약)\s*(?:을|를)?\s*(?:해\s*(?:주세요|주십시오|주시겠어요|주실\s*수\s*있을까요|줘요|줘)|부탁\s*(?:드립니다|드려요|드릴게요|해요|합니다)?|할게요|할게|하겠습니다|하겠어요|합시다|해요|하죠)|please\s+proceed|go\s+ahead(?:\s+with\s+(?:it|this|that))?/gi;
+const PROCEED_FILLER = /(?:이|지금|현재|방금|위|앞|말씀드린)\s*(?:견적|내용|조건)\s*(?:으로|대로|그대로)?|그대로|이대로|이걸로|이것으로|이거로|네|넵|예|좋아요|좋습니다|좋네요|그럼|그러면|감사합니다|고맙습니다|부탁드려요|부탁드립니다|\b(?:ok(?:ay)?|yes|sure|thanks?|thank\s+you|please)\b/gi;
+const simpleProceed = (text) => String(text || '').replace(PROCEED_WORDS, ' ').replace(PROCEED_FILLER, ' ').replace(/[\s.,!?~…·ㅎㅋ^]+/g, '') === '';
+// 이전 이름 유지(api/chat.js 호출부): 단순 진행이 아니면 변경·선택이 섞였다고 봄
+function changeInProceed(text) { return !simpleProceed(text); }
 
 /** 이어서 하는 상담(활성)의 이전 회차 요약 — 모델이 "앞선 견적이 안 보여요"라며 처음부터 다시 묻지 않게(실제 모델 R7). 금액·연락처 원문은 넣지 않음 */
 function caseNoteText(current, proceeded) {

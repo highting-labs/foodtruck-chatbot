@@ -19,4 +19,23 @@ async function routeLead(input, ctx) {
   return s.submit(input, ctx || {});
 }
 
-module.exports = { runTurn, turnStore, routeLead };
+const CASE_REPLY = {
+  created: { ko: '접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request has been received. Our staff will contact you.' },
+  changed: { ko: '바뀐 내용으로 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your changes have been received. Our staff will contact you.' },
+  proceeded: { ko: '진행 요청을 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request to proceed has been received. Our staff will contact you.' },
+  noop: { ko: '요청하신 내용은 이미 접수돼 있어요. 담당자가 확인하고 연락드릴게요.', en: 'Your request is already received. Our staff will contact you.' },
+};
+// 재계산(repriced)·보드 mismatch 턴의 답: 모델 글 대신 서버 문장(GPT 재검수 P1-03, 독립 재검수 N2 — 응답 공통 감싸기·상담 기록에서 같은 함수)
+function caseMoneyReply(english, store = turnStore()) {
+  const out = store && store.out;
+  if (!out || !out.ok) return null;
+  const mismatch = out.quote && out.quote.verify_state === 'mismatch';
+  if (!out.repriced && !mismatch) return null;
+  const lang = english ? 'en' : 'ko';
+  const base = (CASE_REPLY[out.status] || CASE_REPLY.noop)[lang];
+  if (mismatch) return english ? `${base} The amount will be confirmed and shared by our staff.` : `${base} 금액은 담당자가 확인해 안내해 드릴게요.`;
+  return english ? `The menu prices were just updated, so we re-calculated with the latest prices. ${base} Please check the amounts in the quote card.`
+    : `메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산했어요. ${base} 금액은 견적 카드에서 확인해 주세요.`;
+}
+
+module.exports = { runTurn, turnStore, routeLead, CASE_REPLY, caseMoneyReply };

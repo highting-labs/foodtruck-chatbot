@@ -54,24 +54,8 @@ const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛
 const maskReply = (t) => maskFreeText(t.replace(/(?<!\d)0\d{1,2}[-.\s]?\d{3,4}[-.\s]?(\d{4})(?!\d)/g, '***-****-$1'));
 const REPLAY_REPLY = '앞서 보내 주신 내용은 이미 접수돼 있어요. 담당자가 확인 후 연락드릴게요.';
 const REPLAY_STATUS = { new: 'created', change: 'changed', proceed: 'proceeded', noop: 'noop' };
-const CASE_REPLY = {
-  created: { ko: '접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request has been received. Our staff will contact you.' },
-  changed: { ko: '바뀐 내용으로 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your changes have been received. Our staff will contact you.' },
-  proceeded: { ko: '진행 요청을 접수했어요. 담당자가 확인 후 연락드릴게요.', en: 'Your request to proceed has been received. Our staff will contact you.' },
-  noop: { ko: '요청하신 내용은 이미 접수돼 있어요. 담당자가 확인하고 연락드릴게요.', en: 'Your request is already received. Our staff will contact you.' },
-};
 const { publicView, maskFreeText } = require('../src/consult/snapshot.js');
-function caseMoneyReply(store, english) {
-  const out = store && store.out;
-  if (!out || !out.ok) return null;
-  const mismatch = out.quote && out.quote.verify_state === 'mismatch';
-  if (!out.repriced && !mismatch) return null;
-  const lang = english ? 'en' : 'ko';
-  const base = (CASE_REPLY[out.status] || CASE_REPLY.noop)[lang];
-  if (mismatch) return english ? `${base} The amount will be confirmed and shared by our staff.` : `${base} 금액은 담당자가 확인해 안내해 드릴게요.`;
-  return english ? `The menu prices were just updated, so we re-calculated with the latest prices. ${base} Please check the amounts in the quote card.`
-    : `메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산했어요. ${base} 금액은 견적 카드에서 확인해 주세요.`;
-}
+const { CASE_REPLY, caseMoneyReply } = require('../src/consult/chat-context.js');   // 금액 교체는 응답 공통 감싸기·상담 기록에서도(독립 재검수 N2)
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -220,6 +204,9 @@ async function mainTurn(req, res, turn, store) {
   const lastAsk = (() => { const ms = Array.isArray(req.body && req.body.messages) ? req.body.messages : []; for (let i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].role === 'user') return String(ms[i].content || ''); return ''; })();
   res.json = (body) => {
     if (!body || typeof body.reply !== 'string') return sendJson(body);
+    // 독립 재검수 N2: 진행 선접수 뒤 문의·다회·안내 경로로 끝나도 재계산·mismatch 턴이면 모델·안내 금액 대신 같은 서버 문장
+    const swapped = caseMoneyReply(!/[가-힣]/.test(lastAsk || body.reply));
+    if (swapped) body = Object.assign({}, body, { reply: swapped });
     const hidden = hideManagers(dropStaleCompanyPhone(body.reply, { english: !/[가-힣]/.test(body.reply) }));
     // 대표번호를 둘 수 있는 건 서버가 확인한 상황만: 손님 요청·급한 연락, 접수 실패, 호출 제한, 대화 길이 초과·급건 행사(res.phoneOk)
     const allowed = PHONE_ALLOWED(lastAsk) || !!body.leadFailed || !!body.limited || res.phoneOk === true;
@@ -566,7 +553,7 @@ async function mainTurn(req, res, turn, store) {
       if (store && store.out && store.out.ok && !String(reply || '').trim()) reply = CASE_REPLY[store.out.status]?.[english ? 'en' : 'ko'] || CASE_REPLY.noop[english ? 'en' : 'ko'];
       // 서버가 새 가격으로 다시 계산한 턴 또는 보드 금액 판정이 mismatch인 턴(GPT 재검수 P1-03): 모델 답에는 옛 가격·검증 안 된 금액이 있을 수 있음
       // → 모델 글을 쓰지 않고 서버 문장만. 손님 화면·상담 기록(logChat)·카드·스냅샷·문자가 같은 금액 기준(카드 = 보드 확정 견적, mismatch면 금액 없음)
-      const replaced = caseMoneyReply(store, english);
+      const replaced = caseMoneyReply(english, store);
       if (replaced) reply = replaced;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄

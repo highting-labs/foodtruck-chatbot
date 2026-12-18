@@ -461,3 +461,21 @@ test('P1-03 보드 mismatch 판정이면 답 글·대화 기록에도 금액 없
   assert.doesNotMatch(JSON.stringify(r.body.cards || []), /"(price|amount|subtotal|vat|total)"/);
   off();
 });
+
+test('N1(독립 재검수 12-18): 진행 요청 화이트리스트 — 지역·시간·음료가 덧붙은 진행은 선접수 0건, 단순 진행만 이전 견적으로 1건', async () => {
+  on();
+  for (const said of ['장소는 수원으로 해서 진행해 주세요', '부산에서 진행해 주세요', '오후로 해서 진행해 주세요', '음료는 아이스 라떼로 진행해 주세요']) {
+    const b = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const x = await run({ board: b, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: said }] }), script: [text('바뀐 조건을 확인할게요.')] });
+    assert.equal(x.status, 200, said + JSON.stringify(x.body));
+    assert.equal(b.submits.length, 0, said + ': 이전 견적 선접수 없음');
+  }
+  for (const said of ['네 진행해 주세요', '이대로 진행해 주세요', '좋아요 그대로 진행 부탁드려요']) {
+    const b = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const y = await run({ board: b, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: said }] }), script: [text('전달했어요.')] });
+    assert.equal(y.status, 200, said);
+    assert.equal(b.submits.length, 1, said + ': 단순 진행은 선접수 1건');
+    assert.equal(b.submits[0].p_proceed, true);
+  }
+  off();
+});
