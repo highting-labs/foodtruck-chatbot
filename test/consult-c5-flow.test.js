@@ -22,8 +22,8 @@ const LEAD = { contactName: '[시험]', phone: '010-0000-0150', menu: '베이직
 
 const MENU_ROWS = require('../src/menu/menu-snapshot.json').rows.map((r, i) => ({ ...r, id: r.id ?? 5000 + i, version: 'menu-test-v1' }));
 // 가짜 보드: 상담 하나(회차·견적·정보), 저장된 client_key, outbox, 상담 기록
-function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false, noop = false } = {}) {
-  const b = { state, rev, quote, info, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
+function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submitError = null, logFail = false, noop = false, menuVersion = null, bump = 0, verify = null } = {}) {
+  const b = { state, rev, quote, info, menuVersion, bump, verify, keys: new Map(), outbox: [], logs: [], submits: [], calls: [] };
   b.handle = (name, a) => {
     b.calls.push(name);
     if (name === 'chat_resume_check') return [{ valid: true, state: b.state, case_id: b.state === 'active' ? 'case-1' : null }];
@@ -38,16 +38,17 @@ function fakeBoard({ state = 'draft', rev = 0, quote = null, info = null, submit
       const k = b.keys.get(a.p_client_key);
       if (k) return k.fp === a.p_body_fp ? { ok: true, result: k.result, rev: k.rev, case_id: 'case-1', replay: true, notice_key: k.notice } : { error: 'idempotency_conflict' };
       if (a.p_expected_rev !== b.rev) return { error: 'stale', rev: b.rev, latest: b.quote, latest_info: b.info };
+      if (b.menuVersion && a.p_menu_version !== b.menuVersion) return { error: 'reprice', version: b.menuVersion };   // 보드 fix7 판 확인(아무것도 쓰지 않음)
       if (noop) { b.keys.set(a.p_client_key, { fp: a.p_body_fp, result: 'noop', rev: b.rev }); b.logs.push(...(a.p_logs || [])); return { ok: true, result: 'noop', rev: b.rev, case_id: 'case-1' }; }
       const result = b.rev === 0 ? 'new' : 'change';
       b.rev += 1; b.state = 'active'; b.quote = a.p_quote; b.info = a.p_info;
       const notice = `case-1:${b.rev}:${result}`;
       b.keys.set(a.p_client_key, { fp: a.p_body_fp, result, rev: b.rev, notice });
       b.outbox.push(notice); b.logs.push(...(a.p_logs || []));
-      return { ok: true, result, rev: b.rev, case_id: 'case-1', notice_key: notice };
+      return { ok: true, result, rev: b.rev, case_id: 'case-1', notice_key: notice, ...(b.verify ? { verify_state: b.verify, verify_reason: b.verify === 'mismatch' ? ['total'] : [] } : {}) };
     }
     if (name === 'chat_log_add') { if (logFail) return null; b.logs.push(a); return { ok: true }; }
-    if (name === 'site_menus_read') return MENU_ROWS;   // 보드 판(version)이 붙은 메뉴(GPT 최종 P1-1)
+    if (name === 'site_menus_read') return b.menuVersion ? MENU_ROWS.map((r) => ({ ...r, version: b.menuVersion, unit_price: r.unit_price == null ? r.unit_price : r.unit_price + b.bump })) : MENU_ROWS;   // 보드 판(version)이 붙은 메뉴(GPT 최종 P1-1)
     return null;
   };
   return b;
@@ -383,5 +384,75 @@ test('진행 요청이 noop인 턴(진행 중 상담)에도 답 행(meta.case)�
   assert.ok(am, '답 행 있음');
   assert.equal(am.content, r.body.reply, '기록된 답 = 손님이 본 답');
   assert.equal(am.meta.case.client_key, body.client_key);
+  off();
+});
+
+// ── GPT 재검수(12-18) P1-01·P1-02·P1-03: 실제 /api/chat 경로(모의 모델·모의 보드) ──
+const PREV_INPUT = { items: [{ name: '베이직세트(커피음료 7종)', servings: 200 }], region: '강남구', eventDate: '2027-03-05', startTime: '11:00', powerAvailable: true };
+const prevCase = (extra = {}) => ({ state: 'active', rev: 1,
+  quote: { quote_status: 'ok', menu_version: 'menu-test-v1', lines: [{ type: 'set', qid: 3, name: '베이직세트(커피음료 7종)', qty: 200, unit: '잔', price: 3500, amount: 700000, choices: SEVEN }], subtotal: 700000, ...extra },
+  info: { contact: { name: '[시험]', phone: '01000000180', email: '' }, event: { date: '2027-03-05', start: '11:00', end: '14:00', region_label: '강남구' }, power: { elec: 'yes' } } });
+const priceOf = (q) => (q.lines || []).find((l) => /베이직/.test(l.name)).price;
+const MONEY = /\d{1,3}(?:,\d{3})+\s*원|\d+\s*만\s*원/;
+
+test('P1-01 가격 변경 뒤 대화 진행 요청: 이번 턴 계산이 없어도 이전 회차 계산 입력으로 최신 가격을 다시 계산해 같은 키로 재제출, 입력이 없으면 같은 옛 판으로 다시 내지 않고 바로 409', async () => {
+  on();
+  // 메뉴 캐시를 옛 판(v1)으로 채움
+  await run({ board: fakeBoard(), headers: H, body: turn({ messages: [{ role: 'user', content: '안녕하세요' }] }), script: [text('안녕하세요')] });
+  const board = fakeBoard({ ...prevCase({ calc_input: PREV_INPUT }), menuVersion: 'menu-test-v2', bump: 1 });
+  const r = await run({ board, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '이대로 진행해 주세요' }] }), script: [text('진행 요청을 전달했어요. 총 700,000원입니다.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(board.submits.map((a) => a.p_menu_version), ['menu-test-v1', 'menu-test-v2']);
+  assert.equal(board.submits[0].p_client_key, board.submits[1].p_client_key);
+  const fresh = board.submits[1].p_quote;
+  assert.equal(board.submits[1].p_proceed, true);
+  assert.ok(priceOf(fresh) > 3500, '최신 가격으로 다시 계산: ' + priceOf(fresh));
+  assert.deepEqual(fresh.lines.find((l) => /베이직/.test(l.name)).choices, SEVEN, '이전에 고른 음료 유지');
+  assert.deepEqual(fresh.calc_input.items, PREV_INPUT.items);
+  assert.equal(r.body.price_changed, true);
+  assert.ok(!r.body.reply.includes('700,000'), '옛 가격 답 없음: ' + r.body.reply);
+  // 계산 입력이 없는 예전 회차: 옛 판으로 두 번 내지 않고 1번 거절 뒤 바로 재확인
+  const old = fakeBoard({ ...prevCase(), menuVersion: 'menu-test-v3', bump: 2 });
+  const r2 = await run({ board: old, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '이대로 진행해 주세요' }] }), script: [text('전달했어요')] });
+  assert.equal(r2.status, 409, JSON.stringify(r2.body));
+  assert.equal(r2.body.code ?? r2.body.error, 'price_changed');
+  assert.equal(old.submits.length, 1);
+  off();
+});
+
+test('P1-02 변경·비교 선택이 섞인 진행 요청은 이전 견적으로 먼저 접수하지 않음 — 수량 변경은 새 계산으로 1번만, 세트 변경·비교 선택은 모델에 맡김, 단순 진행은 서버 선접수', async () => {
+  on();
+  const qtyBoard = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const r = await run({ board: qtyBoard, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '300잔으로 변경하고 진행해 주세요' }] }),
+    script: [tool('calculate_quote', { ...PREV_INPUT, items: [{ name: '베이직세트(커피음료 7종)', servings: 300 }] }), tool('submit_lead', { ...LEAD, menu: '베이직세트 300잔' }), text('300잔으로 바꿔 진행 요청을 전달했어요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(qtyBoard.submits.length, 1, '200잔 선접수 없이 1번');
+  assert.equal(qtyBoard.submits[0].p_quote.lines.find((l) => /베이직/.test(l.name)).qty, 300);
+  assert.equal(qtyBoard.submits[0].p_proceed, true);
+  for (const said of ['클래식세트로 바꿔서 진행해 주세요', '두 번째 견적으로 진행해 주세요', 'B안으로 진행 부탁드려요', '삼백 잔으로 진행해 주세요']) {
+    const b = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+    const x = await run({ board: b, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: said }] }), script: [text('어떤 조건으로 바꿀지 확인할게요.')] });
+    assert.equal(x.status, 200, said + JSON.stringify(x.body));
+    assert.equal(b.submits.length, 0, said + ': 이전 견적 선접수 없음');
+  }
+  const simple = fakeBoard(prevCase({ calc_input: PREV_INPUT }));
+  const y = await run({ board: simple, headers: H, body: turn({ expected_rev: 1, messages: [{ role: 'user', content: '네 진행해 주세요' }] }), script: [text('전달했어요.')] });
+  assert.equal(simple.submits.length, 1);
+  assert.equal(simple.submits[0].p_quote.lines.find((l) => /베이직/.test(l.name)).qty, 200);
+  assert.equal(y.status, 200);
+  off();
+});
+
+test('P1-03 보드 mismatch 판정이면 답 글·대화 기록에도 금액 없음(카드·스냅샷과 같게), 다시 계산한 턴은 옛 가격 답 대신 서버 문장', async () => {
+  on();
+  const board = fakeBoard({ verify: 'mismatch' });
+  const r = await run({ board, headers: H, body: consentTurn(), script: [tool('calculate_quote', CALC), tool('submit_lead', LEAD), text('총 1,234,000원으로 접수했어요. 부가세 포함 1,357,400원이에요.')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.doesNotMatch(r.body.reply, MONEY, r.body.reply);
+  assert.match(r.body.reply, /담당자가 확인해 안내/);
+  const logged = JSON.stringify(board.logs);
+  assert.ok(!logged.includes('1,234,000') && !logged.includes('1,357,400'), '대화 기록에도 모델 금액 없음');
+  assert.ok(logged.includes('담당자가 확인해 안내'), '기록된 답 = 손님이 본 답');
+  assert.doesNotMatch(JSON.stringify(r.body.cards || []), /"(price|amount|subtotal|vat|total)"/);
   off();
 });

@@ -47,7 +47,7 @@ const { runTurn } = require('../src/consult/chat-context.js');   // 견적 통�
 const { apiOn } = require('../src/consult/switch.js');
 const { allowedOrigins } = require('../src/consult/http.js');
 const { resumeCheck, caseCurrent, caseReplay } = require('../src/consult/board-rpc.js');
-const { coordinator, caseFields, caseNoteText } = require('../src/consult/chat-submit.js');
+const { coordinator, caseFields, caseNoteText, changeInProceed } = require('../src/consult/chat-submit.js');
 const SELF_ORIGIN = 'https://foodtruck-quote.vercel.app';   // 직접 챗봇(옛 경로)
 // 답 글의 전화번호는 끝 4자리만(가린 연락처 칸과 같은 모양), 그 밖 연락처 형식(이메일 등)은 [연락처 가림]
 const maskReply = (t) => maskFreeText(t.replace(/(?<!\d)0\d{1,2}[-.\s]?\d{3,4}[-.\s]?(\d{4})(?!\d)/g, '***-****-$1'));
@@ -60,6 +60,17 @@ const CASE_REPLY = {
   noop: { ko: '요청하신 내용은 이미 접수돼 있어요. 담당자가 확인하고 연락드릴게요.', en: 'Your request is already received. Our staff will contact you.' },
 };
 const { publicView, maskFreeText } = require('../src/consult/snapshot.js');
+function caseMoneyReply(store, english) {
+  const out = store && store.out;
+  if (!out || !out.ok) return null;
+  const mismatch = out.quote && out.quote.verify_state === 'mismatch';
+  if (!out.repriced && !mismatch) return null;
+  const lang = english ? 'en' : 'ko';
+  const base = (CASE_REPLY[out.status] || CASE_REPLY.noop)[lang];
+  if (mismatch) return english ? `${base} The amount will be confirmed and shared by our staff.` : `${base} 금액은 담당자가 확인해 안내해 드릴게요.`;
+  return english ? `The menu prices were just updated, so we re-calculated with the latest prices. ${base} Please check the amounts in the quote card.`
+    : `메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산했어요. ${base} 금액은 견적 카드에서 확인해 주세요.`;
+}
 const inquiry = require('../src/inquiry/inquiry.js');   // 문의 유형 판정·유형별 상담 재료(이슈 #80~82)   // 연락처 판정(남의 번호·자릿수·이메일 모양)
 
 module.exports = async function handler(req, res) {
@@ -242,7 +253,9 @@ async function mainTurn(req, res, turn, store) {
     const { lastUser, requestTime, urgentDays, urgentNote, menuText, knowledge, setNote, english, askedBanner, leadBefore, alertPending, retryAsNew, leadNote, resent, regionNote, travelNote, userAll, indoorSaid, boothRefused, boothQty, siteNote, powerState, timeState, ownGenSaid, sidesSaid, condUnknown, powerUnknownSaid, allUserTexts, cardShown, cardSkipped, own, hasContact, emailOnly, gate, cardNote } = conv;
     if (store && turn.current) {
       // 이어서 하는 상담의 진행 요청은 모델에 맡기지 않고 서버가 공통 접수기로 바로 전달(실제 모델 R7: 모델이 이전 견적을 못 보고 처음부터 다시 물음)
-      const proceeded = turn.proceed || proceedIntent(lastUser ? String(lastUser.content || '') : '');
+      // 변경·비교 견적 선택이 섞인 진행 요청("300잔으로 바꿔서 진행")은 이전 견적으로 먼저 접수하지 않음 — 모델이 새 조건으로 계산하고 접수(GPT 재검수 P1-02)
+      const lastText = lastUser ? String(lastUser.content || '') : '';
+      const proceeded = (turn.proceed || proceedIntent(lastText)) && !changeInProceed(lastText, turn.current.quote, conv.menuData);
       if (proceeded) {
         store.menuData = conv.menuData;
         await store.submit({}, {});   // 정보는 그대로(메모를 넣으면 지문이 바뀌어 보드가 진행이 아니라 변경으로 봄 — 실제 모델 R7 재시험)
@@ -546,8 +559,10 @@ async function mainTurn(req, res, turn, store) {
       // 새 계약 턴에서 서버가 접수(진행 요청 등)를 했는데 모델 답이 비었거나 보정으로 모두 빠진 경우(모델 submit_lead가 아니라 '전달했어요' 문장이 지워짐):
       // 빈 답을 보내면 손님 화면에 아무 글이 없고 상담 기록 답 행(meta.case)도 남지 않음(홈페이지 E2E 1b4f0dab·810bcc54) → 접수 결과에 맞는 서버 문장
       if (store && store.out && store.out.ok && !String(reply || '').trim()) reply = CASE_REPLY[store.out.status]?.[english ? 'en' : 'ko'] || CASE_REPLY.noop[english ? 'en' : 'ko'];
-      // 판이 바뀌어 서버가 새 가격으로 다시 계산해 접수한 턴(GPT 최종 P1-1): 모델 답의 금액은 옛 가격일 수 있으니 카드 금액을 보라고 덧붙임
-      if (store && store.out && store.out.ok && store.out.repriced) reply = String(reply || '').trim() + (english ? '\n\nThe menu prices were just updated, so we re-calculated and submitted with the latest prices. Please check the amounts in the quote card.' : '\n\n메뉴판 가격이 방금 바뀌어 최신 가격으로 다시 계산해 접수했어요. 금액은 견적 카드에서 확인해 주세요.');
+      // 서버가 새 가격으로 다시 계산한 턴 또는 보드 금액 판정이 mismatch인 턴(GPT 재검수 P1-03): 모델 답에는 옛 가격·검증 안 된 금액이 있을 수 있음
+      // → 모델 글을 쓰지 않고 서버 문장만. 손님 화면·상담 기록(logChat)·카드·스냅샷·문자가 같은 금액 기준(카드 = 보드 확정 견적, mismatch면 금액 없음)
+      const replaced = caseMoneyReply(store, english);
+      if (replaced) reply = replaced;
       // 상담 기록은 답을 먼저 보낸 뒤 저장 (손님 대기 시간 줄이기). Vercel이 응답 뒤에도 끝까지 기다리게 waitUntil 사용,
       // 그 기능이 없는 곳(로컬 시험 서버 등)에서는 예전처럼 저장하고 나서 보냄
       // 이번 답의 비용(달러) — 대화 기록(meta.usage)에 남겨 보드에서 대화별 비용을 볼 수 있게

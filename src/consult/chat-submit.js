@@ -48,17 +48,29 @@ function drinksInText(text) {
   return found.sort((a, b) => a[0] - b[0]).map(([, n]) => n);
 }
 
+// 서버 계산 입력(calculate_quote가 검사해 계산한 조건)만 견적에 같이 남김 — 가격이 바뀐 뒤 새 계산이 없는 턴(진행·연락처)도 같은 조건으로 최신 가격을 다시 계산하려고(GPT 재검수 P1-01)
+const CALC_KEYS = ['milkDrinks', 'items', 'region', 'eventDate', 'startTime', 'endTime', 'serviceHours', 'powerAvailable', 'venueStatus', 'sideBanners', 'extras', 'offMenu', 'topUpAgreed', 'ownGenerator'];
+function calcInputOf(input) {
+  if (!input || typeof input !== 'object') return null;
+  const out = Object.fromEntries(CALC_KEYS.filter((k) => input[k] !== undefined).map((k) => [k, k === 'offMenu' ? maskFreeText(String(input[k] || '')) : input[k]]));
+  return Array.isArray(out.items) && out.items.length ? JSON.parse(JSON.stringify(out)) : null;
+}
+
 function chatQuote(calcs, menuData, drinkChoice, previousQuote, userTexts = []) {
   const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
   const quote = last ? buildSnapshot(last, menuData || {}, { verifyState: 'verified' })
     : previousQuote ? JSON.parse(JSON.stringify(previousQuote))   // 새 계산이 없는 턴(진행·연락처·메모): 이전 회차 견적 그대로
     : buildSnapshot({}, menuData || {}, { quoteStatus: 'consult' });
+  if (last) { const ci = calcInputOf(last._input); if (ci) quote.calc_input = ci; else delete quote.calc_input; }
   const typed = pickedDrinks(drinkChoice);
+  const picked = ((previousQuote && previousQuote.lines) || []).filter((l) => Array.isArray(l.choices) && l.choices.length);
+  const before = new Map([...picked.map((l) => [`n:${l.name}`, l.choices]), ...picked.filter((l) => l.qid != null).map((l) => [`q:${l.qid}`, l.choices])]);
   for (const line of quote.lines || []) {
     const row = { name: line.name };
     if (selectionMode(row) !== 'pick') continue;
     const fromText = [...userTexts].reverse().map(drinksInText).find((d) => d.length && !checkChoices(row, d));
-    const drinks = typed && !checkChoices(row, typed) ? typed : fromText;
+    const kept = before.get(`q:${line.qid}`) || before.get(`n:${line.name}`);   // 같은 세트를 다시 계산한 경우 이전 회차에 고른 음료 유지
+    const drinks = typed && !checkChoices(row, typed) ? typed : fromText || (kept && !checkChoices(row, kept) ? kept : null);
     if (drinks) line.choices = drinks;
   }
   return quote;
@@ -166,12 +178,12 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
       if (attempt >= 1) return { error: { status: 409, code: 'price_changed' } };
       // 새 판으로 다시 읽고 이번 턴 마지막 계산을 같은 조건으로 다시(서버 계산만 — 모델을 다시 부르지 않음). 다시 계산이 안 되면 손님에게 확인 요청
       menuData = await deps.reload();
+      // 이번 턴 계산이 없으면(진행·연락처 턴) 이전 회차에 남긴 서버 계산 입력으로 다시 계산(GPT 재검수 P1-01). 입력을 되살릴 수 없으면 옛 견적으로 다시 내지 않고 바로 손님 재확인
       const last = [...(calcs || [])].reverse().find((c) => c && c.status === 'ok');
-      if (last) {
-        const again = last._input ? await deps.recalc({ ...last._input, userTexts }) : null;
-        if (!again || again.status !== 'ok') return { error: { status: 409, code: 'price_changed' } };
-        calcs = [Object.assign({}, again, { _input: last._input })];
-      }
+      const input0 = last ? last._input : previous && previous.quote && calcInputOf(previous.quote.calc_input);
+      const again = input0 ? await deps.recalc({ ...input0, userTexts }) : null;
+      if (!again || again.status !== 'ok') return { error: { status: 409, code: 'price_changed' } };
+      calcs = [Object.assign({}, again, { _input: input0 })];
       repriced = true;
     }
     if (!d || !d.ok) return { error: boardError(d) };
@@ -192,6 +204,19 @@ async function submitChatCase({ turn, input = {}, calcs, menuData, messages, sta
   } catch {
     return { error: { status: 503, code: 'store_unavailable' } };
   }
+}
+
+// 진행 요청에 변경·선택이 섞였는지(GPT 재검수 P1-02): 섞였으면 서버가 이전 견적으로 먼저 접수하지 않고 모델이 새 조건으로 계산한 뒤 접수
+// 숫자(수량·인원·시간·날짜), 한글 수량, 변경 말, 비교 견적 고르기, 이전 견적에 없는 메뉴·세트 이름 → 변경으로 봄(애매하면 선접수하지 않는 쪽)
+const { looksLikeChange } = require('../chat/lead-marks.js');
+const KO_QTY = /[일이삼사오육칠팔구십백천만]+\s*(?:잔|명|인분|개|시간)/;
+const PICK = /[A-Ca-c]\s*안|[1-9]\s*번|첫\s*번째|두\s*번째|세\s*번째|(?:쪽|걸)\s*으?로|(?:앞|뒤|위|아래)(?:의|에)?\s*(?:견적|것|거)/;
+const stem = (n) => String(n || '').replace(/\(.*$/, '').replace(/세트$/, '').trim();
+function changeInProceed(text, prevQuote, menuData) {
+  const t = String(text || '');
+  if (/\d/.test(t) || KO_QTY.test(t) || looksLikeChange(t) || PICK.test(t) || /바꿔|바꾸|변경|추가|빼|말고|대신/.test(t)) return true;
+  const prev = new Set(((prevQuote && prevQuote.lines) || []).map((l) => stem(l.name)));
+  return ((menuData && menuData.menus) || []).map((m) => stem(m.name)).some((n) => n.length >= 2 && t.includes(n) && !prev.has(n));
 }
 
 /** 이어서 하는 상담(활성)의 이전 회차 요약 — 모델이 "앞선 견적이 안 보여요"라며 처음부터 다시 묻지 않게(실제 모델 R7). 금액·연락처 원문은 넣지 않음 */
@@ -239,4 +264,4 @@ function caseFields(out) {
   return {};
 }
 
-module.exports = { deps, caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
+module.exports = { deps, calcInputOf, changeInProceed, caseNoteText, drinksInText, submitChatCase, chatQuote, pickedDrinks, chatInfo, optionsOf, leadShape, coordinator, caseFields };
