@@ -3,6 +3,7 @@
 // 하는 일: 챗봇이 보낸 문자 본문을 솔라피로 전달(수신자·발신번호는 이 서버 설정으로 고정 — 다른 번호로는 못 보냄), 결과 조회 전달
 // 의존성 없음(Node 20+ 내장 모듈만). 앞단 Caddy가 HTTPS를 맡고 이 프로그램은 127.0.0.1에서만 받음
 // 환경변수(/etc/sms-relay.env, 저장소에 적지 않음): SOLAPI_API_KEY, SOLAPI_API_SECRET, SOLAPI_SENDER, STAFF_TO, RELAY_TOKEN, PORT(기본 8080), MAX_PER_HOUR(기본 60)
+//   STAFF_TO: 담당자 번호. 쉼표로 여러 명(최대 5명, 12-18 매니저 3명). 첫 번호의 결과만 챗봇에 돌려줌(보드 결과 추적은 첫 번호 기준), 나머지는 같이 보내고 실패는 로그에 건수만
 //   개발자 장애 문자(#287): OPS_TO(개발자 번호 — 없으면 장애 문자는 거절하고 담당자 번호로 보내지 않음), MAX_OPS_PER_HOUR(기본 6)·MAX_OPS_PER_DAY(기본 20, 손님 접수 문자 한도와 따로),
 //   OPS_STATE_FILE(장애 문자 보낸 시각 기록 — 재시작해도 상한 유지. 없거나 저장이 안 되면 장애 문자는 보내지 않음)
 const http = require('http');
@@ -14,7 +15,9 @@ const PORT = Number(process.env.PORT || 8080);
 const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR || 60);
 const digits = (s) => String(s || '').replace(/\D/g, '');
 const SENDER = digits(process.env.SOLAPI_SENDER);
-const STAFF_TO = digits(process.env.STAFF_TO);
+// 쉼표 목록 → 휴대폰 번호만, 중복 제거, 최대 5명
+const parseStaff = (s) => [...new Set(String(s || '').split(',').map(digits).filter((n) => /^01\d{8,9}$/.test(n)))].slice(0, 5);
+const STAFF = parseStaff(process.env.STAFF_TO);
 const OPS_TO = /^01\d{8,9}$/.test(digits(process.env.OPS_TO)) ? digits(process.env.OPS_TO) : '';
 const MAX_OPS_PER_DAY = Number(process.env.MAX_OPS_PER_DAY || 20);
 const OPS_STATE_FILE = String(process.env.OPS_STATE_FILE || '');
@@ -101,15 +104,24 @@ async function send(req, res) {
   if (ops) { if (!opsRecord(now)) return reply(res, 503, { errorCode: 'OpsStateUnavailable', errorMessage: 'state' }); }
   else sent.push(now);
   // 수신자·발신번호는 이 서버 설정만 씀(요청에 들어온 번호는 무시)
-  const message = { to: ops ? OPS_TO : STAFF_TO, from: SENDER, type, text, ...(type === 'LMS' ? { subject: String(m.subject || (ops ? '챗봇 장애' : '푸드트럭 상담')).slice(0, 40) } : {}) };
+  const base = { from: SENDER, type, text, ...(type === 'LMS' ? { subject: String(m.subject || (ops ? '챗봇 장애' : '푸드트럭 상담')).slice(0, 40) } : {}) };
+  const tos = ops ? [OPS_TO] : STAFF;
+  // 받는 사람마다 따로 보냄(동시에). 응답은 첫 번호 결과 — 챗봇 결과 판정·조회가 메시지 하나를 따라가므로 모양을 바꾸지 않음
+  const results = await Promise.all(tos.map((to) => sendOne({ ...base, to })));
+  const extraFail = results.slice(1).filter((x) => x.status !== 200).length;
+  if (extraFail) console.error(`staff extra send failed: ${extraFail}/${results.length - 1}`);   // 번호·본문은 남기지 않음
+  return reply(res, results[0].status, results[0].body);
+}
+
+async function sendOne(message) {
   try {
     const r = await fetch(API + '/messages/v4/send', { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message }), signal: AbortSignal.timeout(8000) });
     const j = await r.json().catch(() => null);
     // 응답은 솔라피 모양 그대로(번호 칸은 뺌) — 챗봇의 결과 판정(classify)을 그대로 씀
     if (j && typeof j === 'object') { delete j.to; delete j.from; }
-    return reply(res, r.status, j || {});
+    return { status: r.status, body: j || {} };
   } catch (e) {
-    return reply(res, 504, { errorCode: 'RelayUpstream', errorMessage: String((e && e.name) || 'error') });
+    return { status: 504, body: { errorCode: 'RelayUpstream', errorMessage: String((e && e.name) || 'error') } };
   }
 }
 
@@ -147,11 +159,11 @@ const server = http.createServer(async (req, res) => {
 
 if (require.main === module) {
   const missing = [!KEY && 'SOLAPI_API_KEY', !SECRET && 'SOLAPI_API_SECRET'].filter(Boolean);
-  if (missing.length || !SENDER || !STAFF_TO || TOKEN.length < 32) {
-    console.error('설정 부족:', [...missing, !SENDER && 'SOLAPI_SENDER', !STAFF_TO && 'STAFF_TO', TOKEN.length < 32 && 'RELAY_TOKEN(32자 이상)'].filter(Boolean).join(', '));
+  if (missing.length || !SENDER || !STAFF.length || TOKEN.length < 32) {
+    console.error('설정 부족:', [...missing, !SENDER && 'SOLAPI_SENDER', !STAFF.length && 'STAFF_TO(휴대폰 번호, 쉼표로 여러 명)', TOKEN.length < 32 && 'RELAY_TOKEN(32자 이상)'].filter(Boolean).join(', '));
     process.exit(1);
   }
   server.listen(PORT, '127.0.0.1', () => console.log('sms-relay listening on 127.0.0.1:' + PORT));
 }
 
-module.exports = { server };
+module.exports = { server, parseStaff };
