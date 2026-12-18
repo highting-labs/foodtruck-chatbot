@@ -320,7 +320,8 @@ async function mainTurn(req, res, turn, store) {
     const prevBotText = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i] && messages[i].role === 'assistant') return String(messages[i].content || ''); return ''; })();
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
     // 새 계약 활성 상담(보드에 이미 접수된 회차가 있음)도 비교 장치 대상 — 화면 전달 장부가 없어 leadBefore가 거짓이면 비교 봉인·적용이 통째로 꺼졌음(독립 재검수 N5)
-    const caseActive = leadBefore || !!(store && turn && turn.current);
+    const caseTurn = !!(store && turn && turn.current);   // 새 계약 활성 상담 턴 — 교차 검수 P1-b·5차 F1 보강은 여기서만(스위치 꺼진 옛 경로는 c5e892a 동작 그대로, 재검수 6차 G1)
+    const caseActive = leadBefore || caseTurn;
     const proceedNow = caseActive && (!!inState.cmp || holdAsked) && (proceedIntent((lastUser && lastUser.content) || '') || !!(turn && turn.proceed));   // 진행 버튼도 진행 요청(교차 검수 P1-c)
     let cmpDone = false, cmpHold = false;
     // 비교 견적을 확인할 수 없는 보류 상태(봉인 틀림·직전 확인 질문)에서는 손님이 이번 말에 메뉴·수량을 직접 말해야만 계산을 인정 —
@@ -343,6 +344,7 @@ async function mainTurn(req, res, turn, store) {
         return;
       }
       if (calcs.length) {
+        if (!caseTurn) return;
         // 봉인된 비교 견적이 있는데 모델이 직접 계산했으면 그 계산이 비교한 견적과 같은 메뉴·수량일 때만 인정(교차 검수 P1-b).
         // 손님이 이번 말에 수량을 말했으면 그 수량과 맞는 계산만 인정, 아니면 확인 질문. 수량도 안 말했으면 봉인된 견적으로 다시 계산
         const last = [...calcs].reverse().find((c) => c && c.status === 'ok');
@@ -362,7 +364,7 @@ async function mainTurn(req, res, turn, store) {
       cmpDone = true;
       // 서버가 봉인 견적을 다시 계산해 접수하는 건 손님 말이 단순 진행일 때만(진행 버튼은 글이 비었거나 단순 진행) —
       // "장소는 수원으로 해서 진행해 주세요"처럼 조건이 덧붙었는데 모델이 계산을 건너뛰면 옛 조건으로 접수하지 않고 확인 질문(재검수 5차 F1)
-      { let said = String((lastUser && lastUser.content) || '');
+      if (caseTurn) { let said = String((lastUser && lastUser.content) || '');
         // 구성 후보 여럿을 비교했으면 고르는 이름("간편세트로")은 빼고 나머지가 단순 진행인지 봄
         if (cmpOpen.input && Array.isArray(cmpOpen.input.multi)) for (const inp of cmpOpen.input.multi) for (const it of inp.items || []) {
           const k = String(it.name || '').split('(')[0].trim().replace(/세트$/, '');
