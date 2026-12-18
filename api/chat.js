@@ -321,7 +321,7 @@ async function mainTurn(req, res, turn, store) {
     const holdAsked = prevBotText.includes(CMP_HOLD_KO) || prevBotText.includes(CMP_HOLD_EN);
     // 새 계약 활성 상담(보드에 이미 접수된 회차가 있음)도 비교 장치 대상 — 화면 전달 장부가 없어 leadBefore가 거짓이면 비교 봉인·적용이 통째로 꺼졌음(독립 재검수 N5)
     const caseActive = leadBefore || !!(store && turn && turn.current);
-    const proceedNow = caseActive && (!!inState.cmp || holdAsked) && proceedIntent((lastUser && lastUser.content) || '');
+    const proceedNow = caseActive && (!!inState.cmp || holdAsked) && (proceedIntent((lastUser && lastUser.content) || '') || !!(turn && turn.proceed));   // 진행 버튼도 진행 요청(교차 검수 P1-c)
     let cmpDone = false, cmpHold = false;
     // 비교 견적을 확인할 수 없는 보류 상태(봉인 틀림·직전 확인 질문)에서는 손님이 이번 말에 메뉴·수량을 직접 말해야만 계산을 인정 —
     // 모델이 혼자 옛 견적(400잔)을 다시 계산·접수해도 전달하지 않음(GPT 최종 재검수 #255)
@@ -342,7 +342,23 @@ async function mainTurn(req, res, turn, store) {
         else await caseCompareSubmit(last);
         return;
       }
-      if (calcs.length) return;
+      if (calcs.length) {
+        // 봉인된 비교 견적이 있는데 모델이 직접 계산했으면 그 계산이 비교한 견적과 같은 메뉴·수량일 때만 인정(교차 검수 P1-b).
+        // 손님이 이번 말에 수량을 말했으면 그 수량과 맞는 계산만 인정, 아니면 확인 질문. 수량도 안 말했으면 봉인된 견적으로 다시 계산
+        const last = [...calcs].reverse().find((c) => c && c.status === 'ok');
+        const sealed = cmpOpen.input;
+        if (!sealed || !last) return;
+        const key = (it) => String(it.name || '').split('(')[0].replace(/\s+/g, '') + '|' + Number(it.servings);
+        const same = (inp) => { const a = (last.items || []).map(key).sort().join(','), b = (inp.items || []).map(key).sort().join(','); return a === b; };
+        if ((Array.isArray(sealed.multi) ? sealed.multi : [sealed]).some(same)) { cmpDone = true; await caseCompareSubmit(last); return; }
+        if (qtySaid) {
+          cmpDone = true;
+          const nums = [...String((lastUser && lastUser.content) || '').matchAll(/(\d+)\s*(?:잔|인분|개|명|servings?|cups?|portions?)/gi)].map((m) => Number(m[1]));
+          if (!nums.every((n) => (last.items || []).some((i) => Number(i.servings) === n))) cmpHold = true;
+          else await caseCompareSubmit(last);
+          return;
+        }
+      }
       cmpDone = true;
       let chosen = cmpOpen.input;
       if (chosen && Array.isArray(chosen.multi)) {
@@ -361,7 +377,8 @@ async function mainTurn(req, res, turn, store) {
     async function caseCompareSubmit(calc) {
       if (!store || !turn || !turn.current || (store.out && (store.out.ok || store.out.error)) || !calc) return;
       store.menuData = conv.menuData;
-      await store.submit({}, { calcs: [calc] });
+      await store.submit(leadDraft || {}, { calcs: [calc] });   // 모델이 같은 턴에 접수를 불렀으면 그 입력(메모·음료 등)도 같이(교차 검수 P2-2)
+      if (store.out && store.out.ok) store.fixedReply = true;   // 답 글은 서버 문장으로(모델 글이 옛 견적·금액을 말했을 수 있음, 교차 검수 P2-1)
     }
     let followup;
     {
@@ -604,7 +621,9 @@ async function mainTurn(req, res, turn, store) {
       // 음료 구성을 묻는 답이면 화면 아래(입력칸 위)에 '음료 고르기' 버튼을 띄우게 목록을 같이 보냄
       // (대화가 길면 메뉴는 위, 답은 아래라 손님이 위아래로 오가야 했음)
       const picker = drinkPicker(reply);
-      const previewOnly = caseActive && (!leadKind || followup?.retry) && quoteInquiry(lastUserText);
+      // 새 계약 활성 상담에서 계산만 하고 보드 접수가 없었던 턴은 표현과 상관없이 비교로 봉인("300잔이면요?", 교차 검수 P1-a)
+      const casePreview = !!(store && turn && turn.current) && !(store.out && (store.out.ok || store.out.error)) && calcs.some((c) => c && c.status === 'ok' && c._input);
+      const previewOnly = (caseActive && (!leadKind || followup?.retry) && quoteInquiry(lastUserText)) || casePreview;
       const { outState } = await buildNextState({ askedNow, calcs: previewOnly || cmpHold ? [] : calcs, card, inState, meta, powerState: previewOnly ? null : powerState, reply, sidesSaid: previewOnly ? undefined : sidesSaid, timeState: previewOnly ? null : timeState, followupReceipt });
       // 비교 견적 입력: 비교만 한 턴이면 서버가 실제로 계산한 입력 전체를 봉인해 남김. 계산·접수·변경·취소가 있었던 턴이면 버리고, 아무 일 없는 턴만 그대로 이어 줌(#113 v10 TC-04)
       { const lastText = (lastUser && lastUser.content) || '';
