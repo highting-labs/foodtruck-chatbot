@@ -258,7 +258,7 @@ async function mainTurn(req, res, turn, store) {
         await store.submit({}, {});   // 정보는 그대로(메모를 넣으면 지문이 바뀌어 보드가 진행이 아니라 변경으로 봄 — 실제 모델 R7 재시험)
         if (store.out && store.out.error) return res.json({});   // 응답 감싸기가 오류 상태·칸으로 바꿈
       }
-      leadNote.unshift({ type: 'text', text: caseNoteText(turn.current, proceeded && store.out && store.out.ok) });
+      leadNote.unshift({ type: 'text', text: caseNoteText(turn.current, proceeded && store.out && store.out.ok, !!cmpPending) });
     }
     if (urgentDays !== null) res.phoneOk = true;   // 급건 행사(오늘~모레) 대표번호 안내는 서버가 날짜로 확인한 상황
     let { leadSent } = conv;

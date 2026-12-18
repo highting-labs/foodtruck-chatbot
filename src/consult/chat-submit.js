@@ -221,7 +221,7 @@ const simpleProceed = (text) => String(text || '').replace(PROCEED_WORDS, ' ').r
 function changeInProceed(text) { return !simpleProceed(text); }
 
 /** 이어서 하는 상담(활성)의 이전 회차 요약 — 모델이 "앞선 견적이 안 보여요"라며 처음부터 다시 묻지 않게(실제 모델 R7). 금액·연락처 원문은 넣지 않음 */
-function caseNoteText(current, proceeded) {
+function caseNoteText(current, proceeded, comparing = false) {
   if (!current) return '';
   const q = current.quote || {}, ev = buildInfo(current.info || {}).event;
   const lines = (q.lines || []).filter((l) => ['menu', 'set', 'drink'].includes(l.type))
@@ -229,6 +229,7 @@ function caseNoteText(current, proceeded) {
   const when = [ev.date || (ev.date_tbd ? '날짜 미정' : ''), ev.start && ev.end ? `${ev.start}~${ev.end}` : ev.start].filter(Boolean).join(' ');
   return '[봇에게] 이 손님은 이미 접수된 상담을 이어서 하고 있어요(연락처·동의는 받아 둠 — 다시 묻지 마세요). '
     + `접수된 내용: ${lines || '메뉴 미정'}${when ? ` · ${when}` : ''}${ev.region_label ? ` · ${ev.region_label}` : ''}. `
+    + (comparing ? '직전에 손님과 다른 견적을 비교했어요(확인 대기 중). 위 접수 내용(이전 회차)으로 다시 계산하거나 접수하지 말고, 손님이 진행하려는 견적의 메뉴·수량을 기준으로 하세요. ' : '')
     + (proceeded ? '손님의 진행 요청은 방금 담당자에게 전달됐어요. "진행 요청을 담당자에게 전달했어요. 담당자가 확인 후 연락드려요"라고 짧게 답하고, 정보를 처음부터 다시 묻지 마세요.'
       : '바뀌는 내용이 있으면 바뀐 조건으로 calculate_quote를 다시 하고 submit_lead로 전달하세요. 진행을 원하면 submit_lead를 부르세요.');
 }
