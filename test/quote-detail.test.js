@@ -924,3 +924,19 @@ test('v11 C: 한 턴에 두 구성을 비교한 뒤 "간편세트로 진행"이�
   const vague = await run([...h, bot(cmp.reply), user('그걸로 진행해 주세요.')], [lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
   assert.equal(vague.calls.slack.length + vague.calls.sheet.length, 0, '어느 구성인지 모르면 전달하지 않음');
 });
+// G1 시험 본문(quote-detail.test.js 끝에 붙임)
+test('G1(재검수 6차): 스위치 꺼짐 옛 경로 — 비교 봉인 뒤 "그 견적으로 진행해 주세요"(모델 계산 없음)는 봉인 300잔으로 전달, 모델이 봉인과 다른 400잔으로 계산하면 c5e892a 동작 그대로', async () => {
+  const first = await run([v9Start], [v9Coffee(400), lead(), text('예상 견적이에요.')]);
+  const h = [v9Start, bot(first.reply), user('300잔으로 계산한 견적도 보여주세요.')];
+  const cmp = await run(h, [v9Coffee(300), lead({ isUpdate: true }), text('300잔 견적이에요.')], first.state);
+  assert.ok(cmp.state.cmp && cmp.state.cmp.seal);
+  for (const said of ['그 견적으로 진행해 주세요.']) {
+    const go = await run([...h, bot(cmp.reply), user(said)], [text('네, 진행할게요.')], cmp.state);
+    assert.equal(go.calls.slack.length, 1, said + ' — 봉인 견적으로 한 번 전달');
+    assert.match(go.calls.slack[0], /메뉴\/인분: [^\n]*300잔/, said);
+  }
+  const other = await run([...h, bot(cmp.reply), user('이 견적으로 진행해 주세요.')], [v9Coffee(400), lead({ isUpdate: true }), text('진행할게요.')], cmp.state);
+  assert.equal(other.calls.slack.length, 1, 'c5e892a: 모델 계산(400잔)으로 한 번 전달');
+  assert.match(other.calls.slack[0], /메뉴\/인분: [^\n]*400잔/);
+  assert.doesNotMatch(other.reply || '', /메뉴와 수량을 한 번 더/, '옛 경로는 확인 질문으로 바뀌지 않음');
+});
